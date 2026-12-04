@@ -1729,11 +1729,33 @@ impl Client {
                                 } else {
                                     hbb_common::tcp::kx_version_for(kx_version)
                                 };
+                                // SuperRemote (SRM16): a device that signed an ML-KEM-768 key
+                                // gets the post-quantum exchange. A RustDesk device signed none
+                                // and gets RustDesk's exchange: controlling it is allowed.
+                                let pq_kem_pk = if is_webrtc {
+                                    Vec::new()
+                                } else {
+                                    crate::common::decode_id_pk_pq(&si.id, &sign_pk)?
+                                };
+                                let (pq_ciphertext, key) =
+                                    if hbb_common::pq_kx::offered(&pq_kem_pk) {
+                                        let (ciphertext, key) =
+                                            hbb_common::pq_kx::initiate(&key, &pq_kem_pk)?;
+                                        log::info!("post-quantum key exchange with {}", peer_id);
+                                        (ciphertext, key)
+                                    } else {
+                                        log::info!(
+                                            "{} offers no post-quantum key exchange",
+                                            peer_id
+                                        );
+                                        (Vec::new(), key)
+                                    };
                                 let mut msg_out = Message::new();
                                 msg_out.set_public_key(PublicKey {
                                     asymmetric_value: asymmetric_value.clone(),
                                     symmetric_value,
                                     kx_version: picked,
+                                    pq_ciphertext: pq_ciphertext.into(),
                                     ..Default::default()
                                 });
                                 timeout(CONNECT_TIMEOUT, conn.send(&msg_out)).await??;
@@ -5912,6 +5934,117 @@ mod kx_tests {
         conn.send(&test_delay(1)).await.unwrap();
         let decrypted = matches!(conn.next().await, Some(Ok(b)) if delay_in(&b) == Some(2));
         (seen.await.unwrap(), decrypted)
+    }
+
+    // --- SuperRemote (SRM16): the post-quantum exchange, against the device's real handshake ---
+
+    /// A SuperRemote device on loopback: the controlled side's own handshake with a fresh
+    /// identity, then one message each way. Returns the host, the identity as the rendezvous
+    /// server would sign it, and the handshake's outcome: whether the key was post-quantum,
+    /// and whether the controller's message decrypted.
+    async fn superremote_device(
+        secure: bool,
+        rs_sk: sign::SecretKey,
+    ) -> (String, Vec<u8>, oneshot::Receiver<ResultType<(bool, bool)>>) {
+        let (sign_pk, sign_sk) = sign::gen_keypair();
+        let signed_id_pk = sign::sign(
+            &IdPk {
+                id: PEER_ID.to_owned(),
+                pk: sign_pk.0.to_vec().into(),
+                ..Default::default()
+            }
+            .write_to_bytes()
+            .unwrap(),
+            &rs_sk,
+        );
+        let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
+            .await
+            .unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let (tx, rx) = oneshot::channel();
+        tokio::spawn(async move {
+            let (stream, addr) = listener.accept().await.unwrap();
+            let mut s = Stream::Tcp(FramedStream::from(stream, addr));
+            let outcome = crate::server::identity_handshake_as(
+                &mut s,
+                secure,
+                (sign_sk.0.to_vec(), sign_pk.0.to_vec()),
+                || PEER_ID.to_owned(),
+            )
+            .await;
+            let outcome = match outcome {
+                Ok(post_quantum) => {
+                    s.send(&test_delay(2)).await.ok();
+                    let decrypted =
+                        matches!(s.next().await, Some(Ok(b)) if delay_in(&b) == Some(1));
+                    Ok((post_quantum, decrypted))
+                }
+                Err(e) => Err(e),
+            };
+            tx.send(outcome).ok();
+        });
+        (host, signed_id_pk, rx)
+    }
+
+    #[tokio::test]
+    async fn test_superremote_peers_run_the_post_quantum_exchange() {
+        let (rs_pk, rs_sk) = sign::gen_keypair();
+        let (host, signed_id_pk, device) = superremote_device(true, rs_sk).await;
+        let mut conn = connect_tcp(host, 3000).await.unwrap();
+        Client::secure_connection(PEER_ID, signed_id_pk, &crate::encode64(rs_pk.0), &mut conn)
+            .await
+            .unwrap();
+        assert!(conn.is_secured());
+        conn.send(&test_delay(1)).await.unwrap();
+        let decrypted = matches!(conn.next().await, Some(Ok(b)) if delay_in(&b) == Some(2));
+        let (post_quantum, device_decrypted) = device.await.unwrap().unwrap();
+        assert!(post_quantum, "the session key must come from the post-quantum exchange");
+        assert!(decrypted && device_decrypted);
+    }
+
+    #[tokio::test]
+    async fn test_a_rustdesk_controller_is_refused_by_a_superremote_device() {
+        let (_rs_pk, rs_sk) = sign::gen_keypair();
+        let (host, _signed_id_pk, device) = superremote_device(true, rs_sk).await;
+        // What RustDesk's controller does: it reads the signed identity, takes the X25519 key
+        // and answers with a sealed key and nothing else.
+        let mut conn = connect_tcp(host, 3000).await.unwrap();
+        let bytes = conn.next().await.unwrap().unwrap();
+        let Some(message::Union::SignedId(si)) = Message::parse_from_bytes(&bytes).unwrap().union
+        else {
+            panic!("expected the device's signed identity");
+        };
+        // The signature is not checked here: only the device's refusal is under test.
+        let id_pk = IdPk::parse_from_bytes(&si.id[sign::SIGNATUREBYTES..]).unwrap();
+        let (asymmetric_value, symmetric_value, _key) =
+            create_symmetric_key_msg(<[u8; 32]>::try_from(&id_pk.pk[..]).unwrap());
+        let mut msg_out = Message::new();
+        msg_out.set_public_key(PublicKey {
+            asymmetric_value,
+            symmetric_value,
+            kx_version: hbb_common::tcp::kx_version_for(id_pk.kx_version),
+            ..Default::default()
+        });
+        conn.send(&msg_out).await.unwrap();
+        let err = device.await.unwrap().unwrap_err().to_string();
+        assert!(err.contains("no post-quantum key exchange"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn test_a_connection_without_key_exchange_is_refused_by_a_superremote_device() {
+        let (_rs_pk, rs_sk) = sign::gen_keypair();
+        let (host, _signed_id_pk, device) = superremote_device(false, rs_sk).await;
+        let _conn = connect_tcp(host, 3000).await.unwrap();
+        let err = device.await.unwrap().unwrap_err().to_string();
+        assert!(err.contains("no post-quantum key exchange"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn test_a_superremote_controller_reaches_a_rustdesk_device() {
+        // The stub is a RustDesk device: it signs no ML-KEM key and runs RustDesk's exchange.
+        let (seen, decrypted) = handshake(KX_VERSION_LATEST, None).await;
+        assert_eq!(seen.picked, 1);
+        assert!(seen.decrypted && decrypted);
     }
 
     #[tokio::test]

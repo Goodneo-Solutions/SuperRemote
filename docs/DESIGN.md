@@ -24,6 +24,9 @@ permissions from Superroute, audit, post-quantum security, device operations and
   gives (a device list, permissions, audit, fleet and camera features). Superroute is one sign-in provider; others can
   be added (§4.2).
 - **SRM5 — SuperCam monitoring.** SuperRemote shows SuperCam cameras and watches the computers SuperCam runs on (§6).
+- **SRM16 — One way with RustDesk (settled 2026-12-04).** A SuperRemote controller can connect to a RustDesk device.
+  A RustDesk controller can never connect to a SuperRemote device: RustDesk has no post-quantum key exchange, and a
+  SuperRemote device accepts a session only after one (§5.1). This is not a setting.
 
 ## 2. What RustDesk gives us (the base)
 
@@ -91,15 +94,52 @@ our changes (a monthly merge of upstream releases, reviewed).
 
 ## 5. Security
 
-- **Transport.** Every connection (to the rendezvous and relay servers and between peers) uses TLS 1.3 / QUIC with the
-  hybrid key exchange X25519MLKEM768 (rustls), falling back to X25519 only where a platform cannot do ML-KEM.
-  RustDesk's own NaCl handshake is replaced, not kept beside it: SuperRemote talks only to its own servers.
+- **Transport to SuperRemote's servers.** Connections to SuperRemote's rendezvous and relay servers use TLS 1.3 / QUIC
+  with the hybrid key exchange X25519MLKEM768 (rustls), falling back to X25519 only where a platform cannot do
+  ML-KEM. (Proposal, not built.)
+- **Peer sessions (SRM16).** See §5.1: RustDesk's handshake with ML-KEM-768 added. Kept, not replaced, so that a
+  SuperRemote controller still reaches RustDesk devices.
 - **Identities.** Devices and providers' session grants are signed with ML-DSA-65. A signed-in controller is
   identified by its provider session; without signing in, by the device password over the post-quantum channel.
 - **End to end.** Peer traffic is encrypted end to end; the relay forwards encrypted bytes only.
 - **No silent access.** A session on an attended device needs the person at the device to accept it; on a
   customer-facing screen the maintenance overlay says the device is being serviced. Repeated wrong passwords lock
   password access on that device for a while.
+
+### 5.1 The peer key exchange and RustDesk (SRM16)
+
+RustDesk's session handshake: the device sends its identity message (`IdPk`: its ID, a fresh X25519 key, the newest
+exchange version it speaks) signed with its Ed25519 key; the controller answers (`PublicKey`) with its own X25519 key
+and a random session key sealed to the device's; both key the stream with it.
+
+SuperRemote adds ML-KEM-768 beside it, in the same two messages, under field numbers RustDesk does not use (100):
+
+- The device puts a fresh ML-KEM-768 encapsulation key (`IdPk.pq_kem_pk`) into the signed identity message.
+- A SuperRemote controller answers with the ciphertext (`PublicKey.pq_ciphertext`).
+- Both sides hash the X25519-sealed key, the ML-KEM shared secret, the encapsulation key and the ciphertext into the
+  session key, which then goes through RustDesk's own derivation (one key per direction, bound to the transcript).
+  The session stays secret while either X25519 or ML-KEM holds.
+
+What follows for RustDesk:
+
+| Controller | Device | Result |
+|---|---|---|
+| SuperRemote | SuperRemote | Post-quantum exchange |
+| SuperRemote | RustDesk | RustDesk ignores the unknown field and signs no ML-KEM key; the controller runs RustDesk's exchange. Allowed |
+| RustDesk | SuperRemote | RustDesk sends no ciphertext; the device refuses the connection |
+
+A SuperRemote device also refuses, for the same reason: a connection that skips the key exchange (RustDesk's
+unencrypted fallbacks, direct access by IP address without a key), and a WebRTC session (keyed by DTLS, which has no
+post-quantum exchange here). Until SuperRemote devices have their own way to prove an identity without a rendezvous
+server (SRM7), direct access by IP address to a SuperRemote device does not work.
+
+Not covered yet: the identity that signs the exchange is RustDesk's Ed25519
+key, so the session's *secrecy* is post-quantum and its *authentication* is not until ML-DSA-65 device identities
+(SRM7); the connection to a rendezvous server is RustDesk's until SuperRemote's servers exist. A session to a
+RustDesk device is not post-quantum at all, and the controller's interface has to say so (to do).
+
+Code: `libs/hbb_common/src/pq_kx.rs` (the exchange and the refusal rule), `src/server.rs` `identity_handshake_as`
+(device), `src/client.rs` `secure_connection` (controller); tests in `pq_kx` and `client::kx_tests`.
 
 ## 6. SuperCam monitoring
 
@@ -141,7 +181,19 @@ controller app (Flutter UI + Rust core)  ── sign-in / grants (optional) ─�
    recording.
 3. Shared sessions, white label, assisted support, the reference self-hosted provider.
 
-## 10. Open questions
+## 10. Built so far
+
+- 2026-12-04 — RustDesk 1.5.3 imported with its history (`upstream-1.5.3`), `hbb_common` vendored with its history
+  under `libs/hbb_common` (no submodule). Peer key exchange with ML-KEM-768 and the one-way rule with RustDesk
+  (SRM16, §5.1). App icons (`res/branding/generate.py` writes every icon the apps read).
+- Next: the app's own name, identifiers and data directory (today a build still calls itself RustDesk and would
+  share RustDesk's settings on the same computer); no RustDesk public server as the default for SuperRemote devices,
+  with a separate server choice for reaching RustDesk devices; the controller shows whether a session is
+  post-quantum; SuperRemote's rendezvous and relay servers.
+
+Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.
+
+## 11. Open questions
 
 - Phase 1 order: field devices (lockers, kiosks) first, or office computers first?
 - Hosting of the rendezvous and relay servers: Superroute's existing relay hosts, or new ones per region.

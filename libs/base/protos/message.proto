@@ -715,6 +715,9 @@ message PublicKey {
   // The key exchange version the controller picked, the highest both sides speak; absent,
   // i.e. 0, is the original scheme.
   uint32 kx_version = 3;
+  // SuperRemote: ML-KEM-768 ciphertext for the encapsulation key in the device's IdPk. Absent
+  // from RustDesk controllers, which a SuperRemote device therefore refuses.
+  bytes pq_ciphertext = 100;
 }
 
 message SignedId { bytes id = 1; }

@@ -10,6 +10,10 @@ message IdPk {
   string dtls_fingerprint = 3;
   // Newest key exchange version the signer speaks; absent, i.e. 0, is the original scheme.
   uint32 kx_version = 4;
+  // SuperRemote: ML-KEM-768 encapsulation key of this connection, signed with the rest. A
+  // controller that knows it answers with PublicKey.pq_ciphertext and both sides mix the shared
+  // secret into the session key. RustDesk does not use the field number and ignores it.
+  bytes pq_kem_pk = 100;
 }
 
 message RegisterPeer {

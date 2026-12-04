@@ -73,6 +73,7 @@ async-recursion = "1.1"
 # and work through the upgrade checklist at the top of src/webrtc.rs first.
 webrtc = { version = "0.13.0", optional = true }
 libloading = "0.8"
+ml-kem = { version = "0.3", features = ["getrandom"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 mac_address = "1.1"

@@ -262,13 +262,33 @@ pub async fn create_tcp_connection(
 /// Our signed identity goes out and, when `secure`, the controller's reply keys `stream`.
 /// Separate so it can be raced against the connection's eviction.
 async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()> {
-    let (sk, pk) = Config::get_key_pair();
-    if secure && pk.len() == sign::PUBLICKEYBYTES && sk.len() == sign::SECRETKEYBYTES {
+    identity_handshake_as(stream, secure, Config::get_key_pair(), Config::get_id).await?;
+    Ok(())
+}
+
+/// [`identity_handshake`] with the identity given, so it runs without the device's stored one.
+/// Answers whether the session key came from the post-quantum exchange.
+pub(crate) async fn identity_handshake_as(
+    stream: &mut Stream,
+    secure: bool,
+    (sk, pk): (Vec<u8>, Vec<u8>),
+    id: impl FnOnce() -> String,
+) -> ResultType<bool> {
+    let mut post_quantum_keyed = false;
+    let keyed = secure && pk.len() == sign::PUBLICKEYBYTES && sk.len() == sign::SECRETKEYBYTES;
+    // SuperRemote (SRM16): a session without the key exchange cannot have had a post-quantum
+    // one, so it is refused like a controller that offers none.
+    if !keyed && hbb_common::pq_kx::INBOUND_REQUIRES_PQ {
+        bail!("refused: a connection without key exchange has no post-quantum key exchange");
+    }
+    if keyed {
         let mut sk_ = [0u8; sign::SECRETKEYBYTES];
         sk_[..].copy_from_slice(&sk);
         let sk = sign::SecretKey(sk_);
         let mut msg_out = Message::new();
         let (our_pk_b, our_sk_b) = box_::gen_keypair();
+        // SuperRemote (SRM16): the ML-KEM-768 key of this connection, signed with our identity.
+        let pq = hbb_common::pq_kx::Responder::new();
         // On a WebRTC transport, bind our DTLS certificate fingerprint to our signed identity so
         // the controller can verify the DTLS channel it negotiated actually terminates at us
         // (not a rendezvous/relay that swapped the SDP fingerprint). Empty on other transports.
@@ -289,10 +309,11 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
         msg_out.set_signed_id(SignedId {
             id: sign::sign(
                 &IdPk {
-                    id: Config::get_id(),
+                    id: id(),
                     pk: Bytes::from(our_pk_b.0.to_vec()),
                     dtls_fingerprint,
                     kx_version: advertised,
+                    pq_kem_pk: Bytes::from(pq.encapsulation_key().to_vec()),
                     ..Default::default()
                 }
                 .write_to_bytes()
@@ -309,11 +330,22 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
                 if let Ok(msg_in) = Message::parse_from_bytes(&bytes) {
                     if let Some(message::Union::PublicKey(pk)) = msg_in.union {
                         if pk.asymmetric_value.len() == box_::PUBLICKEYBYTES {
+                            // Refuses a controller without the post-quantum exchange (RustDesk).
+                            let post_quantum = hbb_common::pq_kx::admit_inbound(
+                                &pk.pq_ciphertext,
+                                stream.is_webrtc(),
+                            )?;
                             let key = tcp::Encrypt::decode(
                                 &pk.symmetric_value,
                                 &pk.asymmetric_value,
                                 &our_sk_b,
                             )?;
+                            let key = if post_quantum {
+                                pq.session_key(&key, &pk.pq_ciphertext)?
+                            } else {
+                                key
+                            };
+                            post_quantum_keyed = post_quantum;
                             if pk.kx_version > advertised {
                                 bail!(
                                     "Handshake failed: key exchange version {} not offered, {} was",
@@ -334,11 +366,17 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
                         } else if pk.asymmetric_value.is_empty() {
                             Config::set_key_confirmed(false);
                             log::info!("Force to update pk");
+                            if hbb_common::pq_kx::INBOUND_REQUIRES_PQ {
+                                bail!("refused: the controller did not complete the key exchange");
+                            }
                         } else {
                             bail!("Handshake failed: invalid public sign key length from peer");
                         }
                     } else {
                         log::error!("Handshake failed: invalid message type");
+                        if hbb_common::pq_kx::INBOUND_REQUIRES_PQ {
+                            bail!("refused: the controller did not complete the key exchange");
+                        }
                     }
                 } else {
                     bail!("Handshake failed: invalid message format");
@@ -350,7 +388,7 @@ async fn identity_handshake(stream: &mut Stream, secure: bool) -> ResultType<()>
         }
     }
 
-    Ok(())
+    Ok(post_quantum_keyed)
 }
 
 pub(crate) async fn accept_connection(

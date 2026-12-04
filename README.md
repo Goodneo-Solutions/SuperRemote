@@ -5,7 +5,9 @@ control macOS, Windows, Linux and Android. Built on a fork of RustDesk (AGPL-3.0
 and password); signing in to a provider — Superroute is one — adds device lists, permissions, audit, device-fleet
 operations and SuperCam monitoring. Post-quantum transport and device identities throughout.
 
-Status: design draft (docs/DESIGN.md). Nothing is built yet.
+Status: early development (docs/DESIGN.md §10). The fork of RustDesk 1.5.3 is in place with the post-quantum peer key
+exchange: SuperRemote can control RustDesk devices, and a RustDesk client cannot control a SuperRemote device. The
+app still carries RustDesk's name and identifiers in most places.
 
 License: AGPL-3.0, as the RustDesk code it is based on. Sign-in providers (such as Superroute's servers) are separate
 programs that implement the documented provider protocol; they are not part of this repository.

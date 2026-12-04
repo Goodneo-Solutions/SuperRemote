@@ -2446,6 +2446,16 @@ pub fn dtls_fingerprint_bound(signed_fp: &str, actual_fp: &str) -> bool {
     !signed_fp.is_empty() && signed_fp == actual_fp
 }
 
+/// SuperRemote (SRM16): the ML-KEM-768 encapsulation key a device signed into its identity
+/// message; empty from a RustDesk device, which has no post-quantum exchange. `signed` must
+/// already have verified under `key` ([`decode_id_pk_dtls`]).
+pub fn decode_id_pk_pq(signed: &[u8], key: &sign::PublicKey) -> ResultType<Vec<u8>> {
+    let res = IdPk::parse_from_bytes(
+        &sign::verify(signed, key).map_err(|_| anyhow!("Signature mismatch"))?,
+    )?;
+    Ok(res.pq_kem_pk.to_vec())
+}
+
 pub fn create_symmetric_key_msg(their_pk_b: [u8; 32]) -> (Bytes, Bytes, secretbox::Key) {
     let their_pk_b = box_::PublicKey(their_pk_b);
     let (our_pk_b, out_sk_b) = box_::gen_keypair();
