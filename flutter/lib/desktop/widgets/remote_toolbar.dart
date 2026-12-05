@@ -347,7 +347,7 @@ class _ToolbarTheme {
 
   static double dividerSpaceToAction = isWindows ? 8 : 14;
 
-  static double menuBorderRadius = 10.0;
+  static double menuBorderRadius = 14.0;
   static EdgeInsets menuPadding = isWindows
       ? EdgeInsets.fromLTRB(4, 12, 4, 12)
       : EdgeInsets.fromLTRB(6, 14, 6, 14);
@@ -360,9 +360,13 @@ class _ToolbarTheme {
       MyTheme.color(context).divider;
 
   static MenuStyle defaultMenuStyle(BuildContext context) => MenuStyle(
-        side: MaterialStateProperty.all(BorderSide(
+        backgroundColor: const MaterialStatePropertyAll(railColor),
+        surfaceTintColor: const MaterialStatePropertyAll(Colors.transparent),
+        shadowColor: const MaterialStatePropertyAll(Color(0x88000000)),
+        elevation: const MaterialStatePropertyAll(12),
+        side: MaterialStateProperty.all(const BorderSide(
           width: 1,
-          color: borderColor(context),
+          color: railBorder,
         )),
         shape: MaterialStatePropertyAll(RoundedRectangleBorder(
             borderRadius:
@@ -409,6 +413,128 @@ const Map<String, IconData> _railIcons = {
   'assets/close.svg': Icons.power_settings_new_rounded,
   'assets/display_switcher.svg': Icons.desktop_windows_outlined,
 };
+
+/// The icons of the panels' entries, by the entry's text key.
+const Map<String, IconData> _osdIcons = {
+  'Adjust Window': Icons.fit_screen_rounded,
+  'Apps': Icons.apps_rounded,
+  'Back': Icons.arrow_back_rounded,
+  'Home': Icons.home_rounded,
+  'Power': Icons.power_settings_new_rounded,
+  'Volume up': Icons.volume_up_rounded,
+  'Volume down': Icons.volume_down_rounded,
+  'Codec': Icons.movie_filter_rounded,
+  'Image Quality': Icons.high_quality_rounded,
+  'Good image quality': Icons.hd_rounded,
+  'Balanced': Icons.balance_rounded,
+  'Optimize reaction time': Icons.speed_rounded,
+  'Custom': Icons.tune_rounded,
+  'Resolution': Icons.aspect_ratio_rounded,
+  'Virtual display': Icons.add_to_queue_rounded,
+  'Plug out all': Icons.remove_from_queue_rounded,
+  'Privacy mode': Icons.visibility_off_rounded,
+  'View Mode': Icons.visibility_rounded,
+  'Scale original': Icons.crop_original_rounded,
+  'Scale adaptive': Icons.fit_screen_rounded,
+  'Scale custom': Icons.zoom_in_rounded,
+  'ScrollAuto': Icons.swipe_rounded,
+  'Scrollbar': Icons.swap_vert_rounded,
+  'ScrollEdge': Icons.border_outer_rounded,
+  'Show remote cursor': Icons.mouse_rounded,
+  'Show my cursor': Icons.near_me_rounded,
+  'Follow remote cursor': Icons.my_location_rounded,
+  'Follow remote window focus': Icons.center_focus_strong_rounded,
+  'Zoom cursor': Icons.zoom_out_map_rounded,
+  'Show quality monitor': Icons.monitor_heart_rounded,
+  'Mute': Icons.volume_off_rounded,
+  'True color (4:4:4)': Icons.palette_rounded,
+  'Enable file copy and paste': Icons.file_copy_rounded,
+  'Disable clipboard': Icons.content_paste_off_rounded,
+  'Lock after session end': Icons.lock_clock_rounded,
+  'Show displays as individual windows': Icons.window_rounded,
+  'Use all my displays for the remote session': Icons.monitor_rounded,
+  'Reverse mouse wheel': Icons.swap_vertical_circle_rounded,
+  'Relative mouse mode': Icons.gamepad_rounded,
+  'Swap control-command key': Icons.keyboard_command_key_rounded,
+  'swap-left-right-mouse': Icons.swap_horiz_rounded,
+  'Local keyboard type': Icons.keyboard_rounded,
+  'Trackpad speed': Icons.touch_app_rounded,
+  'Send clipboard keystrokes': Icons.keyboard_double_arrow_right_rounded,
+  'OS Password': Icons.password_rounded,
+  'Transfer file': Icons.folder_copy_rounded,
+  'View camera': Icons.videocam_rounded,
+  'Terminal': Icons.terminal_rounded,
+  'TCP tunneling': Icons.cable_rounded,
+  'Note': Icons.sticky_note_2_rounded,
+  'Insert Ctrl + Alt + Del': Icons.keyboard_alt_rounded,
+  'Insert Lock': Icons.lock_rounded,
+  'Restart remote device': Icons.restart_alt_rounded,
+  'Request Elevation': Icons.admin_panel_settings_rounded,
+  'Switch Sides': Icons.swap_horizontal_circle_rounded,
+  'Refresh': Icons.refresh_rounded,
+  'Take screenshot': Icons.screenshot_monitor_rounded,
+  'Copy Fingerprint': Icons.fingerprint_rounded,
+  'Reset canvas': Icons.restore_rounded,
+  'Text chat': Icons.chat_bubble_outline_rounded,
+  'Voice call': Icons.call_rounded,
+  'End call': Icons.call_end_rounded,
+  'Block user input': Icons.block_rounded,
+  'Unblock user input': Icons.lock_open_rounded,
+  'Recording': Icons.radio_button_checked_rounded,
+  'Legacy mode': Icons.keyboard_outlined,
+  'Map mode': Icons.keyboard_alt_outlined,
+  'Translate mode': Icons.translate_rounded,
+  'Shrink': Icons.zoom_in_map_rounded,
+  'Stretch': Icons.zoom_out_map_rounded,
+  'Original': Icons.crop_original_rounded,
+};
+
+Map<String, IconData>? _osdIconsByText;
+String _osdIconsLang = '';
+
+String? _textOf(Widget? w) {
+  if (w is Text) return w.data;
+  if (w is Flex) {
+    for (final c in w.children) {
+      final t = _textOf(c);
+      if (t != null) return t;
+    }
+  }
+  if (w is SingleChildRenderObjectWidget) return _textOf(w.child);
+  if (w is Expanded) return _textOf(w.child);
+  if (w is Flexible) return _textOf(w.child);
+  return null;
+}
+
+/// The icon of an entry, found by the text it shows.
+IconData? _osdIconFor(Widget? child) {
+  final text = _textOf(child);
+  if (text == null) return null;
+  final lang = translate('Close');
+  if (_osdIconsByText == null || _osdIconsLang != lang) {
+    _osdIconsLang = lang;
+    _osdIconsByText = {
+      for (final e in _osdIcons.entries) translate(e.key): e.value
+    };
+  }
+  return _osdIconsByText![text];
+}
+
+Widget? _osdLeading(Widget? child) {
+  final icon = _osdIconFor(child);
+  return icon == null ? null : Icon(icon, size: 18);
+}
+
+/// The entry's child with its icon before it, for the entries that have no leading slot.
+Widget? _osdWithIcon(Widget? child) {
+  final icon = _osdIconFor(child);
+  if (icon == null || child == null) return child;
+  return Row(mainAxisSize: MainAxisSize.min, children: [
+    Icon(icon, size: 18, color: const Color(0xCCFFFFFF)),
+    const SizedBox(width: 10),
+    Flexible(child: child),
+  ]);
+}
 
 /// One button's face on the rail. The colour a caller gives says what state it is in.
 Widget _railFace(
@@ -1029,10 +1155,19 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
   }
 
   ThemeData themeData() {
-    return Theme.of(context).copyWith(
+    // SuperRemote: the panels are an on-screen display over the picture, dark whatever the
+    // application's theme is.
+    return MyTheme.darkTheme.copyWith(
+      menuTheme: MenuThemeData(style: _ToolbarTheme.defaultMenuStyle(context)),
       menuButtonTheme: MenuButtonThemeData(
         style: ButtonStyle(
-          minimumSize: MaterialStatePropertyAll(Size(64, 32)),
+          foregroundColor: MaterialStateProperty.resolveWith((states) =>
+              states.contains(MaterialState.disabled)
+                  ? const Color(0x61FFFFFF)
+                  : Colors.white),
+          iconColor: const MaterialStatePropertyAll(Color(0xCCFFFFFF)),
+          overlayColor: const MaterialStatePropertyAll(Color(0x24FFFFFF)),
+          minimumSize: MaterialStatePropertyAll(Size(64, 34)),
           textStyle: MaterialStatePropertyAll(
             TextStyle(fontWeight: FontWeight.normal),
           ),
@@ -1043,7 +1178,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       ),
       dividerTheme: DividerThemeData(
         space: _ToolbarTheme.dividerSpaceToAction,
-        color: _ToolbarTheme.dividerColor(context),
+        color: _ToolbarTheme.railBorder,
       ),
       menuBarTheme: MenuBarThemeData(
           style: MenuStyle(
@@ -3291,6 +3426,7 @@ class _SubmenuButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return SubmenuButton(
       key: key,
+      leadingIcon: _osdLeading(child),
       child: child,
       menuChildren:
           menuChildren.map((e) => _buildPointerTrackWidget(e, ffi)).toList(),
@@ -3324,6 +3460,7 @@ class MenuButton extends StatelessWidget {
                 onPressed?.call();
               }
             : null,
+        leadingIcon: _osdLeading(child),
         trailingIcon: trailingIcon,
         child: child);
   }
@@ -3347,7 +3484,7 @@ class CkbMenuButton extends StatelessWidget {
     return CheckboxMenuButton(
       key: key,
       value: value,
-      child: child,
+      child: _osdWithIcon(child),
       onChanged: onChanged != null
           ? (bool? value) {
               if (ffi != null) {
@@ -3383,7 +3520,7 @@ class RdoMenuButton<T> extends StatelessWidget {
     return RadioMenuButton(
       value: value,
       groupValue: groupValue,
-      child: child,
+      child: _osdWithIcon(child),
       closeOnActivate: closeOnActivate,
       onChanged: onChanged != null
           ? (T? value) {
