@@ -538,7 +538,12 @@ impl Client {
         // WebRTC uses its own ICE sockets and does not depend on the legacy UDP punch socket.
         // When this request carries an offer, `_start_inner` keeps its rendezvous socket solely
         // for trickle signaling; a separate offer-less request owns any TCP punch attempt.
-        let webrtc_offerer = if Self::should_create_webrtc_offerer(&interface) {
+        // SuperRemote: a RustDesk device is reached the way RustDesk reaches it, without WebRTC.
+        // sQRTC is for SuperRemote devices; raced against a RustDesk device's own WebRTC it
+        // gave sessions that opened on a black picture.
+        let webrtc_offerer = if Self::should_create_webrtc_offerer(&interface)
+            && !crate::common::is_rustdesk_server(&rendezvous_server)
+        {
             // ICE policy follows relay-by-POLICY, not force_relay: under WebSocket the
             // latter is set for the classic paths, but ICE opens its own sockets and may
             // still go direct - that is the only P2P path ws deployments have.

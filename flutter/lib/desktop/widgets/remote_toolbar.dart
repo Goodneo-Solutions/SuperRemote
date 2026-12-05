@@ -903,9 +903,8 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
   }
 
   _debouncerHideProc(int v) {
-    if (!pin && collapse.isFalse && _isCursorOverImage && _dragging.isFalse) {
-      collapse.value = true;
-    }
+    // SuperRemote: the rail stays until the person folds it away.
+
   }
 
   @override
@@ -1058,7 +1057,6 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
 
   Widget _buildToolbar(
       BuildContext context, _ToolbarEdge edge, bool isHorizontal) {
-    if (_dragging.isFalse) triggerAutoHide();
     final List<Widget> sessionItems = [];
     sessionItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
