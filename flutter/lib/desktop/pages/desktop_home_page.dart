@@ -6,6 +6,7 @@ import 'package:auto_size_text/auto_size_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/superroute.dart';
+import 'package:flutter_hbb/desktop/pages/sr_shell.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/animated_rotation_widget.dart';
 import 'package:flutter_hbb/common/widgets/custom_password.dart';
@@ -60,14 +61,28 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Widget build(BuildContext context) {
     super.build(context);
     final isIncomingOnly = bind.isIncomingOnly();
+    // An install that only receives sessions keeps RustDesk's one-pane window: it has no
+    // machines to show and nothing to connect to.
+    if (isIncomingOnly) {
+      return _buildBlock(child: buildLeftPane(context));
+    }
+    // SuperRemote: machines first, a rail on the left (sr_shell.dart).
     return _buildBlock(
-        child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        buildLeftPane(context),
-        if (!isIncomingOnly) const VerticalDivider(width: 1),
-        if (!isIncomingOnly) Expanded(child: buildRightPane(context)),
-      ],
+        child: SrShell(
+      connectPage: buildRightPane(context),
+      controllable: !bind.isOutgoingOnly(),
+      onSettings: () {
+        if (DesktopSettingPage.tabKeys.isNotEmpty) {
+          DesktopSettingPage.switch2page(DesktopSettingPage.tabKeys[0]);
+        }
+      },
+      deviceNotices: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          buildPresetPasswordWarning(),
+          Obx(() => buildHelpCards(stateGlobal.updateUrl.value)),
+        ],
+      ),
     ));
   }
 

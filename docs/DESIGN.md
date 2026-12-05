@@ -97,6 +97,19 @@ our changes (a monthly merge of upstream releases, reviewed).
   then be given one app of a machine and nothing else of it. The device enforces it: a grant for an app opens no
   desktop session.
 
+### 3.3 The interface (settled 2026-12-04: not RustDesk's, redesigned; machines first with a rail)
+
+- **Desktop home.** A rail on the left in the Super apps' blue gradient (machines, connecting by ID, this
+  machine, settings at the bottom); the window opens on "My machines": the account's machines as cards with their
+  state, a Desktop button and a terminal menu (the terminal and its shortcuts), a search, and registering a
+  machine by its pairing code; signed out, the page is the sign-in. "This machine" holds the ID, the one-time
+  password, the registration with the provider (the pairing code or that it is registered) and what the machine
+  still needs (permissions). Connecting by ID is a page of its own, for machines without an account and RustDesk
+  devices. An install that only receives sessions keeps the one-pane window.
+- **Colours.** #3B8CFE → #1A55C6 → #0A2F8A, orange #FD7E14 for what needs attention, light and dark.
+- **Still RustDesk's** (to redesign next): the page for connecting by ID and its peer lists, the settings, the
+  session window and its toolbar, the dialogs, and the whole mobile interface.
+
 ### 3.2 The web client and the iOS client (SRM21, SRM22; proposals for the build)
 
 - **Web client.** A browser speaks only WebSocket and WebRTC. With SuperRTC (§5.2) a browser reaches a device
@@ -353,6 +366,11 @@ programs:
   (`provider-grant-<id>`). Checked by the Dart analyzer only: the app was not built or run, no screen of this was
   seen, and nothing was tried against a running Superroute. No screen to edit shortcuts or to change a machine's
   settings yet; a session that reconnects does not ask for a new grant.
+- 2026-12-04 — The desktop home redesigned (§3.3, `flutter/lib/desktop/pages/sr_shell.dart`). The app was built
+  for macOS arm64 for the first time (Flutter 3.44.9 with the 3.44 source patches, the bridge generated, release
+  core) and run: it starts, mints its uid, proves its key and is given a pairing code by a local stand-in for the
+  provider. Nobody but the product owner has seen the new home on screen; the session by grant between two
+  machines is not run yet (it needs a rendezvous server).
 - Next: the SuperRemote server (§7.1); until it exists a build still names RustDesk's public server as its default,
   which must be gone before any release. ML-DSA-65 identities (SRM7).
 

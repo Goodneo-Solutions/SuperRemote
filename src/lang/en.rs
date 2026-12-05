@@ -292,5 +292,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("api_server_empty_tip", "With API Server empty, your custom server defaults to HTTP. Contact your administrator to enable HTTPS."),
         ("android-logs-folder-tip", "Choose Android → media to store log files."),
         ("install-directory-not-empty-tip", "The selected folder is not empty. Installation may delete existing data. Consider choosing a different folder."),
+        ("register_machine_tip", "Enter the pairing code shown on the machine to register."),
+        ("sign_in_superroute_tip", "After signing in, the machines you may reach are listed. Connecting by ID needs no account."),
+        ("registered_machine_tip", "This machine is registered with Superroute. Its owner's account decides who reaches it."),
+        ("pairing_code_tip", "Enter this code in Superroute, or in a SuperRemote that is signed in, to register this machine with the account."),
     ].iter().cloned().collect();
 }
