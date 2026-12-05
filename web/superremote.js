@@ -206,7 +206,9 @@ function modifiersOf(event) {
  *
  * options: { rendezvous, relay, serverKey, deviceId, grant, name, canvas,
  *            onState(state, detail), onDisplays({current, displays}), onNotice({kind, title, text}),
- *            viewOnly, decoding (bits: 1 VP9, 2 AV1, 4 VP8; all by default), WebSocket }
+ *            viewOnly, decoding (bits: 1 VP9, 2 AV1, 4 VP8; all by default),
+ *            swapCommand (true, false or 'auto', the default: Control and Command change places
+ *            when one side is a Mac and the other is not), WebSocket }
  * States: 'connecting' → 'relay' → 'secured' → 'connected' → 'desktop' (the first picture) →
  * 'closed' | 'failed'.
  * The canvas takes the size of the device's display; the page scales it with CSS. It must be
@@ -240,6 +242,17 @@ export class DesktopSession extends Session {
     this.held = new Map();
     this.listeners = [];
     this.stamp = 0;
+    this.swap = options.swapCommand === true;
+  }
+
+  /** Whether Control and Command (the Windows key) change places on the way to the device. */
+  get swapsCommand() { return this.swap; }
+  set swapsCommand(on) { if (this.live) this._letGo(); this.swap = !!on; }
+
+  /** The modifiers of an event as the device is to see them. */
+  _mods(event) {
+    const m = modifiersOf(event);
+    return this.swap ? (m & ~10) | ((m & 2) << 2) | ((m & 8) >> 2) : m;
   }
 
   async _core() {
@@ -254,7 +267,15 @@ export class DesktopSession extends Session {
     switch (kind) {
       case 5:
         this.admitted = true;
-        this._state('connected', JSON.parse(text(payload)));
+        {
+          const peer = JSON.parse(text(payload));
+          if (this.o.swapCommand === undefined || this.o.swapCommand === 'auto') {
+            // The copy key is Command on a Mac and Control elsewhere: each side keeps its own habit.
+            const macHere = /mac/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '');
+            this.swap = macHere !== /mac/i.test(peer.platform || '');
+          }
+          this._state('connected', peer);
+        }
         this._listen();
         break;
       case 10: {
@@ -415,7 +436,7 @@ export class DesktopSession extends Session {
     this._on(canvas, 'contextmenu', (e) => e.preventDefault());
     this._on(canvas, 'wheel', (e) => {
       const steps = (delta) => (delta === 0 ? 0 : -Math.sign(delta) * Math.min(3, Math.max(1, Math.round(Math.abs(delta) / 100))));
-      if (this.live) this._run(this.core.mouse(MOUSE_WHEEL, steps(e.deltaX), steps(e.deltaY), modifiersOf(e)));
+      if (this.live) this._run(this.core.mouse(MOUSE_WHEEL, steps(e.deltaX), steps(e.deltaY), this._mods(e)));
       e.preventDefault();
     }, { passive: false });
     this._on(canvas, 'keydown', (e) => this._key(e, true));
@@ -446,7 +467,7 @@ export class DesktopSession extends Session {
       this.moving = 0;
       if (!this.live || !this.moved) return;
       const [x, y] = this._place(this.moved);
-      this._run(this.core.mouse(MOUSE_MOVE, x, y, modifiersOf(this.moved)));
+      this._run(this.core.mouse(MOUSE_MOVE, x, y, this._mods(this.moved)));
       this.moved = null;
     });
   }
@@ -456,7 +477,7 @@ export class DesktopSession extends Session {
     if (!this.live || !button) return;
     const [x, y] = this._place(event);
     this.moved = null;
-    this._run(this.core.mouse(kind | (button << 3), x, y, modifiersOf(event)));
+    this._run(this.core.mouse(kind | (button << 3), x, y, this._mods(event)));
   }
 
   _key(event, down) {
@@ -464,18 +485,19 @@ export class DesktopSession extends Session {
     // The page's own paste: the text goes to the device first, then the keys (see _paste).
     const pasting = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'v';
     if (pasting && down && !event.repeat) {
-      this.pasteKey = { chr: 'v'.codePointAt(0), mods: modifiersOf(event) };
+      this.pasteKey = { chr: 'v'.codePointAt(0), mods: this._mods(event) };
       this.pasteTimer = setTimeout(() => this._paste(null), 120);
       return;
     }
     if (pasting) { event.preventDefault(); return; }
     event.preventDefault();
     if (event.isComposing || event.key === 'Dead' || event.key === 'Process') return;
-    const control = CONTROL_CODES[event.code] || CONTROL_KEYS[event.key];
+    let control = CONTROL_CODES[event.code] || CONTROL_KEYS[event.key];
+    if (control && this.swap) control = { 4: 23, 23: 4, 74: 64, 64: 74 }[control] || control;
     if (control) {
       // A modifier says itself; it is not held "with" itself.
       const bit = { 29: 1, 73: 1, 4: 2, 74: 2, 1: 4, 75: 4, 23: 8, 64: 8 }[control] || 0;
-      this._send(event.code || event.key, down, (mods) => this.core.keyControl(control, down, mods), modifiersOf(event) & ~bit);
+      this._send(event.code || event.key, down, (mods) => this.core.keyControl(control, down, mods), this._mods(event) & ~bit);
       return;
     }
     const points = Array.from(event.key);
@@ -484,7 +506,7 @@ export class DesktopSession extends Session {
     if (hotkey) {
       // With Control, Alt or the Meta key held it is the key that counts, not what it would type.
       const chr = event.key.toLowerCase().codePointAt(0);
-      this._send(event.code || event.key, down, (mods) => this.core.keyChar(chr, down, mods), modifiersOf(event));
+      this._send(event.code || event.key, down, (mods) => this.core.keyChar(chr, down, mods), this._mods(event));
     } else {
       // A character is typed as it is: Shift and the layout have done their part here.
       const chr = event.key.codePointAt(0);
@@ -520,7 +542,8 @@ export class DesktopSession extends Session {
   _letGo() {
     if (!this.live) { this.held.clear(); return; }
     for (const [name] of this.held) {
-      const control = CONTROL_CODES[name] || CONTROL_KEYS[name];
+      let control = CONTROL_CODES[name] || CONTROL_KEYS[name];
+      if (control && this.swap) control = { 4: 23, 23: 4, 74: 64, 64: 74 }[control] || control;
       if (control) this._run(this.core.keyControl(control, false, 0));
     }
     this.held.clear();
