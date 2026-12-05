@@ -2024,6 +2024,10 @@ impl Connection {
             platform_additions.insert("support_view_camera".into(), json!(true));
         }
 
+        // Its files can be mounted as a drive by the controller.
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        platform_additions.insert("drive".into(), json!(true));
+
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         if !platform_additions.is_empty() {
             pi.platform_additions = serde_json::to_string(&platform_additions).unwrap_or("".into());
@@ -3562,6 +3566,22 @@ impl Connection {
                         }
                     }
                     if handle_fa {
+                        // A mapped drive: answered off this thread, each request on its own.
+                        if let Some(file_action::Union::Drive(request)) = fa.union {
+                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                            if let Some(tx) = self.inner.tx.clone() {
+                                let read_only =
+                                    crate::get_builtin_option(keys::OPTION_ONE_WAY_FILE_TRANSFER)
+                                        == "Y";
+                                tokio::task::spawn_blocking(move || {
+                                    let answer = super::drive::answer(request, read_only);
+                                    tx.send((Instant::now(), Arc::new(answer))).ok();
+                                });
+                            }
+                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                            let _ = request;
+                            return true;
+                        }
                         if self.delayed_read_dir.is_some() {
                             if let Some(file_action::Union::ReadDir(rd)) = fa.union {
                                 self.delayed_read_dir = Some((rd.path, rd.include_hidden));

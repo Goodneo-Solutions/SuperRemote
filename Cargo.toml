@@ -110,6 +110,11 @@ clipboard-master = { git = "https://github.com/rustdesk-org/clipboard-master" }
 portable-pty = { git = "https://github.com/rustdesk-org/wezterm", branch = "rustdesk/pty_based_0.8.1", package = "portable-pty" }
 
 system_shutdown = "4.0"
+# A mapped drive: the device's files served to this machine's own WebDAV client.
+dav-server = { version = "0.12", default-features = false }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+futures-util = "0.3"
 qrcode-generator = "4.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -127,6 +132,7 @@ winapi = { version = "0.3", features = [
     "cfgmgr32",
     "ioapiset",
     "winspool",
+    "fileapi",
 ] }
 windows = { version = "0.61", features = [
     "Wdk_Foundation",

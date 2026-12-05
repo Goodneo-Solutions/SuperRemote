@@ -3831,7 +3831,7 @@ impl LoginConfigHandler {
     }
 
     /// Create a [`Message`] for login.
-    fn create_login_msg(
+    pub(crate) fn create_login_msg(
         &self,
         os_username: String,
         os_password: String,

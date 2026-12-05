@@ -2493,6 +2493,42 @@ pub fn main_account_auth_result() -> String {
     account_auth_result()
 }
 
+/// Mounts a device's files as a drive of this machine. Answers JSON: `{"place": …}` or
+/// `{"error": …}`. It waits for the session and the mount.
+pub fn main_drive_map(id: String) -> String {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let answer = match crate::drive::map(&id) {
+        Ok(place) => serde_json::json!({ "place": place }),
+        Err(err) => serde_json::json!({ "error": err.to_string() }),
+    };
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let answer = serde_json::json!({ "error": format!("No drive on this system for {id}") });
+    answer.to_string()
+}
+
+pub fn main_drive_unmap(id: String) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    crate::drive::unmap(&id);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = id;
+}
+
+/// The drives mounted now, as JSON: `[{"id": …, "place": …, "name": …}]`.
+pub fn main_drive_list() -> SyncReturn<String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    return SyncReturn(crate::drive::mapped());
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return SyncReturn("[]".to_owned());
+}
+
+/// Shows a mounted drive in the system's file browser.
+pub fn main_drive_show(place: String) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    crate::drive::show(&place);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = place;
+}
+
 pub fn main_on_main_window_close() {
     // may called more than one times
     #[cfg(windows)]

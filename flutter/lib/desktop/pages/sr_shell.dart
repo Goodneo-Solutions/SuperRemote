@@ -264,10 +264,15 @@ class _MachinesPageState extends State<_MachinesPage> {
   final _password = TextEditingController();
   String _message = '';
   bool _busy = false;
+  Timer? _drives;
 
   @override
   void initState() {
     super.initState();
+    // A drive goes away by itself when its session ends.
+    _account.loadDrives();
+    _drives = Timer.periodic(
+        const Duration(seconds: 4), (_) => _account.loadDrives());
     _account.restore();
     _email.text = _account.email.value;
     if (_account.signedIn.value) {
@@ -277,6 +282,7 @@ class _MachinesPageState extends State<_MachinesPage> {
 
   @override
   void dispose() {
+    _drives?.cancel();
     _search.dispose();
     _email.dispose();
     _password.dispose();
@@ -492,6 +498,8 @@ class _MachinesPageState extends State<_MachinesPage> {
         onOpen: ({TerminalShortcut? shortcut, bool terminal = false}) => _run(
             () => _account.open(context, devices[i],
                 shortcut: shortcut, terminal: terminal)),
+        onMapDrive: () => _run(() => _account.mapDrive(devices[i])),
+        onUnmapDrive: () => _run(() => _account.unmapDrive(devices[i])),
       ),
     );
   }
@@ -543,9 +551,15 @@ class _MachineCard extends StatefulWidget {
   final SuperrouteDevice device;
   final bool busy;
   final _OpenMachine onOpen;
+  final VoidCallback onMapDrive;
+  final VoidCallback onUnmapDrive;
 
   const _MachineCard(
-      {required this.device, required this.busy, required this.onOpen});
+      {required this.device,
+      required this.busy,
+      required this.onOpen,
+      required this.onMapDrive,
+      required this.onUnmapDrive});
 
   @override
   State<_MachineCard> createState() => _MachineCardState();
@@ -562,6 +576,63 @@ class _MachineCardState extends State<_MachineCard> {
     }
     if (p.contains('linux')) return Icons.dns_rounded;
     return Icons.desktop_windows_rounded;
+  }
+
+  /// The machine's files as a drive of this one: mounts it, and once it is mounted shows it
+  /// or takes it away.
+  Widget _drive(BuildContext context, bool enabled) {
+    return ValueListenableBuilder<Map<String, String>>(
+      valueListenable: SuperrouteAccount.instance.drives,
+      builder: (context, drives, _) {
+        final place = drives[widget.device.remoteId];
+        final color =
+            enabled ? SrColors.primary : Theme.of(context).disabledColor;
+        final face = Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: place != null ? SrColors.primary : null,
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: place != null ? SrColors.primary : color),
+          ),
+          child: Icon(Icons.storage_rounded,
+              size: 17, color: place != null ? Colors.white : color),
+        );
+        if (place == null) {
+          return Tooltip(
+            message: translate('Map drive'),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(9),
+              onTap: enabled ? widget.onMapDrive : null,
+              child: face,
+            ),
+          );
+        }
+        return PopupMenuButton<bool>(
+          tooltip: translate('Mapped drive'),
+          position: PopupMenuPosition.under,
+          itemBuilder: (_) => [
+            PopupMenuItem<bool>(
+                value: true,
+                child: Row(children: [
+                  const Icon(Icons.folder_open_rounded, size: 17),
+                  const SizedBox(width: 8),
+                  Text(translate('Show drive')),
+                ])),
+            PopupMenuItem<bool>(
+                value: false,
+                child: Row(children: [
+                  const Icon(Icons.eject_rounded, size: 17),
+                  const SizedBox(width: 8),
+                  Text(translate('Disconnect drive')),
+                ])),
+          ],
+          onSelected: (show) => show
+              ? bind.mainDriveShow(place: place)
+              : widget.onUnmapDrive(),
+          child: face,
+        );
+      },
+    );
   }
 
   @override
@@ -695,6 +766,10 @@ class _MachineCardState extends State<_MachineCard> {
                     ),
                   ),
                 ),
+                if (isDesktop) ...[
+                  const SizedBox(width: 8),
+                  _drive(context, enabled),
+                ],
               ],
             ),
           ],

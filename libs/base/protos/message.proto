@@ -409,6 +409,78 @@ message FileRename {
   string new_name = 3;
 }
 
+// The device's files read and written in place, for a drive the controller mounts. Paths are
+// absolute with `/` between names; on Windows `/` lists the drives and `/C:/Users` is a folder.
+message DriveRead {
+  string path = 1;
+  uint64 offset = 2;
+  uint32 length = 3;
+}
+
+message DriveWrite {
+  string path = 1;
+  uint64 offset = 2;
+  bytes data = 3;
+}
+
+// Makes the file when it is not there. `new_only` refuses one that is; `truncate` empties it.
+message DriveCreate {
+  string path = 1;
+  bool new_only = 2;
+  bool truncate = 3;
+}
+
+message DriveMove {
+  string from = 1;
+  string to = 2;
+}
+
+message DriveSetLen {
+  string path = 1;
+  uint64 length = 2;
+}
+
+message DriveRequest {
+  int32 id = 1;
+  oneof union {
+    string stat = 2;
+    string list = 3;
+    DriveRead read = 4;
+    DriveWrite write = 5;
+    DriveCreate create = 6;
+    string create_dir = 7;
+    string remove_file = 8;
+    string remove_dir = 9;
+    DriveMove rename = 10;
+    DriveMove copy = 11;
+    DriveSetLen set_len = 12;
+    // The free and the whole space of the volume a path is on.
+    string space = 13;
+  }
+}
+
+message DriveEntries {
+  repeated FileEntry entries = 1;
+}
+
+message DriveSpace {
+  uint64 free = 1;
+  uint64 total = 2;
+}
+
+message DriveResponse {
+  int32 id = 1;
+  oneof union {
+    // not_found, exists, denied, not_empty, read_only, bad_path, or the system's words.
+    string error = 2;
+    FileEntry entry = 3;
+    DriveEntries entries = 4;
+    bytes data = 5;
+    bool done = 6;
+    DriveSpace space = 7;
+  }
+}
+
 message FileAction {
   oneof union {
     ReadDir read_dir = 1;
@@ -422,6 +494,7 @@ message FileAction {
     FileTransferSendConfirmRequest send_confirm = 9;
     FileRename rename = 10;
     ReadEmptyDirs read_empty_dirs = 11;
+    DriveRequest drive = 12;
   }
 }
 
@@ -435,6 +508,7 @@ message FileResponse {
     FileTransferDone done = 4;
     FileTransferDigest digest = 5;
     ReadEmptyDirsResponse empty_dirs = 6;
+    DriveResponse drive = 7;
   }
 }
 

@@ -1658,6 +1658,22 @@ class RustdeskImpl {
         () => js.context.callMethod('getByName', ['account_auth_result']));
   }
 
+  Future<String> mainDriveMap({required String id, dynamic hint}) {
+    throw UnimplementedError("mainDriveMap");
+  }
+
+  Future<void> mainDriveUnmap({required String id, dynamic hint}) {
+    throw UnimplementedError("mainDriveUnmap");
+  }
+
+  String mainDriveList({dynamic hint}) {
+    return '[]';
+  }
+
+  Future<void> mainDriveShow({required String place, dynamic hint}) {
+    throw UnimplementedError("mainDriveShow");
+  }
+
   Future<void> mainOnMainWindowClose({dynamic hint}) {
     throw UnimplementedError("mainOnMainWindowClose");
   }

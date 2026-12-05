@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -211,6 +212,51 @@ class SuperrouteAccount {
         body: {'pairing_code': code.trim()});
     if (!result.ok) return result.error;
     await loadDevices();
+    return null;
+  }
+
+  /// The drives mounted now: remote ID to where the drive is on this machine.
+  final ValueNotifier<Map<String, String>> drives = ValueNotifier({});
+
+  /// Reads the mounted drives again. A drive goes away by itself when its session ends.
+  void loadDrives() {
+    final found = <String, String>{};
+    try {
+      for (final drive in jsonDecode(bind.mainDriveList()) as List) {
+        found[drive['id'].toString()] = drive['place'].toString();
+      }
+    } catch (_) {}
+    if (!mapEquals(found, drives.value)) drives.value = found;
+  }
+
+  /// Mounts a device's files as a drive of this machine and shows it. The session behind the
+  /// drive is opened with a grant, as a desktop is.
+  Future<String?> mapDrive(SuperrouteDevice device) async {
+    final result = await _call(
+        'POST', '/api/v1/remote-devices/${device.id}/grants',
+        body: {'purpose': 'desktop'});
+    final grant = result.body?['grant']?.toString() ?? '';
+    if (!result.ok || grant.isEmpty) {
+      return result.error ?? translate('Failed');
+    }
+    await bind.mainSetLocalOption(
+        key: '$_kLocalGrantPrefix${device.remoteId}', value: grant);
+    Map answer = {};
+    try {
+      answer = jsonDecode(await bind.mainDriveMap(id: device.remoteId)) as Map;
+    } catch (_) {}
+    loadDrives();
+    final place = answer['place']?.toString() ?? '';
+    if (place.isEmpty) {
+      return translate(answer['error']?.toString() ?? 'Failed');
+    }
+    await bind.mainDriveShow(place: place);
+    return null;
+  }
+
+  Future<String?> unmapDrive(SuperrouteDevice device) async {
+    await bind.mainDriveUnmap(id: device.remoteId);
+    loadDrives();
     return null;
   }
 

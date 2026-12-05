@@ -859,5 +859,10 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Device", "本機"),
         ("rustdesk_network_tip", "在 RustDesk 的公共伺服器上尋找裝置。與 RustDesk 裝置的工作階段不是後量子加密的。"),
         ("password_encrypted_tip", "密碼經加密後只傳送給這台裝置。"),
+        ("Map drive", "對應磁碟"),
+        ("Mapped drive", "已對應的磁碟"),
+        ("Show drive", "顯示磁碟"),
+        ("Disconnect drive", "中斷磁碟"),
+        ("drive-unsupported-tip", "此裝置上的 SuperRemote 版本較舊，無法將其檔案對應為磁碟。請在裝置上更新。"),
     ].iter().cloned().collect();
 }
