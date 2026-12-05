@@ -1,3 +1,6 @@
+import 'dart:ui' show FontFeature;
+import 'dart:io';
+import 'package:flutter_hbb/models/state_model.dart';
 // SuperRemote: the desktop home (docs/DESIGN.md §3.3). Machines first: the account's machines
 // are what opens, a rail on the left changes between them, connecting by ID and this machine.
 // What was RustDesk's home — the ID and password on the left, the ID field on the right — is
@@ -771,6 +774,254 @@ class _DevicePageState extends State<_DevicePage> {
     );
   }
 
+  Widget _roundAction(IconData icon, String tip, VoidCallback onTap,
+      {Color? color, Color? background}) {
+    return Tooltip(
+      message: tip,
+      child: Material(
+        color: background ?? SrColors.primary.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: SizedBox(
+            width: 34,
+            height: 34,
+            child: Icon(icon, size: 17, color: color ?? SrColors.primary),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The machine's name, whether it can be reached, and its ID.
+  Widget _hero(BuildContext context, String idShown, String id) {
+    String name = '';
+    try {
+      name = Platform.localHostname.replaceAll('.local', '');
+    } catch (_) {}
+    return Container(
+      padding: const EdgeInsets.fromLTRB(24, 22, 22, 24),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [SrColors.light, SrColors.primary, SrColors.deep],
+          stops: [0, 0.55, 1],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+              color: SrColors.primary.withOpacity(0.28),
+              blurRadius: 24,
+              offset: const Offset(0, 10)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.laptop_mac_rounded,
+                    color: Colors.white, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600)),
+              ),
+              Obx(() {
+                final ready = stateGlobal.svcStatus.value == SvcStatus.ready;
+                final connecting =
+                    stateGlobal.svcStatus.value == SvcStatus.connecting;
+                return Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.16),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: ready
+                            ? const Color(0xFF5CF0A8)
+                            : (connecting
+                                ? SrColors.orange
+                                : const Color(0xFFFF8A8A)),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                        translate(ready
+                            ? 'Ready'
+                            : (connecting
+                                ? 'Connecting...'
+                                : 'Offline')),
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500)),
+                  ]),
+                );
+              }),
+            ],
+          ),
+          const SizedBox(height: 22),
+          Text('ID',
+              style: TextStyle(
+                  color: Colors.white.withOpacity(0.7),
+                  fontSize: 12,
+                  letterSpacing: 1.5,
+                  fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: SelectableText(idShown,
+                      maxLines: 1,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 38,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 2,
+                          fontFeatures: [FontFeature.tabularFigures()])),
+                ),
+              ),
+              const SizedBox(width: 12),
+              _roundAction(
+                  Icons.copy_rounded, translate('Copy'), () => _copy(id),
+                  color: Colors.white,
+                  background: Colors.white.withOpacity(0.18)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cardHead(BuildContext context, IconData icon, Color color,
+      String title) {
+    return Row(children: [
+      Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.12),
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Icon(icon, size: 16, color: color),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Text(title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+      ),
+    ]);
+  }
+
+  Widget _passwordCard(BuildContext context, String password) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: _cardDecoration(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardHead(context, Icons.key_rounded, SrColors.primary,
+              translate('One-time Password')),
+          const SizedBox(height: 14),
+          Row(children: [
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: SelectableText(password,
+                    maxLines: 1,
+                    style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 3)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            _roundAction(Icons.refresh_rounded, translate('Refresh Password'),
+                () => bind.mainUpdateTemporaryPassword()),
+            const SizedBox(width: 6),
+            _roundAction(Icons.copy_rounded, translate('Copy'),
+                () => _copy(password)),
+          ]),
+        ],
+      ),
+    );
+  }
+
+  Widget _accountCard(BuildContext context, String pairing) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: _cardDecoration(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardHead(
+              context,
+              _bound ? Icons.verified_rounded : Icons.link_rounded,
+              _bound ? SrColors.online : SrColors.orange,
+              'Superroute'),
+          const SizedBox(height: 12),
+          if (_bound)
+            Text(translate('registered_machine_tip'),
+                style: TextStyle(
+                    fontSize: 13, height: 1.45, color: _muted(context)))
+          else if (pairing.isNotEmpty) ...[
+            Row(children: [
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: SelectableText(pairing,
+                      maxLines: 1,
+                      style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 3)),
+                ),
+              ),
+              _roundAction(
+                  Icons.copy_rounded, translate('Copy'), () => _copy(_code)),
+            ]),
+            const SizedBox(height: 8),
+            Text(translate('pairing_code_tip'),
+                style: TextStyle(
+                    fontSize: 13, height: 1.45, color: _muted(context))),
+          ] else
+            Text(translate('Not registered'),
+                style: TextStyle(fontSize: 13, color: _muted(context))),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider.value(
@@ -783,6 +1034,11 @@ class _DevicePageState extends State<_DevicePage> {
         final pairing = _code.isEmpty
             ? ''
             : '${_code.substring(0, _code.length ~/ 2)}-${_code.substring(_code.length ~/ 2)}';
+        final idGroups = id.replaceAll(' ', '');
+        final idShown = [
+          for (var k = 0; k < idGroups.length; k += 3)
+            idGroups.substring(k, (k + 3).clamp(0, idGroups.length))
+        ].join(' ');
         return SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -790,104 +1046,28 @@ class _DevicePageState extends State<_DevicePage> {
               _pageTitle(context, translate('This machine')),
               Padding(
                 padding: const EdgeInsets.fromLTRB(28, 0, 28, 20),
-                child: Wrap(
-                  spacing: 14,
-                  runSpacing: 14,
-                  children: [
-                    Container(
-                      width: 330,
-                      padding: const EdgeInsets.all(18),
-                      decoration: _cardDecoration(context),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _field(context, 'ID', id, actions: [
-                            IconButton(
-                              tooltip: translate('Copy'),
-                              icon: const Icon(Icons.copy_rounded, size: 18),
-                              onPressed: () => _copy(id.replaceAll(' ', '')),
-                            ),
-                          ]),
-                          if (showPassword) ...[
-                            const Divider(height: 26),
-                            _field(context, translate('One-time Password'),
-                                password,
-                                size: 20,
-                                actions: [
-                                  IconButton(
-                                    tooltip: translate('Refresh Password'),
-                                    icon: const Icon(Icons.refresh_rounded,
-                                        size: 18),
-                                    onPressed: () =>
-                                        bind.mainUpdateTemporaryPassword(),
-                                  ),
-                                  IconButton(
-                                    tooltip: translate('Copy'),
-                                    icon: const Icon(Icons.copy_rounded,
-                                        size: 18),
-                                    onPressed: () => _copy(password),
-                                  ),
-                                ]),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 720),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _hero(context, idShown, idGroups),
+                      const SizedBox(height: 14),
+                      IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (showPassword)
+                              Expanded(child: _passwordCard(context, password)),
+                            if (showPassword) const SizedBox(width: 14),
+                            Expanded(child: _accountCard(context, pairing)),
                           ],
-                        ],
+                        ),
                       ),
-                    ),
-                    Container(
-                      width: 330,
-                      padding: const EdgeInsets.all(18),
-                      decoration: _cardDecoration(context),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                  _bound
-                                      ? Icons.verified_rounded
-                                      : Icons.link_rounded,
-                                  size: 18,
-                                  color: _bound
-                                      ? SrColors.online
-                                      : SrColors.orange),
-                              const SizedBox(width: 6),
-                              const Text('Superroute',
-                                  style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600)),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          if (_bound)
-                            Text(translate('registered_machine_tip'),
-                                style: TextStyle(
-                                    fontSize: 13, color: _muted(context)))
-                          else if (pairing.isNotEmpty) ...[
-                            _field(context, translate('Pairing code'), pairing,
-                                actions: [
-                                  IconButton(
-                                    tooltip: translate('Copy'),
-                                    icon: const Icon(Icons.copy_rounded,
-                                        size: 18),
-                                    onPressed: () => _copy(_code),
-                                  ),
-                                ]),
-                            const SizedBox(height: 8),
-                            Text(translate('pairing_code_tip'),
-                                style: TextStyle(
-                                    fontSize: 13, color: _muted(context))),
-                          ] else
-                            Text(translate('Not registered'),
-                                style: TextStyle(
-                                    fontSize: 13, color: _muted(context))),
-                        ],
-                      ),
-                    ),
-                  ],
+                      widget.notices,
+                    ],
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 0, 28, 20),
-                child: SizedBox(width: 360, child: widget.notices),
               ),
             ],
           ),

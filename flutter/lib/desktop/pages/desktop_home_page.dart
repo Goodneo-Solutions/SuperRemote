@@ -619,98 +619,87 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       }
     }
 
-    return Stack(
-      children: [
-        Container(
-          margin: EdgeInsets.fromLTRB(
-              0, marginTop, 0, bind.isIncomingOnly() ? marginTop : 0),
-          child: Container(
-              decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [
-                  Color.fromARGB(255, 226, 66, 188),
-                  Color.fromARGB(255, 244, 114, 124),
-                ],
-              )),
-              padding: EdgeInsets.all(20),
-              child: Column(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: (title.isNotEmpty
-                          ? <Widget>[
-                              Center(
-                                  child: Text(
-                                translate(title),
-                                style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15),
-                              ).marginOnly(bottom: 6)),
-                            ]
-                          : <Widget>[]) +
-                      <Widget>[
-                        if (content.isNotEmpty)
-                          Text(
-                            translate(content),
-                            style: TextStyle(
-                                height: 1.5,
-                                color: Colors.white,
-                                fontWeight: FontWeight.normal,
-                                fontSize: 13),
-                          ).marginOnly(bottom: 20)
-                      ] +
-                      (btnText.isNotEmpty
-                          ? <Widget>[
-                              Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    FixedWidthButton(
-                                      width: 150,
-                                      padding: 8,
-                                      isOutline: true,
-                                      text: translate(btnText),
-                                      textColor: Colors.white,
-                                      borderColor: Colors.white,
-                                      textSize: 20,
-                                      radius: 10,
-                                      onTap: onPressed,
-                                    )
-                                  ])
-                            ]
-                          : <Widget>[]) +
-                      (help != null
-                          ? <Widget>[
-                              Center(
-                                  child: InkWell(
-                                      onTap: () async =>
-                                          await launchUrl(Uri.parse(link!)),
-                                      child: Text(
-                                        translate(help),
-                                        style: TextStyle(
-                                            decoration:
-                                                TextDecoration.underline,
-                                            color: Colors.white,
-                                            fontSize: 12),
-                                      )).marginOnly(top: 6)),
-                            ]
-                          : <Widget>[]))),
-        ),
-        if (closeButton != null && closeButton == true)
-          Positioned(
-            top: 18,
-            right: 0,
-            child: IconButton(
-              icon: Icon(
-                Icons.close,
-                color: Colors.white,
-                size: 20,
-              ),
-              onPressed: closeCard,
+    // SuperRemote: a notice in the page's own cards, not a banner.
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final warning = title == 'Permissions' || title == 'Warning';
+    final tone = warning ? MyTheme.attention : MyTheme.accent;
+    final muted = (Theme.of(context).textTheme.bodyMedium?.color ??
+            Colors.black)
+        .withOpacity(0.62);
+    return Container(
+      margin: EdgeInsets.only(top: marginTop > 14 ? 14 : marginTop),
+      padding: const EdgeInsets.fromLTRB(16, 16, 12, 16),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF26282E) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tone.withOpacity(0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: tone.withOpacity(0.13),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+                warning
+                    ? Icons.admin_panel_settings_rounded
+                    : Icons.info_rounded,
+                size: 19,
+                color: tone),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (title.isNotEmpty)
+                  Text(translate(title),
+                          style: const TextStyle(
+                              fontSize: 14, fontWeight: FontWeight.w600))
+                      .marginOnly(bottom: 4),
+                if (content.isNotEmpty)
+                  Text(translate(content),
+                      style:
+                          TextStyle(fontSize: 13, height: 1.45, color: muted)),
+                if (btnText.isNotEmpty || help != null)
+                  Row(children: [
+                    if (btnText.isNotEmpty)
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: tone,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 18, vertical: 12),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onPressed: onPressed,
+                        child: Text(translate(btnText),
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w600)),
+                      ),
+                    if (help != null)
+                      TextButton(
+                        onPressed: () async =>
+                            await launchUrl(Uri.parse(link!)),
+                        child: Text(translate(help),
+                            style: TextStyle(fontSize: 13, color: tone)),
+                      ).marginOnly(left: 6),
+                  ]).marginOnly(top: 12),
+              ],
             ),
           ),
-      ],
+          if (closeButton == true)
+            IconButton(
+              icon: Icon(Icons.close_rounded, color: muted, size: 18),
+              onPressed: closeCard,
+            ),
+        ],
+      ),
     );
   }
 
