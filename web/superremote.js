@@ -493,6 +493,9 @@ export class DesktopSession extends Session {
     view.off = [];
     this._decoderClosed(view);
     view.canvas.style.cursor = 'default';
+    // A move waiting for a frame of this view's window may never get one.
+    if (this.moved && this.moved.view === view) this.moved = null;
+    if (this.moving && this.movingIn === view.canvas.ownerDocument.defaultView && this.movingIn !== window) this.moving = 0;
   }
 
   /** The place on the device under a pointer event on a view. */
@@ -507,7 +510,11 @@ export class DesktopSession extends Session {
 
   _moveSoon() {
     if (this.moving) return;
-    this.moving = requestAnimationFrame(() => {
+    // By the frames of the window the pointer is in: the session's own page may be a tab behind
+    // another, where frames do not come.
+    const frames = this.moved.view.canvas.ownerDocument.defaultView || window;
+    this.movingIn = frames;
+    this.moving = frames.requestAnimationFrame(() => {
       this.moving = 0;
       if (!this.live || !this.moved) return;
       const [x, y] = this._place(this.moved.event, this.moved.view);
@@ -661,7 +668,7 @@ export class DesktopSession extends Session {
     this.listeners = [];
     this.listening = false;
     clearTimeout(this.pasteTimer);
-    if (this.moving) cancelAnimationFrame(this.moving);
+    if (this.moving) { try { (this.movingIn || window).cancelAnimationFrame(this.moving); } catch (e) { /* that window is gone */ } this.moving = 0; }
     for (const view of this.views) this._detach(view);
   }
 }
