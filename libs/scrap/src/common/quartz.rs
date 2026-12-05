@@ -26,7 +26,13 @@ impl Capturer {
                 }
             },
         )
-        .map_err(|_| io::Error::from(io::ErrorKind::Other))?;
+        .map_err(|e| {
+            // Without the screen recording permission the system gives no stream; say which.
+            io::Error::new(
+                io::ErrorKind::Other,
+                format!("the system gave no display stream ({:?})", e),
+            )
+        })?;
 
         Ok(Capturer {
             inner,

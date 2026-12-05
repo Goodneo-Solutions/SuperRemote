@@ -363,9 +363,15 @@ fn create_capturer(
             #[cfg(not(windows))]
             {
                 log::debug!("Create capturer from scrap");
-                return Ok(Box::new(
-                    Capturer::new(display).with_context(|| "Failed to create capturer")?,
-                ));
+                return Ok(Box::new(Capturer::new(display).map_err(|e| {
+                    #[cfg(target_os = "macos")]
+                    log::error!(
+                        "No capturer: {}; screen recording permitted: {}",
+                        e,
+                        crate::platform::macos::is_can_screen_recording(false)
+                    );
+                    anyhow!("Failed to create capturer: {}", e)
+                })?));
             }
         }
     };
