@@ -434,6 +434,12 @@ programs:
   asked without a grant the server answered "ID does not exist", asked with one the session opened. Not built: the
   server reporting sessions to the provider, WebSocket and sQRTC paths through it checked, the relay rule tried
   between two networks, any deployment.
+- 2026-12-04 — Deploying the server: `server/deploy/install.sh <tag> <user@host> [ssh port]` builds both binaries
+  on this machine for glibc 2.17 (OpenSSL built in; libsodium archived with zig's `ar`), installs them as the
+  systemd services `superremote-hbbs` and `superremote-hbbr` (state in `/var/lib/superremote`, settings in
+  `/etc/superremote/superremote.env`, `-k _` so that only clients naming the server by its key are served) and
+  prints the server's public key. The Linux binaries were run in a Debian 11 container; the script's remote half
+  (users, units, systemd) has not been run on any host.
 - Next: the default server of a build is still RustDesk's public one and must be ours before any release; the
   server's session reports; ML-DSA-65 identities (SRM7); the session window, settings and dialogs laid out anew.
 
