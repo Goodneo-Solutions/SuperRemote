@@ -4,6 +4,11 @@
 // TLS), the server's public key, the device's ID and the grant the sign-in provider gave for it.
 // Everything that says who and what goes under the key exchanges the core runs; the sockets
 // carry sealed frames.
+//
+// The other network, { network: 'rustdesk' }: a device on RustDesk's own servers. The page gives
+// the token of a signed-in RustDesk account (rustdeskSignIn below) and the device's password in
+// place of a grant; the addresses and the key are RustDesk's unless the page names others. Such
+// a session is not post-quantum ('connected' says post_quantum: false), and the page must say so.
 
 import init, { WebController } from './pkg/superremote_web_core.js';
 
@@ -28,10 +33,35 @@ function* actions(packed) {
 
 const text = (bytes) => new TextDecoder().decode(bytes);
 
+/** RustDesk's public network: its rendezvous server for browsers, its key, its account service. */
+export const RUSTDESK = {
+  rendezvous: 'wss://rs-ny.rustdesk.com/ws/id',
+  serverKey: 'OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=',
+  api: 'https://admin.rustdesk.com',
+};
+
+/** A relay as a RustDesk server names it ("host" or "host:21117") → its address for a browser. */
+export function rustdeskRelayUrl(named) {
+  const host = String(named || '').replace(/^[a-z]+:\/\//i, '').split('/')[0].replace(/:\d+$/, '');
+  if (!/^[a-z0-9.-]+$/i.test(host)) throw new Error('The server named no relay.');
+  return `wss://${host}/ws/relay`;
+}
+
+/** The options of a session with the other network's own addresses and key filled in. */
+function networkOptions(options) {
+  if (options.network !== 'rustdesk') return options;
+  return {
+    ...options,
+    rendezvous: options.rendezvous || RUSTDESK.rendezvous,
+    serverKey: options.serverKey || RUSTDESK.serverKey,
+    relay: options.relay || rustdeskRelayUrl,
+  };
+}
+
 /** The two sockets and the order of a session; what the session is for is the subclass's. */
 class Session {
   constructor(options) {
-    this.o = options;
+    this.o = networkOptions(options);
     this.WS = options.WebSocket || globalThis.WebSocket;
     this.over = false;
   }
@@ -42,6 +72,21 @@ class Session {
     if (this.over) return;
     this._state('connecting');
     this.rendezvous = this._socket(this.o.rendezvous, (frame) => this.core.rendezvousIn(frame), true);
+    // A SuperRemote server speaks first and this sends nothing; a RustDesk server waits for the request.
+    this.rendezvous.onopen = () => { if (!this.over) this._run(this.core.rendezvousOpen()); };
+  }
+
+  /** The arguments of a controller for the other network, after the server's key. */
+  _rustdesk(desktop, decoding) {
+    const o = this.o;
+    return WebController.rustdesk(o.serverKey, String(o.deviceId), o.token || '', o.password || '',
+      o.name || '', desktop, decoding);
+  }
+
+  /** The device's password, after onPassword asked for it. */
+  password(value) {
+    if (this.over || !this.core) return;
+    this._run(this.core.login(String(value || '')));
   }
 
   _socket(url, feed, isRendezvous) {
@@ -65,12 +110,29 @@ class Session {
         case 1: this.rendezvous.send(payload); break;
         case 2:
           this._state('relay');
-          this.relay = this._socket(this.o.relay, (frame) => this.core.relayIn(frame), false);
-          this.relay.onopen = () => this._state('secured');
+          {
+            // The page's own address for the relay, or a rule that makes one from the name
+            // the server gave (RustDesk's network has several relays).
+            let url;
+            try {
+              url = typeof this.o.relay === 'function' ? this.o.relay(text(payload)) : this.o.relay;
+            } catch (e) { this._fail(e.message); return; }
+            this.relay = this._socket(url, (frame) => this.core.relayIn(frame), false);
+            this.relay.onopen = () => {
+              if (this.over) return;
+              this._state('secured');
+              this._run(this.core.relayOpen());
+            };
+          }
           break;
         case 3: this.relay.send(payload); break;
         case 4: { const ws = this.rendezvous; ws.onclose = null; ws.onerror = null; ws.close(); break; }
         case 9: this._fail(text(payload)); break;
+        case 16:
+          // The device wants its password. Without anyone to ask, the session ends.
+          if (this.o.onPassword) this.o.onPassword(text(payload));
+          else this._fail(text(payload));
+          break;
         default: this._action(kind, payload);
       }
     }
@@ -125,6 +187,8 @@ class Session {
  *
  * options: { rendezvous, relay, serverKey, deviceId, grant, name, rows, cols,
  *            onState(state, detail), onOutput(bytes), WebSocket }
+ * RustDesk's network: { network: 'rustdesk', deviceId, token, password, onPassword(reason), … };
+ * onPassword is answered with session.password(value).
  * States: 'connecting' → 'relay' → 'secured' → 'connected' → 'terminal' → 'closed' | 'failed'.
  */
 export class TerminalSession extends Session {
@@ -135,6 +199,7 @@ export class TerminalSession extends Session {
 
   _core() {
     const o = this.o;
+    if (o.network === 'rustdesk') return this._rustdesk(false, 0);
     return new WebController(o.serverKey, String(o.deviceId), o.grant || '', o.name || '');
   }
 
@@ -265,6 +330,7 @@ export class DesktopSession extends Session {
     // The page may name fewer than the browser decodes.
     const decoding = (await DesktopSession.decoding()) & (o.decoding === undefined ? 15 : o.decoding);
     if (!decoding) throw new Error('This browser cannot show a remote desktop.');
+    if (o.network === 'rustdesk') return this._rustdesk(true, decoding);
     return WebController.desktop(o.serverKey, String(o.deviceId), o.grant || '', o.name || '', decoding);
   }
 
@@ -671,4 +737,93 @@ export class DesktopSession extends Session {
     if (this.moving) { try { (this.movingIn || window).cancelAnimationFrame(this.moving); } catch (e) { /* that window is gone */ } this.moving = 0; }
     for (const view of this.views) this._detach(view);
   }
+}
+
+/**
+ * Signs in to RustDesk's account service from the page, for the token RustDesk's servers want
+ * from a controller. RustDesk's sign-in is another site's (Google, GitHub, Microsoft): this asks
+ * for its address, hands it to `open` (the page opens it in a new tab or window, from the
+ * person's click) and waits until the person has finished there.
+ *
+ * options: { provider ('google', 'github', 'microsoft', also as rustdeskSignInOptions lists
+ *            them: 'oidc/google', …), open(url), api, signal (AbortSignal), fetch,
+ *            identity ({ id, uuid } of this browser, kept by the page between visits; made
+ *            when absent), interval (ms between questions, 2000) }
+ * Answers { token, user, identity }. The token is the account's: the page keeps it where it
+ * keeps a sign-in, and sends it nowhere but to RustDesk's servers through a session.
+ */
+export async function rustdeskSignIn(options) {
+  const o = options || {};
+  const api = (o.api || RUSTDESK.api).replace(/\/$/, '');
+  const fetch_ = o.fetch || globalThis.fetch.bind(globalThis);
+  const identity = o.identity || rustdeskIdentity();
+  const asked = await fetch_(`${api}/api/oidc/auth`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      // The service lists a way as 'oidc/<name>' and is asked for it by the name alone.
+      op: String(o.provider || 'google').replace(/^oidc\//, ''),
+      id: identity.id,
+      uuid: identity.uuid,
+      deviceInfo: { os: browserOs(), type: 'browser', name: browserName() },
+    }),
+    signal: o.signal,
+  }).then((r) => r.json());
+  if (!asked || asked.error || !asked.url || !asked.code) {
+    throw new Error((asked && asked.error) || 'The sign-in could not be started.');
+  }
+  await o.open(asked.url);
+  const query = `${api}/api/oidc/auth-query?code=${encodeURIComponent(asked.code)}`
+    + `&id=${encodeURIComponent(identity.id)}&uuid=${encodeURIComponent(identity.uuid)}`;
+  const until = Date.now() + 3 * 60 * 1000;
+  while (Date.now() < until) {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, o.interval || 2000);
+      if (o.signal) {
+        o.signal.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('The sign-in was cancelled.')); }, { once: true });
+      }
+    });
+    if (o.signal && o.signal.aborted) throw new Error('The sign-in was cancelled.');
+    const answer = await fetch_(query, { signal: o.signal }).then((r) => r.json()).catch(() => null);
+    if (answer && answer.access_token) {
+      return { token: answer.access_token, user: answer.user || null, identity };
+    }
+    // Until the person has finished, the service says that nobody signed in for this code yet.
+    if (answer && answer.error && !/No authed oidc is found/i.test(answer.error)) {
+      throw new Error(answer.error);
+    }
+  }
+  throw new Error('The sign-in was not finished in time.');
+}
+
+/** The ways to sign in that RustDesk's account service offers, e.g. ['oidc/google', 'oidc/github']. */
+export async function rustdeskSignInOptions(options) {
+  const o = options || {};
+  const api = (o.api || RUSTDESK.api).replace(/\/$/, '');
+  const fetch_ = o.fetch || globalThis.fetch.bind(globalThis);
+  const list = await fetch_(`${api}/api/login-options`, { signal: o.signal }).then((r) => r.json());
+  return Array.isArray(list) ? list.filter((x) => typeof x === 'string' && x.startsWith('oidc/')) : [];
+}
+
+/** What this browser calls itself to the account service: made once, kept by the page. */
+export function rustdeskIdentity() {
+  const bytes = crypto.getRandomValues(new Uint8Array(20));
+  const id = String(100000000 + (new DataView(bytes.buffer).getUint32(0) % 900000000));
+  const uuid = btoa(String.fromCharCode(...bytes.subarray(4)));
+  return { id, uuid };
+}
+
+function browserOs() {
+  const p = (globalThis.navigator && (navigator.userAgentData?.platform || navigator.platform)) || '';
+  if (/mac/i.test(p)) return 'macos';
+  if (/win/i.test(p)) return 'windows';
+  if (/android/i.test(p)) return 'android';
+  if (/iphone|ipad/i.test(p)) return 'ios';
+  return 'linux';
+}
+
+function browserName() {
+  const ua = (globalThis.navigator && navigator.userAgent) || '';
+  const m = ua.match(/(Edg|Firefox|Chrome|Safari)\/(\d+)/);
+  return m ? `${m[1] === 'Edg' ? 'Edge' : m[1]} ${m[2]}` : 'Browser';
 }

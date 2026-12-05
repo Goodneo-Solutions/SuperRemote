@@ -11,7 +11,7 @@ use hbb_common::{
 use protobuf::Message as _;
 use superremote_web_core::{
     protos::{message as web_msg, rendezvous as web},
-    Action, Codec, Config, Controller, Decoding, Display, Kind,
+    Action, Codec, Config, Controller, Decoding, Display, Kind, Network,
 };
 
 fn b64(bytes: &[u8]) -> String {
@@ -67,6 +67,7 @@ fn up_to_the_login(kind: Kind, decoding: Decoding) -> (Controller, Encrypt, web_
         my_name: "Tester".to_owned(),
         kind,
         decoding,
+        ..Default::default()
     })
     .unwrap();
 
@@ -501,6 +502,7 @@ fn a_server_with_another_key_is_refused() {
         my_name: String::new(),
         kind: Kind::Terminal,
         decoding: Decoding::default(),
+        ..Default::default()
     })
     .unwrap();
     let (offer_msg, _) = hbb_common::rendezvous_kx::offer(&other_sk);
@@ -530,6 +532,7 @@ fn a_device_without_the_post_quantum_exchange_is_refused() {
         my_name: String::new(),
         kind: Kind::Terminal,
         decoding: Decoding::default(),
+        ..Default::default()
     })
     .unwrap();
     let (mut keys, _) = server_exchange(&server_sk, |f| controller.rendezvous_in(f));
@@ -576,4 +579,290 @@ fn a_device_without_the_post_quantum_exchange_is_refused() {
             "the device offers no post-quantum key exchange".into()
         )]
     );
+}
+
+// --- RustDesk's network: no exchange with the servers, a token, the device's password ---
+
+const RD_ID: &str = "987654321";
+
+fn rustdesk_controller(server_pk: &sign::PublicKey, password: &str) -> Controller {
+    Controller::new(Config {
+        server_key: b64(&server_pk.0),
+        device_id: RD_ID.to_owned(),
+        my_name: "Tester".to_owned(),
+        kind: Kind::Desktop,
+        decoding: Decoding { vp9: true, ..Default::default() },
+        network: Network::RustDesk,
+        token: "account-token".to_owned(),
+        password: password.to_owned(),
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+fn vouched(server_sk: &sign::SecretKey, device_pk: &sign::PublicKey) -> Vec<u8> {
+    sign::sign(
+        &app::IdPk { id: RD_ID.to_owned(), pk: device_pk.0.to_vec().into(), ..Default::default() }
+            .write_to_bytes()
+            .unwrap(),
+        server_sk,
+    )
+}
+
+/// A RustDesk device's side of its exchange (no ML-KEM key), at key exchange version `kx`.
+/// Answers with the device's keys.
+fn rustdesk_device_key(controller: &mut Controller, device_sk: &sign::SecretKey, kx: u32) -> Encrypt {
+    let (box_pk, box_sk) = box_::gen_keypair();
+    let signed_id = sign::sign(
+        &app::IdPk {
+            id: RD_ID.to_owned(),
+            pk: box_pk.0.to_vec().into(),
+            kx_version: kx,
+            ..Default::default()
+        }
+        .write_to_bytes()
+        .unwrap(),
+        device_sk,
+    );
+    let mut hello = web_msg::Message::new();
+    hello.set_signed_id(web_msg::SignedId { id: signed_id, ..Default::default() });
+    let actions = controller.relay_in(&hello.write_to_bytes().unwrap());
+    let reply = web_msg::Message::parse_from_bytes(&frame(&actions[0])).unwrap();
+    let pk = reply.public_key();
+    assert!(pk.pq_ciphertext.is_empty(), "nothing post-quantum is sent to a RustDesk device");
+    assert_eq!(pk.kx_version, kx);
+    let key = Encrypt::decode(&pk.symmetric_value, &pk.asymmetric_value, &box_sk).unwrap();
+    if kx == 0 {
+        Encrypt::new(key)
+    } else {
+        Encrypt::new_split(
+            key,
+            false,
+            &KxTranscript {
+                initiator_pk: &pk.asymmetric_value,
+                responder_pk: &box_pk.0,
+                advertised: kx,
+                picked: pk.kx_version,
+            },
+        )
+        .unwrap()
+    }
+}
+
+fn challenge(controller: &mut Controller, device: &mut Encrypt) -> web_msg::LoginRequest {
+    let mut msg = web_msg::Message::new();
+    msg.set_hash(web_msg::Hash { salt: "salt".into(), challenge: "chal".into(), ..Default::default() });
+    let actions = controller.relay_in(&device.enc(&msg.write_to_bytes().unwrap()));
+    sent(device, &actions).login_request().clone()
+}
+
+/// What the application's own controller sends for a password.
+fn app_password_proof(password: &str) -> Vec<u8> {
+    use hbb_common::sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(password);
+    h.update("salt");
+    let salted = h.finalize();
+    let mut h = Sha256::new();
+    h.update(&salted[..]);
+    h.update("chal");
+    h.finalize().to_vec()
+}
+
+#[test]
+fn a_rustdesk_device_through_rustdesk_s_servers() {
+    let (server_pk, server_sk) = sign::gen_keypair();
+    let (device_pk, device_sk) = sign::gen_keypair();
+    let mut controller = rustdesk_controller(&server_pk, "secret");
+
+    // Nothing is said before the socket is open, and the server says nothing first.
+    assert!(controller.relay_open().is_empty());
+    let actions = controller.rendezvous_open();
+    assert_eq!(actions.len(), 1);
+    assert!(controller.rendezvous_open().is_empty(), "the request goes once");
+    let request = app::RendezvousMessage::parse_from_bytes(&frame(&actions[0])).unwrap();
+    let Some(app::rendezvous_message::Union::PunchHoleRequest(ph)) = request.union else {
+        panic!("no request for the device");
+    };
+    assert_eq!(ph.id, RD_ID);
+    assert_eq!(ph.token, "account-token");
+    assert_eq!(ph.licence_key, b64(&server_pk.0));
+    assert!(ph.force_relay);
+    assert_eq!(ph.version, "1.5.3");
+    assert!(ph.provider_grant.is_empty(), "no grant goes to RustDesk's servers");
+
+    // The device's answer through the server, in the clear: the relay session and its key.
+    let mut rr = app::RelayResponse {
+        uuid: "relay-session".to_owned(),
+        relay_server: "relay.rustdesk.test:21117".to_owned(),
+        ..Default::default()
+    };
+    rr.set_pk(vouched(&server_sk, &device_pk).into());
+    let mut out = app::RendezvousMessage::new();
+    out.set_relay_response(rr);
+    let actions = controller.rendezvous_in(&out.write_to_bytes().unwrap());
+    assert_eq!(actions[0], Action::CloseRendezvous);
+    assert_eq!(actions[1], Action::OpenRelay("relay.rustdesk.test:21117".to_owned()));
+
+    // The relay waits for the pairing request.
+    let actions = controller.relay_open();
+    let pairing = app::RendezvousMessage::parse_from_bytes(&frame(&actions[0])).unwrap();
+    let Some(app::rendezvous_message::Union::RequestRelay(rf)) = pairing.union else {
+        panic!("no pairing request");
+    };
+    assert_eq!(rf.uuid, "relay-session");
+    assert_eq!(rf.id, RD_ID);
+    assert!(rf.provider_grant.is_empty());
+
+    // The device: RustDesk's exchange, then the password.
+    let mut device = rustdesk_device_key(&mut controller, &device_sk, KX_VERSION_LATEST);
+    let lr = challenge(&mut controller, &mut device);
+    assert_eq!(&lr.password[..], &app_password_proof("secret")[..]);
+    assert!(lr.provider_grant.is_empty());
+    assert_eq!(lr.version, "1.5.3");
+
+    let actions = admit(
+        &mut controller,
+        &mut device,
+        web_msg::PeerInfo { hostname: "pc".into(), platform: "Windows".into(), ..Default::default() },
+    );
+    assert!(matches!(
+        &actions[0],
+        Action::Connected { hostname, post_quantum: false, .. } if hostname == "pc"
+    ));
+}
+
+#[test]
+fn a_rustdesk_device_from_before_key_exchange_versions() {
+    let (server_pk, server_sk) = sign::gen_keypair();
+    let (device_pk, device_sk) = sign::gen_keypair();
+    let mut controller = rustdesk_controller(&server_pk, "secret");
+    controller.rendezvous_open();
+    let mut rr = app::RelayResponse {
+        uuid: "u".to_owned(),
+        relay_server: "r:21117".to_owned(),
+        ..Default::default()
+    };
+    rr.set_pk(vouched(&server_sk, &device_pk).into());
+    let mut out = app::RendezvousMessage::new();
+    out.set_relay_response(rr);
+    controller.rendezvous_in(&out.write_to_bytes().unwrap());
+    controller.relay_open();
+    let mut device = rustdesk_device_key(&mut controller, &device_sk, 0);
+    let lr = challenge(&mut controller, &mut device);
+    assert_eq!(&lr.password[..], &app_password_proof("secret")[..]);
+}
+
+#[test]
+fn a_rustdesk_server_that_leaves_the_relay_to_the_controller() {
+    let (server_pk, server_sk) = sign::gen_keypair();
+    let (device_pk, _) = sign::gen_keypair();
+    let mut controller = rustdesk_controller(&server_pk, "");
+    controller.rendezvous_open();
+    // The device is there: its key and a relay, and no relay session yet.
+    let mut out = app::RendezvousMessage::new();
+    out.set_punch_hole_response(app::PunchHoleResponse {
+        pk: vouched(&server_sk, &device_pk).into(),
+        relay_server: "relay.rustdesk.test:21117".to_owned(),
+        ..Default::default()
+    });
+    let actions = controller.rendezvous_in(&out.write_to_bytes().unwrap());
+    let asked = app::RendezvousMessage::parse_from_bytes(&frame(&actions[0])).unwrap();
+    let Some(app::rendezvous_message::Union::RequestRelay(rf)) = asked.union else {
+        panic!("the controller did not ask for the relay");
+    };
+    assert_eq!(rf.id, RD_ID);
+    assert_eq!(rf.relay_server, "relay.rustdesk.test:21117");
+    assert_eq!(rf.token, "account-token");
+    assert_eq!(rf.uuid.len(), 36);
+    // The server's answer names the relay; the session is the one the controller asked for.
+    let mut out = app::RendezvousMessage::new();
+    out.set_relay_response(app::RelayResponse {
+        relay_server: "relay.rustdesk.test:21117".to_owned(),
+        ..Default::default()
+    });
+    let actions = controller.rendezvous_in(&out.write_to_bytes().unwrap());
+    assert_eq!(actions[1], Action::OpenRelay("relay.rustdesk.test:21117".to_owned()));
+    let pairing = app::RendezvousMessage::parse_from_bytes(&frame(&controller.relay_open()[0])).unwrap();
+    let Some(app::rendezvous_message::Union::RequestRelay(pair)) = pairing.union else {
+        panic!("no pairing request");
+    };
+    assert_eq!(pair.uuid, rf.uuid);
+}
+
+#[test]
+fn a_rustdesk_server_s_refusal_is_told_in_its_own_words() {
+    let (server_pk, _) = sign::gen_keypair();
+    let mut controller = rustdesk_controller(&server_pk, "");
+    controller.rendezvous_open();
+    let mut out = app::RendezvousMessage::new();
+    out.set_punch_hole_response(app::PunchHoleResponse {
+        failure: app::punch_hole_response::Failure::OFFLINE.into(),
+        other_failure: "Please log in to connect.".to_owned(),
+        ..Default::default()
+    });
+    assert_eq!(
+        controller.rendezvous_in(&out.write_to_bytes().unwrap()),
+        vec![Action::Failed("Please log in to connect.".to_owned())]
+    );
+}
+
+#[test]
+fn a_wrong_password_is_asked_for_again_on_the_same_connection() {
+    let (server_pk, server_sk) = sign::gen_keypair();
+    let (device_pk, device_sk) = sign::gen_keypair();
+    // No password at first: the login goes without one, which asks the person at the device.
+    let mut controller = rustdesk_controller(&server_pk, "");
+    controller.rendezvous_open();
+    let mut rr = app::RelayResponse { uuid: "u".to_owned(), relay_server: "r:21117".to_owned(), ..Default::default() };
+    rr.set_pk(vouched(&server_sk, &device_pk).into());
+    let mut out = app::RendezvousMessage::new();
+    out.set_relay_response(rr);
+    controller.rendezvous_in(&out.write_to_bytes().unwrap());
+    controller.relay_open();
+    let mut device = rustdesk_device_key(&mut controller, &device_sk, KX_VERSION_LATEST);
+    assert!(controller.login("early").is_empty(), "no login before the device's challenge");
+    let lr = challenge(&mut controller, &mut device);
+    assert!(lr.password.is_empty());
+
+    for refusal in ["Empty Password", "Wrong Password"] {
+        let mut msg = web_msg::Message::new();
+        let mut lresp = web_msg::LoginResponse::new();
+        lresp.set_error(refusal.to_owned());
+        msg.set_login_response(lresp);
+        let actions = controller.relay_in(&device.enc(&msg.write_to_bytes().unwrap()));
+        assert_eq!(actions, vec![Action::PasswordWanted(refusal.to_owned())]);
+        let again = sent(&mut device, &controller.login("secret"));
+        assert_eq!(&again.login_request().password[..], &app_password_proof("secret")[..]);
+    }
+    // Any other refusal ends the session.
+    let mut msg = web_msg::Message::new();
+    let mut lresp = web_msg::LoginResponse::new();
+    lresp.set_error("No Password Access".to_owned());
+    msg.set_login_response(lresp);
+    let actions = controller.relay_in(&device.enc(&msg.write_to_bytes().unwrap()));
+    assert_eq!(actions, vec![Action::Failed("No Password Access".to_owned())]);
+}
+
+#[test]
+fn on_superremote_s_network_nothing_of_rustdesk_s_applies() {
+    let (server_pk, _) = sign::gen_keypair();
+    let mut controller = Controller::new(Config {
+        server_key: b64(&server_pk.0),
+        device_id: "1".into(),
+        token: "t".into(),
+        password: "p".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    // The server speaks first there, and a frame that is not its offer ends the session.
+    assert!(controller.rendezvous_open().is_empty());
+    assert!(controller.relay_open().is_empty());
+    assert!(controller.login("p").is_empty());
+    let mut out = app::RendezvousMessage::new();
+    out.set_punch_hole_response(app::PunchHoleResponse::default());
+    assert!(matches!(
+        controller.rendezvous_in(&out.write_to_bytes().unwrap())[..],
+        [Action::Failed(_)]
+    ));
 }

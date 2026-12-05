@@ -154,6 +154,31 @@ our changes (a monthly merge of upstream releases, reviewed).
   holder, which we are not. Options: ask RustDesk's authors for an exception or a licence for the iOS build, or
   accept the risk as other forks do. Not legal advice; it needs a decision.
 
+### 3.2a RustDesk's network from the browser (built 2026-12-05 on branch `ml-dsa-identity`)
+
+Product owner, 2026-12-05: RustDesk's public server takes a controller only with a signed-in RustDesk account,
+and the browser's controller is to reach RustDesk devices too, with that sign-in made in the page.
+
+- **The sign-in.** RustDesk's account service answers pages of any origin. `rustdeskSignIn` in
+  `web/superremote.js` asks it for a sign-in address (Google, GitHub or Microsoft, as the service lists them),
+  the page opens it, and the function waits for the account's token. Nothing of it passes through SuperRemote's
+  server or the provider: the page keeps the token and a session hands it to RustDesk's servers.
+- **The session.** `{ network: 'rustdesk' }` on a terminal or desktop session. RustDesk's rendezvous server and
+  relays take a browser's WebSocket under TLS and make no key exchange on it, so the controller speaks first
+  (`rendezvous_open`, `relay_open` in `web/core`); the request for the device carries the account's token and no
+  grant; the relay is the one the server names (`wss://<host>/ws/relay`). The device has RustDesk's exchange
+  only, so the session is **not post-quantum** — `connected` says so and the page must show it — and it admits by
+  its password, hashed with its challenge, or by the person at it; a wrong or missing password is asked for
+  again on the same connection (`onPassword`, `session.password`).
+- **What stays as it was.** On SuperRemote's network the browser still controls only devices with the
+  post-quantum exchange, by grant.
+
+Run against RustDesk's public servers from the page's own script: the service's sign-in ways listed, a sign-in
+started up to the address to open, and an ID that does not exist answered in the server's words. Not run: a
+sign-in finished by a person, a session with a real RustDesk device (the token accepted, the relay reached, the
+password taken), two-factor codes on the device (the session ends with the device's words), and no page of
+Superroute's offers any of it yet.
+
 ## 4. Access: without an account, or through a sign-in provider
 
 ### 4.1 Without signing in (SRM4)

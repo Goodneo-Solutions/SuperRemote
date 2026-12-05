@@ -8,9 +8,10 @@
 //! 8 terminal closed (JSON) · 9 failed (text) · 10 displays (JSON) · 11 a picture (codec u8,
 //! key u8, display u8, pts i64 LE, then the encoded bytes) · 12 the pointer's picture (id u64 LE,
 //! hot x, hot y, width, height as i32 LE, then RGBA) · 13 the pointer's picture by id (u64 LE) ·
-//! 14 text copied on the device · 15 a notice of the device (JSON).
+//! 14 text copied on the device · 15 a notice of the device (JSON) · 16 the device wants its
+//! password (text: the device's reason).
 
-use crate::{Action, Config, Controller, Decoding, Kind};
+use crate::{Action, Config, Controller, Decoding, Kind, Network};
 use wasm_bindgen::prelude::*;
 
 fn json_text(s: &str) -> String {
@@ -79,6 +80,7 @@ fn pack(actions: Vec<Action>) -> Vec<u8> {
                 format!("{{\"id\":{},\"exit_code\":{}}}", id, exit_code).into_bytes(),
             ),
             Action::Failed(text) => (9, text.into_bytes()),
+            Action::PasswordWanted(text) => (16, text.into_bytes()),
             Action::Displays { current, displays } => {
                 let list: Vec<String> = displays
                     .iter()
@@ -174,6 +176,7 @@ impl WebController {
             my_name,
             kind: Kind::Terminal,
             decoding: Decoding::default(),
+            ..Default::default()
         })
         .map(WebController)
         .map_err(|e| JsValue::from_str(&e))
@@ -200,9 +203,59 @@ impl WebController {
                 vp8: decoding & 4 != 0,
                 h264: decoding & 8 != 0,
             },
+            ..Default::default()
         })
         .map(WebController)
         .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// A controller for a device on RustDesk's servers: `server_key` is that network's key,
+    /// `token` the signed-in RustDesk account's, `password` the device's (empty asks the person
+    /// at the device). `desktop` false is a terminal; `decoding` as in [`WebController::desktop`].
+    pub fn rustdesk(
+        server_key: String,
+        device_id: String,
+        token: String,
+        password: String,
+        my_name: String,
+        desktop: bool,
+        decoding: u32,
+    ) -> Result<WebController, JsValue> {
+        Controller::new(Config {
+            server_key,
+            device_id,
+            my_name,
+            kind: if desktop { Kind::Desktop } else { Kind::Terminal },
+            decoding: Decoding {
+                vp9: decoding & 1 != 0,
+                av1: decoding & 2 != 0,
+                vp8: decoding & 4 != 0,
+                h264: decoding & 8 != 0,
+            },
+            network: Network::RustDesk,
+            token,
+            password,
+            ..Default::default()
+        })
+        .map(WebController)
+        .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// The rendezvous socket opened: what to say first, if this network's server waits for it.
+    #[wasm_bindgen(js_name = rendezvousOpen)]
+    pub fn rendezvous_open(&mut self) -> Vec<u8> {
+        pack(self.0.rendezvous_open())
+    }
+
+    /// The relay socket opened: as `rendezvousOpen`.
+    #[wasm_bindgen(js_name = relayOpen)]
+    pub fn relay_open(&mut self) -> Vec<u8> {
+        pack(self.0.relay_open())
+    }
+
+    /// Another try at the device's password, after action 16.
+    pub fn login(&mut self, password: &str) -> Vec<u8> {
+        pack(self.0.login(password))
     }
 
     #[wasm_bindgen(js_name = videoReceived)]

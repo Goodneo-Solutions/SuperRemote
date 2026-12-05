@@ -2526,6 +2526,7 @@ dependencies = [
  "protobuf-codegen",
  "rand_core 0.6.4",
  "ruzstd",
+ "sha2",
  "wasm-bindgen",
 ]
 

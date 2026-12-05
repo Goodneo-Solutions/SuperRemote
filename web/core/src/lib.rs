@@ -9,6 +9,12 @@
 //! with the browser's own decoders.
 //!
 //! A browser reaches a device through the relay only.
+//!
+//! The other network ([`Network::RustDesk`]): a device on RustDesk's own servers, as RustDesk's
+//! browser client reaches it. Those servers make no key exchange on a WebSocket (TLS carries
+//! it), want the token of a signed-in RustDesk account with the request for a device, and the
+//! device has RustDesk's exchange only: such a session is not post-quantum, and the page says
+//! so. The device admits by its password or by the person at it, not by a grant.
 
 pub mod crypto;
 #[allow(clippy::all)]
@@ -95,6 +101,9 @@ pub enum Action {
         title: String,
         text: String,
     },
+    /// The device wants its password (again): none was given, or the one given was wrong. The
+    /// text is the device's. The page answers with [`Controller::login`].
+    PasswordWanted(String),
     /// The session cannot go on. The text is for the person.
     Failed(String),
 }
@@ -126,6 +135,19 @@ pub enum Kind {
     Terminal,
     Desktop,
 }
+
+/// Whose servers the device is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Network {
+    /// SuperRemote's: key exchanges with the servers, a grant, a post-quantum session.
+    #[default]
+    SuperRemote,
+    /// RustDesk's: no exchange with the servers, an account token, the device's password.
+    RustDesk,
+}
+
+/// The version a RustDesk server and device are told: the protocol level this code speaks.
+pub const RUSTDESK_PROTOCOL_VERSION: &str = "1.5.3";
 
 /// What the page can decode. The device encodes in one of these.
 #[derive(Debug, Clone, Copy, Default)]
@@ -167,6 +189,8 @@ fn display(d: &DisplayInfo) -> Display {
 }
 
 enum Stage {
+    /// RustDesk's network: waiting for the page to say the rendezvous socket is open.
+    Opening,
     /// Waiting for the server's side of the key exchange.
     ServerOffer,
     /// Asked for the device; waiting for the relay it names.
@@ -182,6 +206,7 @@ enum Stage {
     Over,
 }
 
+#[derive(Debug, Clone, Default)]
 pub struct Config {
     /// The server's public key, base64, as the application has it built in.
     pub server_key: String,
@@ -193,6 +218,11 @@ pub struct Config {
     pub kind: Kind,
     /// For a desktop: what the page decodes.
     pub decoding: Decoding,
+    pub network: Network,
+    /// RustDesk's network: the token of the signed-in RustDesk account.
+    pub token: String,
+    /// RustDesk's network: the device's password. Empty asks the person at the device.
+    pub password: String,
 }
 
 pub struct Controller {
@@ -205,9 +235,16 @@ pub struct Controller {
     uuid: String,
     signed_id_pk: Vec<u8>,
     post_quantum: bool,
+    /// RustDesk's network: the device's challenge, kept for a second try at the password.
+    challenge: Option<(String, String)>,
     session_id: u64,
     displays: Vec<Display>,
     current_display: i32,
+}
+
+/// The device's answers to a login that another password can mend.
+fn wants_password(error: &str) -> bool {
+    matches!(error, "Wrong Password" | "Empty Password")
 }
 
 fn failed(text: impl Into<String>) -> Vec<Action> {
@@ -275,10 +312,15 @@ impl Controller {
             .ok()
             .and_then(|k| k.try_into().ok())
             .ok_or("invalid server key")?;
+        let network = config.network;
         Ok(Self {
             config,
             server_pk,
-            stage: Stage::ServerOffer,
+            stage: match network {
+                Network::SuperRemote => Stage::ServerOffer,
+                Network::RustDesk => Stage::Opening,
+            },
+            challenge: None,
             rendezvous: None,
             relay: None,
             session: None,
@@ -301,6 +343,59 @@ impl Controller {
     fn fail(&mut self, text: impl Into<String>) -> Vec<Action> {
         self.stage = Stage::Over;
         failed(text)
+    }
+
+    fn rustdesk(&self) -> bool {
+        self.config.network == Network::RustDesk
+    }
+
+    /// The version told to servers and devices.
+    fn version(&self) -> String {
+        if self.rustdesk() {
+            RUSTDESK_PROTOCOL_VERSION.to_owned()
+        } else {
+            env!("CARGO_PKG_VERSION").to_owned()
+        }
+    }
+
+    /// The rendezvous server's socket is open. A SuperRemote server speaks first; a RustDesk
+    /// server waits for the request, which goes as it is (the socket is under TLS).
+    pub fn rendezvous_open(&mut self) -> Vec<Action> {
+        if !matches!(self.stage, Stage::Opening) {
+            return Vec::new();
+        }
+        let mut msg = RendezvousMessage::new();
+        msg.set_punch_hole_request(PunchHoleRequest {
+            id: self.config.device_id.clone(),
+            licence_key: self.config.server_key.trim().to_owned(),
+            nat_type: NatType::SYMMETRIC.into(),
+            conn_type: self.conn_type().into(),
+            force_relay: true,
+            version: self.version(),
+            token: self.config.token.clone(),
+            ..Default::default()
+        });
+        self.stage = Stage::Asked;
+        vec![Action::Rendezvous(msg.write_to_bytes().unwrap_or_default())]
+    }
+
+    /// The relay's socket is open. As [`Controller::rendezvous_open`]: RustDesk's relay waits
+    /// for the pairing request.
+    pub fn relay_open(&mut self) -> Vec<Action> {
+        if !self.rustdesk() || !matches!(self.stage, Stage::RelayOffer) {
+            return Vec::new();
+        }
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            licence_key: self.config.server_key.trim().to_owned(),
+            id: self.config.device_id.clone(),
+            uuid: self.uuid.clone(),
+            conn_type: self.conn_type().into(),
+            token: self.config.token.clone(),
+            ..Default::default()
+        });
+        self.stage = Stage::DeviceKey;
+        vec![Action::Relay(msg.write_to_bytes().unwrap_or_default())]
     }
 
     /// A frame from the rendezvous server.
@@ -342,12 +437,15 @@ impl Controller {
                 ]
             }
             Stage::Asked => {
-                let Some(seal) = self.rendezvous.as_mut() else {
-                    return Vec::new();
-                };
-                let plain = match seal.open(frame) {
-                    Ok(p) => p,
-                    Err(e) => return self.fail(e),
+                let rustdesk = self.rustdesk();
+                let plain = match self.rendezvous.as_mut() {
+                    Some(seal) => match seal.open(frame) {
+                        Ok(p) => p,
+                        Err(e) => return self.fail(e),
+                    },
+                    // RustDesk's server: nothing under keys of ours.
+                    None if rustdesk => frame.to_vec(),
+                    None => return Vec::new(),
                 };
                 if plain.len() <= 1 {
                     return Vec::new();
@@ -370,20 +468,49 @@ impl Controller {
                             Ok(punch_hole_response::Failure::LICENSE_OVERUSE) => "Key overuse",
                             Err(_) => "Failed to connect",
                         };
+                        // A RustDesk server answers a device that is there with where it is
+                        // and its key, and leaves asking for the relay to the controller.
+                        if self.rustdesk()
+                            && !ph.relay_server.is_empty()
+                            && (!ph.pk.is_empty() || !ph.socket_addr.is_empty())
+                        {
+                            self.signed_id_pk = ph.pk.to_vec();
+                            self.uuid = crypto::uuid_v4();
+                            let mut msg = RendezvousMessage::new();
+                            msg.set_request_relay(RequestRelay {
+                                id: self.config.device_id.clone(),
+                                uuid: self.uuid.clone(),
+                                relay_server: ph.relay_server.clone(),
+                                secure: true,
+                                licence_key: self.config.server_key.trim().to_owned(),
+                                conn_type: self.conn_type().into(),
+                                token: self.config.token.clone(),
+                                ..Default::default()
+                            });
+                            return vec![Action::Rendezvous(
+                                msg.write_to_bytes().unwrap_or_default(),
+                            )];
+                        }
                         self.fail(text)
                     }
                     Some(rendezvous_message::Union::RelayResponse(rr)) => {
                         if !rr.refuse_reason.is_empty() {
                             return self.fail(rr.refuse_reason);
                         }
-                        if rr.uuid.is_empty() || rr.uuid.len() > 64 {
+                        if (rr.uuid.is_empty() && self.uuid.is_empty()) || rr.uuid.len() > 64 {
                             return self.fail("the device named no relay session");
                         }
-                        self.signed_id_pk = rr.pk().to_vec();
+                        if !rr.pk().is_empty() {
+                            self.signed_id_pk = rr.pk().to_vec();
+                        }
                         if self.signed_id_pk.is_empty() {
                             return self.fail("the server did not vouch for the device's key");
                         }
-                        self.uuid = rr.uuid.clone();
+                        // The relay session is the one the device named, or the one this
+                        // controller asked for.
+                        if self.uuid.is_empty() || !self.rustdesk() {
+                            self.uuid = rr.uuid.clone();
+                        }
                         self.stage = Stage::RelayOffer;
                         vec![Action::CloseRendezvous, Action::OpenRelay(rr.relay_server)]
                     }
@@ -453,16 +580,23 @@ impl Controller {
             Some(v) if v.id == self.config.device_id && v.pk.len() == 32 => v,
             _ => return self.fail("the device's key does not verify"),
         };
-        // A SuperRemote device signs an ML-KEM-768 key. A browser controls no other.
-        if theirs.pq_kem_pk.is_empty() {
+        // A SuperRemote device signs an ML-KEM-768 key, and on SuperRemote's network a browser
+        // controls no other. A RustDesk device signs none: RustDesk's exchange, and a session
+        // that is not post-quantum.
+        let post_quantum = !theirs.pq_kem_pk.is_empty();
+        if !post_quantum && !self.rustdesk() {
             return self.fail("the device offers no post-quantum key exchange");
         }
         let their_pk: [u8; 32] = theirs.pk[..].try_into().unwrap_or([0u8; 32]);
         let (asymmetric, symmetric, classic) = crypto::symmetric_key_msg(&their_pk);
         let picked = theirs.kx_version.min(crypto::KX_VERSION_LATEST);
-        let (pq_ciphertext, key) = match crypto::pq_initiate(&classic, &theirs.pq_kem_pk) {
-            Ok(v) => v,
-            Err(e) => return self.fail(e),
+        let (pq_ciphertext, key) = if post_quantum {
+            match crypto::pq_initiate(&classic, &theirs.pq_kem_pk) {
+                Ok(v) => v,
+                Err(e) => return self.fail(e),
+            }
+        } else {
+            (Vec::new(), classic)
         };
         let seal = match Seal::new(
             key,
@@ -485,9 +619,74 @@ impl Controller {
             ..Default::default()
         });
         self.session = Some(seal);
-        self.post_quantum = true;
+        self.post_quantum = post_quantum;
         self.stage = Stage::Challenge;
         vec![Action::Relay(msg.write_to_bytes().unwrap_or_default())]
+    }
+
+
+    /// The login, after the device's challenge. On SuperRemote's network the grant is what
+    /// admits this controller and no password is sent; on RustDesk's the device's password is,
+    /// hashed with the challenge, or none, which asks the person at the device.
+    fn login_request(&mut self) -> Vec<Action> {
+        let mut lr = LoginRequest {
+            username: self.config.device_id.clone(),
+            my_id: "web".to_owned(),
+            my_name: self.config.my_name.clone(),
+            my_platform: "Web".to_owned(),
+            session_id: self.session_id,
+            version: self.version(),
+            ..Default::default()
+        };
+        if self.rustdesk() {
+            if let (Some((salt, challenge)), false) =
+                (self.challenge.as_ref(), self.config.password.is_empty())
+            {
+                lr.password =
+                    crypto::password_proof(&self.config.password, salt, challenge).into();
+            }
+        } else {
+            lr.provider_grant = self.config.grant.clone();
+        }
+        match self.config.kind {
+            Kind::Terminal => {
+                lr.union = Some(login_request::Union::Terminal(Terminal::default()));
+            }
+            Kind::Desktop => {
+                let d = self.config.decoding;
+                lr.option = Some(OptionMessage {
+                    supported_decoding: Some(SupportedDecoding {
+                        ability_vp9: d.vp9 as i32,
+                        ability_av1: d.av1 as i32,
+                        ability_vp8: d.vp8 as i32,
+                        ability_h264: d.h264 as i32,
+                        ..Default::default()
+                    })
+                    .into(),
+                    // No sound in the page yet: the device need not send it.
+                    disable_audio: BoolOption::Yes.into(),
+                    ..Default::default()
+                })
+                .into();
+                // The device sends the next picture when this one was taken: a slow
+                // page or line is not flooded.
+                lr.video_ack_required = true;
+            }
+        }
+        let mut msg = Message::new();
+        msg.set_login_request(lr);
+        self.stage = Stage::LoggingIn;
+        self.send(msg)
+    }
+
+    /// Another try at the device's password, after [`Action::PasswordWanted`].
+    pub fn login(&mut self, password: &str) -> Vec<Action> {
+        if !self.rustdesk() || !matches!(self.stage, Stage::LoggingIn) || self.challenge.is_none()
+        {
+            return Vec::new();
+        }
+        self.config.password = password.to_owned();
+        self.login_request()
     }
 
     fn send(&mut self, msg: Message) -> Vec<Action> {
@@ -514,48 +713,17 @@ impl Controller {
             return Vec::new();
         };
         match union {
-            message::Union::Hash(_) => {
-                // The grant is what admits this controller: no password is sent.
-                let mut lr = LoginRequest {
-                    username: self.config.device_id.clone(),
-                    my_id: "web".to_owned(),
-                    my_name: self.config.my_name.clone(),
-                    my_platform: "Web".to_owned(),
-                    session_id: self.session_id,
-                    version: env!("CARGO_PKG_VERSION").to_owned(),
-                    provider_grant: self.config.grant.clone(),
-                    ..Default::default()
-                };
-                match self.config.kind {
-                    Kind::Terminal => {
-                        lr.union = Some(login_request::Union::Terminal(Terminal::default()));
-                    }
-                    Kind::Desktop => {
-                        let d = self.config.decoding;
-                        lr.option = Some(OptionMessage {
-                            supported_decoding: Some(SupportedDecoding {
-                                ability_vp9: d.vp9 as i32,
-                                ability_av1: d.av1 as i32,
-                                ability_vp8: d.vp8 as i32,
-                                ability_h264: d.h264 as i32,
-                                ..Default::default()
-                            })
-                            .into(),
-                            // No sound in the page yet: the device need not send it.
-                            disable_audio: BoolOption::Yes.into(),
-                            ..Default::default()
-                        })
-                        .into();
-                        // The device sends the next picture when this one was taken: a slow
-                        // page or line is not flooded.
-                        lr.video_ack_required = true;
-                    }
-                }
-                let mut msg = Message::new();
-                msg.set_login_request(lr);
-                self.stage = Stage::LoggingIn;
-                self.send(msg)
+            message::Union::Hash(hash) => {
+                self.challenge = Some((hash.salt, hash.challenge));
+                self.login_request()
             }
+            message::Union::LoginResponse(lr)
+                if self.rustdesk() && lr.has_error() && wants_password(lr.error()) =>
+            {
+                // The device keeps the connection for another try.
+                vec![Action::PasswordWanted(lr.error().to_owned())]
+            }
+
             message::Union::LoginResponse(mut lr) => {
                 if lr.has_error() {
                     let text = lr.take_error();

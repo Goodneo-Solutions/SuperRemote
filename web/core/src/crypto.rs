@@ -177,3 +177,33 @@ impl Seal {
             .map_err(|_| "decryption error".to_string())
     }
 }
+
+/// What a RustDesk device takes for its password: SHA-256 of (SHA-256 of the password and the
+/// device's salt) and the connection's challenge.
+pub fn password_proof(password: &str, salt: &str, challenge: &str) -> Vec<u8> {
+    use sha2::{Digest as _, Sha256};
+    let mut h = Sha256::new();
+    sha2::Digest::update(&mut h, password.as_bytes());
+    sha2::Digest::update(&mut h, salt.as_bytes());
+    let salted = h.finalize();
+    let mut h = Sha256::new();
+    sha2::Digest::update(&mut h, &salted[..]);
+    sha2::Digest::update(&mut h, challenge.as_bytes());
+    h.finalize().to_vec()
+}
+
+/// A random UUID (version 4), as text: the name of a relay session this controller asks for.
+pub fn uuid_v4() -> String {
+    let mut b = random::<16>();
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
