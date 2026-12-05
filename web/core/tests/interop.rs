@@ -11,7 +11,7 @@ use hbb_common::{
 use protobuf::Message as _;
 use superremote_web_core::{
     protos::{message as web_msg, rendezvous as web},
-    Action, Config, Controller,
+    Action, Codec, Config, Controller, Decoding, Display, Kind,
 };
 
 fn b64(bytes: &[u8]) -> String {
@@ -51,8 +51,9 @@ fn open(keys: &mut Encrypt, sealed: &[u8]) -> Vec<u8> {
     bytes.to_vec()
 }
 
-#[test]
-fn a_whole_session_against_the_application_s_code() {
+/// Everything up to the login: the two servers and the device's key, as the application's code
+/// does them. Answers with the controller, the device's keys and the login it was sent.
+fn up_to_the_login(kind: Kind, decoding: Decoding) -> (Controller, Encrypt, web_msg::LoginRequest) {
     let (server_pk, server_sk) = sign::gen_keypair();
     let (device_pk, device_sk) = sign::gen_keypair();
     let id = "123456789".to_owned();
@@ -61,6 +62,8 @@ fn a_whole_session_against_the_application_s_code() {
         device_id: id.clone(),
         grant: "srg1.test".to_owned(),
         my_name: "Tester".to_owned(),
+        kind,
+        decoding,
     })
     .unwrap();
 
@@ -74,6 +77,11 @@ fn a_whole_session_against_the_application_s_code() {
     assert_eq!(ph.provider_grant, "srg1.test");
     assert_eq!(ph.licence_key, b64(&server_pk.0));
     assert_eq!(ph.nat_type.enum_value(), Ok(app::NatType::SYMMETRIC));
+    let conn_type = match kind {
+        Kind::Terminal => app::ConnType::TERMINAL,
+        Kind::Desktop => app::ConnType::DEFAULT_CONN,
+    };
+    assert_eq!(ph.conn_type.enum_value(), Ok(conn_type));
 
     // A heartbeat is not sealed and says nothing.
     assert!(controller.rendezvous_in(&[]).is_empty());
@@ -146,20 +154,42 @@ fn a_whole_session_against_the_application_s_code() {
     challenge.set_hash(web_msg::Hash { salt: "s".into(), challenge: "c".into(), ..Default::default() });
     let actions = controller.relay_in(&device.enc(&challenge.write_to_bytes().unwrap()));
     let login = web_msg::Message::parse_from_bytes(&open(&mut device, &frame(&actions[0]))).unwrap();
-    let lr = login.login_request();
+    let lr = login.login_request().clone();
     assert_eq!(lr.provider_grant, "srg1.test");
     assert_eq!(lr.username, id);
     assert!(lr.password.is_empty());
+    (controller, device, lr)
+}
+
+fn admit(controller: &mut Controller, device: &mut Encrypt, pi: web_msg::PeerInfo) -> Vec<Action> {
+    let mut admitted = web_msg::Message::new();
+    let mut lresp = web_msg::LoginResponse::new();
+    lresp.set_peer_info(pi);
+    admitted.set_login_response(lresp);
+    controller.relay_in(&device.enc(&admitted.write_to_bytes().unwrap()))
+}
+
+fn sent(device: &mut Encrypt, actions: &[Action]) -> web_msg::Message {
+    assert_eq!(actions.len(), 1);
+    web_msg::Message::parse_from_bytes(&open(device, &frame(&actions[0]))).unwrap()
+}
+
+#[test]
+fn a_whole_session_against_the_application_s_code() {
+    let (mut controller, mut device, lr) = up_to_the_login(Kind::Terminal, Decoding::default());
     assert!(lr.has_terminal());
 
     // Nothing of the terminal is sent before the device admits the controller.
     assert!(controller.open_terminal(1, 24, 80).is_empty());
 
-    let mut admitted = web_msg::Message::new();
-    let mut lresp = web_msg::LoginResponse::new();
-    lresp.set_peer_info(web_msg::PeerInfo { hostname: "host".into(), username: "user".into(), platform: "Linux".into(), ..Default::default() });
-    admitted.set_login_response(lresp);
-    let actions = controller.relay_in(&device.enc(&admitted.write_to_bytes().unwrap()));
+    let actions = admit(
+        &mut controller,
+        &mut device,
+        web_msg::PeerInfo { hostname: "host".into(), username: "user".into(), platform: "Linux".into(), ..Default::default() },
+    );
+    // A terminal session has nothing of a desktop: no displays, and no pointer is sent.
+    assert_eq!(actions.len(), 1);
+    assert!(controller.mouse(0, 1, 1, 0).is_empty());
     assert_eq!(
         actions[0],
         Action::Connected { hostname: "host".into(), username: "user".into(), platform: "Linux".into(), post_quantum: true }
@@ -187,6 +217,114 @@ fn a_whole_session_against_the_application_s_code() {
 }
 
 #[test]
+fn a_desktop_session_against_the_application_s_code() {
+    let decoding = Decoding { vp9: true, av1: true, vp8: false, h264: false };
+    let (mut controller, mut device, lr) = up_to_the_login(Kind::Desktop, decoding);
+    // The login is for the desktop: no terminal, what the page decodes, a picture at a time.
+    assert!(lr.union.is_none());
+    assert!(lr.video_ack_required);
+    let sd = &lr.option.supported_decoding;
+    assert_eq!((sd.ability_vp9, sd.ability_av1, sd.ability_vp8, sd.ability_h264, sd.ability_h265), (1, 1, 0, 0, 0));
+
+    // Nothing of the desktop is sent before the device admits the controller.
+    assert!(controller.mouse(0, 1, 1, 0).is_empty());
+
+    let shown = |x, width, name: &str| web_msg::DisplayInfo { x, y: 0, width, height: 1080, name: name.into(), ..Default::default() };
+    let actions = admit(
+        &mut controller,
+        &mut device,
+        web_msg::PeerInfo {
+            hostname: "host".into(),
+            username: "user".into(),
+            platform: "Windows".into(),
+            displays: vec![shown(0, 1920, "one"), shown(1920, 2560, "two")],
+            current_display: 1,
+            ..Default::default()
+        },
+    );
+    assert!(matches!(actions[0], Action::Connected { post_quantum: true, .. }));
+    let Action::Displays { current, displays } = &actions[1] else { panic!("no displays") };
+    assert_eq!(*current, 1);
+    assert_eq!(displays[1], Display { x: 1920, y: 0, width: 2560, height: 1080, name: "two".into(), cursor_embedded: false });
+
+    // A picture arrives as the device encoded it.
+    let mut out = web_msg::Message::new();
+    let mut vf = web_msg::VideoFrame { display: 1, ..Default::default() };
+    vf.set_vp9s(web_msg::EncodedVideoFrames {
+        frames: vec![web_msg::EncodedVideoFrame { data: vec![1, 2, 3].into(), key: true, pts: 40, ..Default::default() }],
+        ..Default::default()
+    });
+    out.set_video_frame(vf);
+    let actions = controller.relay_in(&device.enc(&out.write_to_bytes().unwrap()));
+    assert_eq!(actions, vec![Action::Video { display: 1, codec: Codec::Vp9, key: true, pts: 40, data: vec![1, 2, 3] }]);
+    let ack = sent(&mut device, &controller.video_received());
+    assert!(ack.misc().video_received());
+
+    // The pointer's picture, compressed the way the application compresses it.
+    let rgba: Vec<u8> = (0..2 * 3 * 4).map(|v| v as u8).collect();
+    let mut out = web_msg::Message::new();
+    out.set_cursor_data(web_msg::CursorData {
+        id: 7,
+        hotx: 1,
+        hoty: 2,
+        width: 2,
+        height: 3,
+        colors: hbb_common::compress::compress(&rgba).into(),
+        ..Default::default()
+    });
+    let actions = controller.relay_in(&device.enc(&out.write_to_bytes().unwrap()));
+    assert_eq!(actions, vec![Action::Cursor { id: 7, hot_x: 1, hot_y: 2, width: 2, height: 3, rgba }]);
+
+    // Text copied on the device, compressed or not, alone or among other formats.
+    for compress in [false, true] {
+        let content = if compress { hbb_common::compress::compress("copied".as_bytes()) } else { b"copied".to_vec() };
+        let text = web_msg::Clipboard { compress, content: content.into(), format: web_msg::ClipboardFormat::Text.into(), ..Default::default() };
+        let html = web_msg::Clipboard { content: b"<b>copied</b>".to_vec().into(), format: web_msg::ClipboardFormat::Html.into(), ..Default::default() };
+        let mut out = web_msg::Message::new();
+        out.set_multi_clipboards(web_msg::MultiClipboards { clipboards: vec![html, text], ..Default::default() });
+        let actions = controller.relay_in(&device.enc(&out.write_to_bytes().unwrap()));
+        assert_eq!(actions, vec![Action::ClipboardText("copied".into())]);
+    }
+
+    // The device shows another display.
+    let mut out = web_msg::Message::new();
+    let mut misc = web_msg::Misc::new();
+    misc.set_switch_display(web_msg::SwitchDisplay { display: 0, x: 0, y: 0, width: 1280, height: 720, ..Default::default() });
+    out.set_misc(misc);
+    let actions = controller.relay_in(&device.enc(&out.write_to_bytes().unwrap()));
+    let Action::Displays { current, displays } = &actions[0] else { panic!("no displays") };
+    assert_eq!((*current, displays[0].width, displays[0].name.as_str()), (0, 1280, "one"));
+
+    // What the person does: the pointer, keys, text, the clipboard, another display.
+    let moved = sent(&mut device, &controller.mouse(1 | (2 << 3), 300, 200, superremote_web_core::MOD_SHIFT | superremote_web_core::MOD_CONTROL));
+    let me = moved.mouse_event();
+    assert_eq!((me.mask, me.x, me.y), (17, 300, 200));
+    assert_eq!(me.modifiers, vec![web_msg::ControlKey::Shift.into(), web_msg::ControlKey::Control.into()]);
+    let key = sent(&mut device, &controller.key_control(web_msg::ControlKey::Return as i32, true, 0));
+    assert!(key.key_event().down);
+    assert_eq!(key.key_event().control_key(), web_msg::ControlKey::Return);
+    let key = sent(&mut device, &controller.key_char('c' as u32, true, superremote_web_core::MOD_META));
+    assert_eq!(key.key_event().chr(), 'c' as u32);
+    assert_eq!(key.key_event().modifiers, vec![web_msg::ControlKey::Meta.into()]);
+    let key = sent(&mut device, &controller.key_text("你好"));
+    assert_eq!(key.key_event().seq(), "你好");
+    let cb = sent(&mut device, &controller.clipboard("from the page"));
+    assert_eq!(cb.clipboard().content, b"from the page"[..]);
+    assert_eq!(cb.clipboard().format.enum_value(), Ok(web_msg::ClipboardFormat::Text));
+    let sw = sent(&mut device, &controller.switch_display(1));
+    assert_eq!(sw.misc().switch_display().display, 1);
+
+    // The device ends the session and says why.
+    let mut out = web_msg::Message::new();
+    let mut misc = web_msg::Misc::new();
+    misc.set_close_reason("Closed manually by the peer".into());
+    out.set_misc(misc);
+    let actions = controller.relay_in(&device.enc(&out.write_to_bytes().unwrap()));
+    assert_eq!(actions, vec![Action::Failed("Closed manually by the peer".into())]);
+    assert!(controller.mouse(0, 1, 1, 0).is_empty());
+}
+
+#[test]
 fn a_server_with_another_key_is_refused() {
     let (server_pk, _) = sign::gen_keypair();
     let (_, other_sk) = sign::gen_keypair();
@@ -195,6 +333,8 @@ fn a_server_with_another_key_is_refused() {
         device_id: "1".into(),
         grant: String::new(),
         my_name: String::new(),
+        kind: Kind::Terminal,
+        decoding: Decoding::default(),
     })
     .unwrap();
     let (offer_msg, _) = hbb_common::rendezvous_kx::offer(&other_sk);
@@ -217,6 +357,8 @@ fn a_device_without_the_post_quantum_exchange_is_refused() {
         device_id: id.clone(),
         grant: "g".into(),
         my_name: String::new(),
+        kind: Kind::Terminal,
+        decoding: Decoding::default(),
     })
     .unwrap();
     let (mut keys, _) = server_exchange(&server_sk, |f| controller.rendezvous_in(f));

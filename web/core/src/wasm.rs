@@ -5,9 +5,12 @@
 //! 1 frame for the rendezvous socket · 2 open the relay socket (payload: the relay the device
 //! named) · 3 frame for the relay socket · 4 close the rendezvous socket · 5 connected (JSON) ·
 //! 6 terminal opened (JSON) · 7 terminal output (4 bytes of terminal id LE, then the bytes) ·
-//! 8 terminal closed (JSON) · 9 failed (text).
+//! 8 terminal closed (JSON) · 9 failed (text) · 10 displays (JSON) · 11 a picture (codec u8,
+//! key u8, display u8, pts i64 LE, then the encoded bytes) · 12 the pointer's picture (id u64 LE,
+//! hot x, hot y, width, height as i32 LE, then RGBA) · 13 the pointer's picture by id (u64 LE) ·
+//! 14 text copied on the device · 15 a notice of the device (JSON).
 
-use crate::{Action, Config, Controller};
+use crate::{Action, Config, Controller, Decoding, Kind};
 use wasm_bindgen::prelude::*;
 
 fn json_text(s: &str) -> String {
@@ -67,6 +70,57 @@ fn pack(actions: Vec<Action>) -> Vec<u8> {
                 format!("{{\"id\":{},\"exit_code\":{}}}", id, exit_code).into_bytes(),
             ),
             Action::Failed(text) => (9, text.into_bytes()),
+            Action::Displays { current, displays } => {
+                let list: Vec<String> = displays
+                    .iter()
+                    .map(|d| {
+                        format!(
+                            "{{\"x\":{},\"y\":{},\"width\":{},\"height\":{},\"name\":{},\"cursor_embedded\":{}}}",
+                            d.x,
+                            d.y,
+                            d.width,
+                            d.height,
+                            json_text(&d.name),
+                            d.cursor_embedded
+                        )
+                    })
+                    .collect();
+                (
+                    10,
+                    format!("{{\"current\":{},\"displays\":[{}]}}", current, list.join(","))
+                        .into_bytes(),
+                )
+            }
+            Action::Video { display, codec, key, pts, data } => {
+                let mut p = Vec::with_capacity(11 + data.len());
+                p.push(codec as u8);
+                p.push(key as u8);
+                p.push(display.clamp(0, 255) as u8);
+                p.extend_from_slice(&pts.to_le_bytes());
+                p.extend_from_slice(&data);
+                (11, p)
+            }
+            Action::Cursor { id, hot_x, hot_y, width, height, rgba } => {
+                let mut p = Vec::with_capacity(24 + rgba.len());
+                p.extend_from_slice(&id.to_le_bytes());
+                for v in [hot_x, hot_y, width, height] {
+                    p.extend_from_slice(&v.to_le_bytes());
+                }
+                p.extend_from_slice(&rgba);
+                (12, p)
+            }
+            Action::CursorId(id) => (13, id.to_le_bytes().to_vec()),
+            Action::ClipboardText(text) => (14, text.into_bytes()),
+            Action::Notice { kind, title, text } => (
+                15,
+                format!(
+                    "{{\"kind\":{},\"title\":{},\"text\":{}}}",
+                    json_text(&kind),
+                    json_text(&title),
+                    json_text(&text)
+                )
+                .into_bytes(),
+            ),
         };
         out.push(kind);
         out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
@@ -87,9 +141,80 @@ impl WebController {
         grant: String,
         my_name: String,
     ) -> Result<WebController, JsValue> {
-        Controller::new(Config { server_key, device_id, grant, my_name })
-            .map(WebController)
-            .map_err(|e| JsValue::from_str(&e))
+        Controller::new(Config {
+            server_key,
+            device_id,
+            grant,
+            my_name,
+            kind: Kind::Terminal,
+            decoding: Decoding::default(),
+        })
+        .map(WebController)
+        .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// A controller for the device's desktop. `decoding` says what the page decodes, as bits:
+    /// 1 VP9, 2 AV1, 4 VP8, 8 H.264.
+    pub fn desktop(
+        server_key: String,
+        device_id: String,
+        grant: String,
+        my_name: String,
+        decoding: u32,
+    ) -> Result<WebController, JsValue> {
+        Controller::new(Config {
+            server_key,
+            device_id,
+            grant,
+            my_name,
+            kind: Kind::Desktop,
+            decoding: Decoding {
+                vp9: decoding & 1 != 0,
+                av1: decoding & 2 != 0,
+                vp8: decoding & 4 != 0,
+                h264: decoding & 8 != 0,
+            },
+        })
+        .map(WebController)
+        .map_err(|e| JsValue::from_str(&e))
+    }
+
+    #[wasm_bindgen(js_name = videoReceived)]
+    pub fn video_received(&mut self) -> Vec<u8> {
+        pack(self.0.video_received())
+    }
+
+    #[wasm_bindgen(js_name = refreshVideo)]
+    pub fn refresh_video(&mut self) -> Vec<u8> {
+        pack(self.0.refresh_video())
+    }
+
+    #[wasm_bindgen(js_name = switchDisplay)]
+    pub fn switch_display(&mut self, display: i32) -> Vec<u8> {
+        pack(self.0.switch_display(display))
+    }
+
+    pub fn mouse(&mut self, mask: i32, x: i32, y: i32, mods: u32) -> Vec<u8> {
+        pack(self.0.mouse(mask, x, y, mods))
+    }
+
+    #[wasm_bindgen(js_name = keyControl)]
+    pub fn key_control(&mut self, control_key: i32, down: bool, mods: u32) -> Vec<u8> {
+        pack(self.0.key_control(control_key, down, mods))
+    }
+
+    #[wasm_bindgen(js_name = keyChar)]
+    pub fn key_char(&mut self, chr: u32, down: bool, mods: u32) -> Vec<u8> {
+        pack(self.0.key_char(chr, down, mods))
+    }
+
+    #[wasm_bindgen(js_name = keyText)]
+    pub fn key_text(&mut self, text: &str) -> Vec<u8> {
+        pack(self.0.key_text(text))
+    }
+
+    pub fn clipboard(&mut self, text: &str) -> Vec<u8> {
+        pack(self.0.clipboard(text))
     }
 
     #[wasm_bindgen(js_name = rendezvousIn)]

@@ -1,4 +1,4 @@
-// SuperRemote in a browser: a terminal on a device, through the SuperRemote server.
+// SuperRemote in a browser: a terminal on a device or its desktop, through the SuperRemote server.
 //
 // The page gives the two WebSocket addresses (the rendezvous server's and the relay's, behind
 // TLS), the server's public key, the device's ID and the grant the sign-in provider gave for it.
@@ -28,27 +28,20 @@ function* actions(packed) {
 
 const text = (bytes) => new TextDecoder().decode(bytes);
 
-/**
- * One terminal session.
- *
- * options: { rendezvous, relay, serverKey, deviceId, grant, name, rows, cols,
- *            onState(state, detail), onOutput(bytes), WebSocket }
- * States: 'connecting' → 'relay' → 'secured' → 'connected' → 'terminal' → 'closed' | 'failed'.
- */
-export class TerminalSession {
+/** The two sockets and the order of a session; what the session is for is the subclass's. */
+class Session {
   constructor(options) {
     this.o = options;
     this.WS = options.WebSocket || globalThis.WebSocket;
-    this.terminalId = 1;
     this.over = false;
   }
 
   async start() {
     await load(this.o.wasm);
-    const o = this.o;
-    this.core = new WebController(o.serverKey, String(o.deviceId), o.grant || '', o.name || '');
+    this.core = await this._core();
+    if (this.over) return;
     this._state('connecting');
-    this.rendezvous = this._socket(o.rendezvous, (frame) => this.core.rendezvousIn(frame), true);
+    this.rendezvous = this._socket(this.o.rendezvous, (frame) => this.core.rendezvousIn(frame), true);
   }
 
   _socket(url, feed, isRendezvous) {
@@ -67,6 +60,7 @@ export class TerminalSession {
 
   _run(packed) {
     for (const [kind, payload] of actions(packed)) {
+      if (this.over) return;
       switch (kind) {
         case 1: this.rendezvous.send(payload); break;
         case 2:
@@ -76,40 +70,24 @@ export class TerminalSession {
           break;
         case 3: this.relay.send(payload); break;
         case 4: { const ws = this.rendezvous; ws.onclose = null; ws.onerror = null; ws.close(); break; }
-        case 5:
-          this._state('connected', JSON.parse(text(payload)));
-          this._run(this.core.openTerminal(this.terminalId, this.o.rows || 24, this.o.cols || 80));
-          break;
-        case 6: {
-          const opened = JSON.parse(text(payload));
-          if (opened.success) this._state('terminal', opened);
-          else this._fail(opened.message || 'The terminal could not be opened.');
-          break;
-        }
-        case 7: this.o.onOutput && this.o.onOutput(payload.slice(4)); break;
-        case 8: this.close(); break;
         case 9: this._fail(text(payload)); break;
+        default: this._action(kind, payload);
       }
     }
   }
 
-  /** What the person typed, as bytes or text. */
-  input(data) {
-    if (this.over || !this.core) return;
-    const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
-    this._run(this.core.terminalInput(this.terminalId, bytes));
-  }
-
-  resize(rows, cols) {
-    if (this.over || !this.core) return;
-    this._run(this.core.resizeTerminal(this.terminalId, rows, cols));
+  /** Whether the device admitted the session and it is still on. */
+  get live() {
+    return !this.over && !!this.core && !!this.relay && this.admitted === true;
   }
 
   close() {
     if (this.over) return;
-    try { this.core && this.relay && this._run(this.core.closeTerminal(this.terminalId)); } catch (e) { /* closing */ }
+    try { this._leave(); } catch (e) { /* closing */ }
     this._closed();
   }
+
+  _leave() {}
 
   _state(state, detail) {
     this.state = state;
@@ -136,5 +114,450 @@ export class TerminalSession {
       ws.onclose = null; ws.onerror = null; ws.onmessage = null;
       try { ws.close(); } catch (e) { /* already closed */ }
     }
+    this._release();
+  }
+
+  _release() {}
+}
+
+/**
+ * One terminal session.
+ *
+ * options: { rendezvous, relay, serverKey, deviceId, grant, name, rows, cols,
+ *            onState(state, detail), onOutput(bytes), WebSocket }
+ * States: 'connecting' → 'relay' → 'secured' → 'connected' → 'terminal' → 'closed' | 'failed'.
+ */
+export class TerminalSession extends Session {
+  constructor(options) {
+    super(options);
+    this.terminalId = 1;
+  }
+
+  _core() {
+    const o = this.o;
+    return new WebController(o.serverKey, String(o.deviceId), o.grant || '', o.name || '');
+  }
+
+  _action(kind, payload) {
+    switch (kind) {
+      case 5:
+        this.admitted = true;
+        this._state('connected', JSON.parse(text(payload)));
+        this._run(this.core.openTerminal(this.terminalId, this.o.rows || 24, this.o.cols || 80));
+        break;
+      case 6: {
+        const opened = JSON.parse(text(payload));
+        if (opened.success) this._state('terminal', opened);
+        else this._fail(opened.message || 'The terminal could not be opened.');
+        break;
+      }
+      case 7: this.o.onOutput && this.o.onOutput(payload.slice(4)); break;
+      case 8: this.close(); break;
+    }
+  }
+
+  /** What the person typed, as bytes or text. */
+  input(data) {
+    if (!this.live) return;
+    const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+    this._run(this.core.terminalInput(this.terminalId, bytes));
+  }
+
+  resize(rows, cols) {
+    if (!this.live) return;
+    this._run(this.core.resizeTerminal(this.terminalId, rows, cols));
+  }
+
+  _leave() {
+    if (this.live) this._run(this.core.closeTerminal(this.terminalId));
+  }
+}
+
+// What the device may encode in, as the browser names it, and the bit the core takes for it.
+const CODECS = {
+  1: { bit: 1, name: 'vp09.00.10.08' },
+  2: { bit: 2, name: 'av01.0.08M.08' },
+  3: { bit: 4, name: 'vp8' },
+};
+
+// KeyboardEvent.key → the application's ControlKey number, for keys that are not characters.
+const CONTROL_KEYS = {
+  Alt: 1, Backspace: 2, CapsLock: 3, Control: 4, Delete: 5, ArrowDown: 6, End: 7, Escape: 8,
+  F1: 9, F10: 10, F11: 11, F12: 12, F2: 13, F3: 14, F4: 15, F5: 16, F6: 17, F7: 18, F8: 19, F9: 20,
+  Home: 21, ArrowLeft: 22, Meta: 23, OS: 23, PageDown: 25, PageUp: 26, Enter: 27, ArrowRight: 28,
+  Shift: 29, ' ': 30, Tab: 31, ArrowUp: 32, Pause: 46, PrintScreen: 57, Insert: 58, ScrollLock: 62,
+  NumLock: 63, ContextMenu: 65,
+};
+// The right-hand twins, by KeyboardEvent.code.
+const CONTROL_CODES = { ShiftRight: 73, ControlRight: 74, AltRight: 75, MetaRight: 64, NumpadEnter: 72 };
+const CTRL_ALT_DEL = 100;
+const LOCK_SCREEN = 101;
+
+const MOUSE_MOVE = 0, MOUSE_DOWN = 1, MOUSE_UP = 2, MOUSE_WHEEL = 3;
+// MouseEvent.button → the application's button bit.
+const BUTTONS = { 0: 1, 2: 2, 1: 4, 3: 8, 4: 16 };
+
+function modifiersOf(event) {
+  return (event.shiftKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.altKey ? 4 : 0) | (event.metaKey ? 8 : 0);
+}
+
+/**
+ * One desktop session, drawn on a canvas the page gives.
+ *
+ * options: { rendezvous, relay, serverKey, deviceId, grant, name, canvas,
+ *            onState(state, detail), onDisplays({current, displays}), onNotice({kind, title, text}),
+ *            viewOnly, decoding (bits: 1 VP9, 2 AV1, 4 VP8; all by default), WebSocket }
+ * States: 'connecting' → 'relay' → 'secured' → 'connected' → 'desktop' (the first picture) →
+ * 'closed' | 'failed'.
+ * The canvas takes the size of the device's display; the page scales it with CSS. It must be
+ * focusable (tabindex) to take keys.
+ */
+export class DesktopSession extends Session {
+  /** Whether this browser can show a desktop at all. */
+  static get supported() {
+    return typeof globalThis.VideoDecoder === 'function' && typeof globalThis.EncodedVideoChunk === 'function';
+  }
+
+  /** What this browser decodes, as the bits the core takes. */
+  static async decoding() {
+    if (!DesktopSession.supported) return 0;
+    let bits = 0;
+    for (const codec of Object.values(CODECS)) {
+      try {
+        const answer = await VideoDecoder.isConfigSupported({ codec: codec.name });
+        if (answer && answer.supported) bits |= codec.bit;
+      } catch (e) { /* not this one */ }
+    }
+    return bits;
+  }
+
+  constructor(options) {
+    super(options);
+    this.canvas = options.canvas;
+    this.displays = [];
+    this.current = 0;
+    this.cursors = new Map();
+    this.held = new Map();
+    this.listeners = [];
+    this.stamp = 0;
+  }
+
+  async _core() {
+    const o = this.o;
+    // The page may name fewer than the browser decodes.
+    const decoding = (await DesktopSession.decoding()) & (o.decoding === undefined ? 15 : o.decoding);
+    if (!decoding) throw new Error('This browser cannot show a remote desktop.');
+    return WebController.desktop(o.serverKey, String(o.deviceId), o.grant || '', o.name || '', decoding);
+  }
+
+  _action(kind, payload) {
+    switch (kind) {
+      case 5:
+        this.admitted = true;
+        this._state('connected', JSON.parse(text(payload)));
+        this._listen();
+        break;
+      case 10: {
+        const told = JSON.parse(text(payload));
+        this.displays = told.displays;
+        this.current = told.current;
+        this._cursorShown();
+        this.o.onDisplays && this.o.onDisplays(told);
+        break;
+      }
+      case 11: this._picture(payload); break;
+      case 12: {
+        const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+        const id = view.getBigUint64(0, true);
+        const width = view.getInt32(16, true);
+        const height = view.getInt32(20, true);
+        this.cursors.set(id, {
+          hotX: view.getInt32(8, true), hotY: view.getInt32(12, true), width, height,
+          rgba: new Uint8ClampedArray(payload.slice(24)), urls: new Map(),
+        });
+        if (this.cursors.size > 64) this.cursors.delete(this.cursors.keys().next().value);
+        this.cursor = id;
+        this._cursorShown();
+        break;
+      }
+      case 13: {
+        const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+        this.cursor = view.getBigUint64(0, true);
+        this._cursorShown();
+        break;
+      }
+      case 14: {
+        const copied = text(payload);
+        this.remoteClipboard = copied;
+        try {
+          const written = navigator.clipboard && navigator.clipboard.writeText(copied);
+          written && written.catch(() => { /* the page is not in front */ });
+        } catch (e) { /* no clipboard here */ }
+        break;
+      }
+      case 15: this.o.onNotice && this.o.onNotice(JSON.parse(text(payload))); break;
+    }
+  }
+
+  // ---- pictures ----
+
+  _picture(payload) {
+    const codec = payload[0];
+    const key = payload[1] === 1;
+    const display = payload[2];
+    // The device may send the next one: this one is here.
+    this._run(this.core.videoReceived());
+    if (this.over || display !== this.current) return;
+    const known = CODECS[codec];
+    if (!known) { this._fail('The device sends pictures this browser cannot decode.'); return; }
+    if (!this.decoder || this.decoderCodec !== codec || this.decoder.state === 'closed') {
+      this._decoderClosed();
+      this.decoder = new VideoDecoder({
+        output: (frame) => this._draw(frame),
+        error: () => { this._decoderClosed(); this._again(); },
+      });
+      this.decoder.configure({ codec: known.name, optimizeForLatency: true });
+      this.decoderCodec = codec;
+      this.keyed = false;
+    }
+    if (!this.keyed) {
+      if (!key) { this._again(); return; }
+      this.keyed = true;
+    }
+    try {
+      // The device's own time stamps may repeat; the decoder wants them to go up.
+      this.stamp += 1;
+      this.decoder.decode(new EncodedVideoChunk({
+        type: key ? 'key' : 'delta', timestamp: this.stamp * 1000, data: payload.subarray(11),
+      }));
+    } catch (e) {
+      this._decoderClosed();
+      this._again();
+    }
+  }
+
+  /** Asks for a whole picture, at most once a second. */
+  _again() {
+    const now = Date.now();
+    if (this.asked && now - this.asked < 1000) return;
+    this.asked = now;
+    if (this.live) this._run(this.core.refreshVideo());
+  }
+
+  _decoderClosed() {
+    if (this.decoder && this.decoder.state !== 'closed') {
+      try { this.decoder.close(); } catch (e) { /* closed */ }
+    }
+    this.decoder = null;
+    this.keyed = false;
+  }
+
+  _draw(frame) {
+    if (this.over) { frame.close(); return; }
+    const canvas = this.canvas;
+    if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+      canvas.width = frame.displayWidth;
+      canvas.height = frame.displayHeight;
+    }
+    this.context = this.context || canvas.getContext('2d', { alpha: false, desynchronized: true });
+    this.context.drawImage(frame, 0, 0);
+    frame.close();
+    if (this.state !== 'desktop') this._state('desktop', { width: canvas.width, height: canvas.height });
+  }
+
+  // ---- the pointer's picture ----
+
+  _cursorShown() {
+    const canvas = this.canvas;
+    const shown = this.displays[this.current];
+    const cursor = this.cursors.get(this.cursor);
+    if (this.o.viewOnly || !cursor || (shown && shown.cursor_embedded)) { canvas.style.cursor = 'default'; return; }
+    // As large as the device's pointer looks on the scaled picture; browsers take 128 at most.
+    const rect = canvas.getBoundingClientRect();
+    let scale = shown && shown.width && rect.width ? rect.width / shown.width : 1;
+    scale = Math.min(scale, 128 / cursor.width, 128 / cursor.height);
+    scale = Math.max(0.25, Math.round(scale * 8) / 8);
+    let url = cursor.urls.get(scale);
+    if (!url) {
+      const raw = document.createElement('canvas');
+      raw.width = cursor.width; raw.height = cursor.height;
+      raw.getContext('2d').putImageData(new ImageData(cursor.rgba, cursor.width, cursor.height), 0, 0);
+      const sized = document.createElement('canvas');
+      sized.width = Math.max(1, Math.round(cursor.width * scale));
+      sized.height = Math.max(1, Math.round(cursor.height * scale));
+      sized.getContext('2d').drawImage(raw, 0, 0, sized.width, sized.height);
+      url = sized.toDataURL('image/png');
+      cursor.urls.set(scale, url);
+    }
+    const hotX = Math.min(Math.round(cursor.hotX * scale), 127);
+    const hotY = Math.min(Math.round(cursor.hotY * scale), 127);
+    canvas.style.cursor = `url(${url}) ${Math.max(0, hotX)} ${Math.max(0, hotY)}, default`;
+  }
+
+  // ---- what the person does ----
+
+  _on(target, name, handler, options) {
+    target.addEventListener(name, handler, options);
+    this.listeners.push(() => target.removeEventListener(name, handler, options));
+  }
+
+  _listen() {
+    if (this.o.viewOnly) return;
+    const canvas = this.canvas;
+    this._on(canvas, 'pointermove', (e) => { this.moved = e; this._moveSoon(); });
+    this._on(canvas, 'pointerdown', (e) => {
+      canvas.focus();
+      try { canvas.setPointerCapture(e.pointerId); } catch (x) { /* no capture */ }
+      this._pointer(MOUSE_DOWN, e);
+      e.preventDefault();
+    });
+    this._on(canvas, 'pointerup', (e) => { this._pointer(MOUSE_UP, e); e.preventDefault(); });
+    this._on(canvas, 'contextmenu', (e) => e.preventDefault());
+    this._on(canvas, 'wheel', (e) => {
+      const steps = (delta) => (delta === 0 ? 0 : -Math.sign(delta) * Math.min(3, Math.max(1, Math.round(Math.abs(delta) / 100))));
+      if (this.live) this._run(this.core.mouse(MOUSE_WHEEL, steps(e.deltaX), steps(e.deltaY), modifiersOf(e)));
+      e.preventDefault();
+    }, { passive: false });
+    this._on(canvas, 'keydown', (e) => this._key(e, true));
+    this._on(canvas, 'keyup', (e) => this._key(e, false));
+    this._on(canvas, 'blur', () => this._letGo());
+    this._on(document, 'paste', (e) => {
+      if (document.activeElement !== canvas) return;
+      const pasted = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+      e.preventDefault();
+      this._paste(pasted);
+    });
+    this._on(window, 'resize', () => this._cursorShown());
+  }
+
+  /** The place on the device's display under a pointer event. */
+  _place(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    const shown = this.displays[this.current] || { x: 0, y: 0, width: this.canvas.width, height: this.canvas.height };
+    const within = (v, size) => Math.min(Math.max(v, 0), Math.max(size - 1, 0));
+    const x = rect.width ? (event.clientX - rect.left) * shown.width / rect.width : 0;
+    const y = rect.height ? (event.clientY - rect.top) * shown.height / rect.height : 0;
+    return [shown.x + Math.round(within(x, shown.width)), shown.y + Math.round(within(y, shown.height))];
+  }
+
+  _moveSoon() {
+    if (this.moving) return;
+    this.moving = requestAnimationFrame(() => {
+      this.moving = 0;
+      if (!this.live || !this.moved) return;
+      const [x, y] = this._place(this.moved);
+      this._run(this.core.mouse(MOUSE_MOVE, x, y, modifiersOf(this.moved)));
+      this.moved = null;
+    });
+  }
+
+  _pointer(kind, event) {
+    const button = BUTTONS[event.button];
+    if (!this.live || !button) return;
+    const [x, y] = this._place(event);
+    this.moved = null;
+    this._run(this.core.mouse(kind | (button << 3), x, y, modifiersOf(event)));
+  }
+
+  _key(event, down) {
+    if (!this.live) return;
+    // The page's own paste: the text goes to the device first, then the keys (see _paste).
+    const pasting = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'v';
+    if (pasting && down && !event.repeat) {
+      this.pasteKey = { chr: 'v'.codePointAt(0), mods: modifiersOf(event) };
+      this.pasteTimer = setTimeout(() => this._paste(null), 120);
+      return;
+    }
+    if (pasting) { event.preventDefault(); return; }
+    event.preventDefault();
+    if (event.isComposing || event.key === 'Dead' || event.key === 'Process') return;
+    const control = CONTROL_CODES[event.code] || CONTROL_KEYS[event.key];
+    if (control) {
+      // A modifier says itself; it is not held "with" itself.
+      const bit = { 29: 1, 73: 1, 4: 2, 74: 2, 1: 4, 75: 4, 23: 8, 64: 8 }[control] || 0;
+      this._send(event.code || event.key, down, (mods) => this.core.keyControl(control, down, mods), modifiersOf(event) & ~bit);
+      return;
+    }
+    const points = Array.from(event.key);
+    if (points.length !== 1) return;
+    const hotkey = event.ctrlKey || event.metaKey || (event.altKey && event.key.charCodeAt(0) < 128);
+    if (hotkey) {
+      // With Control, Alt or the Meta key held it is the key that counts, not what it would type.
+      const chr = event.key.toLowerCase().codePointAt(0);
+      this._send(event.code || event.key, down, (mods) => this.core.keyChar(chr, down, mods), modifiersOf(event));
+    } else {
+      // A character is typed as it is: Shift and the layout have done their part here.
+      const chr = event.key.codePointAt(0);
+      this._send(event.code || event.key, down, () => this.core.keyChar(chr, down, 0), 0);
+    }
+  }
+
+  _send(name, down, make, mods) {
+    if (down) this.held.set(name, (m) => make(m)); else this.held.delete(name);
+    this._run(make(mods));
+  }
+
+  /** Pasting in the page: the copied text becomes the device's clipboard, then the keys go. */
+  _paste(pasted) {
+    clearTimeout(this.pasteTimer);
+    const key = this.pasteKey;
+    this.pasteKey = null;
+    if (!this.live) return;
+    if (pasted && pasted !== this.remoteClipboard) {
+      this.remoteClipboard = pasted;
+      this._run(this.core.clipboard(pasted));
+    }
+    if (!key) return;
+    // A moment for the device to take the text before the keys ask for it.
+    setTimeout(() => {
+      if (!this.live) return;
+      this._run(this.core.keyChar(key.chr, true, key.mods));
+      this._run(this.core.keyChar(key.chr, false, key.mods));
+    }, pasted ? 80 : 0);
+  }
+
+  /** Keys still down when the canvas loses the keyboard are let go on the device. */
+  _letGo() {
+    if (!this.live) { this.held.clear(); return; }
+    for (const [name] of this.held) {
+      const control = CONTROL_CODES[name] || CONTROL_KEYS[name];
+      if (control) this._run(this.core.keyControl(control, false, 0));
+    }
+    this.held.clear();
+    for (const control of [29, 4, 1, 23]) this._run(this.core.keyControl(control, false, 0));
+  }
+
+  /** Shows another of the device's displays. */
+  showDisplay(index) {
+    if (!this.live || index === this.current) return;
+    this._decoderClosed();
+    this._run(this.core.switchDisplay(index));
+  }
+
+  /** Control, Alt and Delete together, which a page cannot take from the keyboard. */
+  ctrlAltDel() {
+    if (this.live && !this.o.viewOnly) this._run(this.core.keyControl(CTRL_ALT_DEL, true, 0));
+  }
+
+  lockScreen() {
+    if (this.live && !this.o.viewOnly) this._run(this.core.keyControl(LOCK_SCREEN, true, 0));
+  }
+
+  /** Sends text for the device's clipboard. */
+  copyToDevice(copied) {
+    if (this.live && !this.o.viewOnly && copied) { this.remoteClipboard = copied; this._run(this.core.clipboard(copied)); }
+  }
+
+  _leave() {
+    if (this.live && !this.o.viewOnly) this._letGo();
+  }
+
+  _release() {
+    for (const off of this.listeners) off();
+    this.listeners = [];
+    clearTimeout(this.pasteTimer);
+    if (this.moving) cancelAnimationFrame(this.moving);
+    this._decoderClosed();
+    if (this.canvas) this.canvas.style.cursor = 'default';
   }
 }

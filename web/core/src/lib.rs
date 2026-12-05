@@ -4,7 +4,9 @@
 //! hands every frame it receives to a [`Controller`], which answers with what to do next. The
 //! order is the application's own: the key exchange with the server (post-quantum part
 //! included), asking for the device with the provider's grant, joining the relay the device
-//! named, the key exchange with the device, the login with the grant, the terminal.
+//! named, the key exchange with the device, the login with the grant, then the terminal or the
+//! desktop. The desktop's pictures leave here as the device encoded them: the page decodes them
+//! with the browser's own decoders.
 //!
 //! A browser reaches a device through the relay only.
 
@@ -17,8 +19,11 @@ mod wasm;
 use crypto::{Seal, Transcript};
 use protobuf::Message as _;
 use protos::message::{
-    login_request, message, terminal_action, terminal_response, CloseTerminal, LoginRequest,
-    Message, OpenTerminal, PublicKey, ResizeTerminal, Terminal, TerminalAction, TerminalData,
+    key_event, login_request, message, misc, option_message::BoolOption, terminal_action,
+    terminal_response, video_frame, Clipboard, ClipboardFormat, CloseTerminal, ControlKey,
+    DisplayInfo, EncodedVideoFrames, KeyEvent, LoginRequest, Message, Misc, MouseEvent,
+    OpenTerminal, OptionMessage, PublicKey, ResizeTerminal, SupportedDecoding, SwitchDisplay,
+    Terminal, TerminalAction, TerminalData,
 };
 use protos::rendezvous::{
     punch_hole_response, rendezvous_message, ConnType, IdPk, KeyExchange, KxParams, NatType,
@@ -48,8 +53,87 @@ pub enum Action {
     /// What the terminal printed.
     TerminalOutput { id: i32, data: Vec<u8> },
     TerminalClosed { id: i32, exit_code: i32 },
+    /// The device's displays and the one that is shown.
+    Displays { current: i32, displays: Vec<Display> },
+    /// One encoded picture of a display, as the device made it.
+    Video { display: i32, codec: Codec, key: bool, pts: i64, data: Vec<u8> },
+    /// The pointer's picture on the device: RGBA, row after row.
+    Cursor { id: u64, hot_x: i32, hot_y: i32, width: i32, height: i32, rgba: Vec<u8> },
+    /// The pointer changed to a picture sent before.
+    CursorId(u64),
+    /// Text copied on the device.
+    ClipboardText(String),
+    /// Something the device tells the person.
+    Notice { kind: String, title: String, text: String },
     /// The session cannot go on. The text is for the person.
     Failed(String),
+}
+
+/// One display of the device, in the device's own coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Display {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub name: String,
+    pub cursor_embedded: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codec {
+    Vp9 = 1,
+    Av1 = 2,
+    Vp8 = 3,
+    H264 = 4,
+    H265 = 5,
+}
+
+/// What the session is for. The grant names the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Kind {
+    #[default]
+    Terminal,
+    Desktop,
+}
+
+/// What the page can decode. The device encodes in one of these.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Decoding {
+    pub vp9: bool,
+    pub av1: bool,
+    pub vp8: bool,
+    pub h264: bool,
+}
+
+/// The keys held with a pointer or key event, as bits.
+pub const MOD_SHIFT: u32 = 1;
+pub const MOD_CONTROL: u32 = 2;
+pub const MOD_ALT: u32 = 4;
+pub const MOD_META: u32 = 8;
+
+fn modifiers(bits: u32) -> Vec<protobuf::EnumOrUnknown<ControlKey>> {
+    [
+        (MOD_SHIFT, ControlKey::Shift),
+        (MOD_CONTROL, ControlKey::Control),
+        (MOD_ALT, ControlKey::Alt),
+        (MOD_META, ControlKey::Meta),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| bits & bit != 0)
+    .map(|(_, key)| key.into())
+    .collect()
+}
+
+fn display(d: &DisplayInfo) -> Display {
+    Display {
+        x: d.x,
+        y: d.y,
+        width: d.width,
+        height: d.height,
+        name: d.name.clone(),
+        cursor_embedded: d.cursor_embedded,
+    }
 }
 
 enum Stage {
@@ -76,6 +160,9 @@ pub struct Config {
     pub grant: String,
     /// Shown on the device as who is connected.
     pub my_name: String,
+    pub kind: Kind,
+    /// For a desktop: what the page decodes.
+    pub decoding: Decoding,
 }
 
 pub struct Controller {
@@ -89,6 +176,8 @@ pub struct Controller {
     signed_id_pk: Vec<u8>,
     post_quantum: bool,
     session_id: u64,
+    displays: Vec<Display>,
+    current_display: i32,
 }
 
 fn failed(text: impl Into<String>) -> Vec<Action> {
@@ -167,7 +256,16 @@ impl Controller {
             signed_id_pk: Vec::new(),
             post_quantum: false,
             session_id: u64::from_le_bytes(crypto::random::<8>()) >> 1,
+            displays: Vec::new(),
+            current_display: 0,
         })
+    }
+
+    fn conn_type(&self) -> ConnType {
+        match self.config.kind {
+            Kind::Terminal => ConnType::TERMINAL,
+            Kind::Desktop => ConnType::DEFAULT_CONN,
+        }
     }
 
     fn fail(&mut self, text: impl Into<String>) -> Vec<Action> {
@@ -194,7 +292,7 @@ impl Controller {
                     licence_key: self.config.server_key.trim().to_owned(),
                     // A browser has no socket to punch with: this sends the device to the relay.
                     nat_type: NatType::SYMMETRIC.into(),
-                    conn_type: ConnType::TERMINAL.into(),
+                    conn_type: self.conn_type().into(),
                     force_relay: true,
                     version: env!("CARGO_PKG_VERSION").to_owned(),
                     provider_grant: self.config.grant.clone(),
@@ -270,7 +368,7 @@ impl Controller {
                     licence_key: self.config.server_key.trim().to_owned(),
                     id: self.config.device_id.clone(),
                     uuid: self.uuid.clone(),
-                    conn_type: ConnType::TERMINAL.into(),
+                    conn_type: self.conn_type().into(),
                     ..Default::default()
                 });
                 // Only the pairing request is under the relay's keys: what follows is the
@@ -378,7 +476,31 @@ impl Controller {
                     provider_grant: self.config.grant.clone(),
                     ..Default::default()
                 };
-                lr.union = Some(login_request::Union::Terminal(Terminal::default()));
+                match self.config.kind {
+                    Kind::Terminal => {
+                        lr.union = Some(login_request::Union::Terminal(Terminal::default()));
+                    }
+                    Kind::Desktop => {
+                        let d = self.config.decoding;
+                        lr.option = Some(OptionMessage {
+                            supported_decoding: Some(SupportedDecoding {
+                                ability_vp9: d.vp9 as i32,
+                                ability_av1: d.av1 as i32,
+                                ability_vp8: d.vp8 as i32,
+                                ability_h264: d.h264 as i32,
+                                ..Default::default()
+                            })
+                            .into(),
+                            // No sound in the page yet: the device need not send it.
+                            disable_audio: BoolOption::Yes.into(),
+                            ..Default::default()
+                        })
+                        .into();
+                        // The device sends the next picture when this one was taken: a slow
+                        // page or line is not flooded.
+                        lr.video_ack_required = true;
+                    }
+                }
                 let mut msg = Message::new();
                 msg.set_login_request(lr);
                 self.stage = Stage::LoggingIn;
@@ -391,13 +513,87 @@ impl Controller {
                 }
                 let pi = lr.take_peer_info();
                 self.stage = Stage::Session;
-                vec![Action::Connected {
-                    hostname: pi.hostname,
-                    username: pi.username,
-                    platform: pi.platform,
+                let mut actions = vec![Action::Connected {
+                    hostname: pi.hostname.clone(),
+                    username: pi.username.clone(),
+                    platform: pi.platform.clone(),
                     post_quantum: self.post_quantum,
+                }];
+                if self.config.kind == Kind::Desktop {
+                    self.displays = pi.displays.iter().map(display).collect();
+                    self.current_display = pi.current_display;
+                    actions.push(self.displays_action());
+                }
+                actions
+            }
+            message::Union::PeerInfo(pi) if self.config.kind == Kind::Desktop => {
+                // The displays changed (one plugged in, the resolution set).
+                self.displays = pi.displays.iter().map(display).collect();
+                if (pi.current_display as usize) < self.displays.len() {
+                    self.current_display = pi.current_display;
+                }
+                vec![self.displays_action()]
+            }
+            message::Union::VideoFrame(vf) => {
+                let shown = vf.display;
+                let (codec, frames): (Codec, EncodedVideoFrames) = match vf.union {
+                    Some(video_frame::Union::Vp9s(f)) => (Codec::Vp9, f),
+                    Some(video_frame::Union::Av1s(f)) => (Codec::Av1, f),
+                    Some(video_frame::Union::Vp8s(f)) => (Codec::Vp8, f),
+                    Some(video_frame::Union::H264s(f)) => (Codec::H264, f),
+                    Some(video_frame::Union::H265s(f)) => (Codec::H265, f),
+                    _ => return Vec::new(),
+                };
+                frames
+                    .frames
+                    .into_iter()
+                    .map(|f| Action::Video {
+                        display: shown,
+                        codec,
+                        key: f.key,
+                        pts: f.pts,
+                        data: f.data.to_vec(),
+                    })
+                    .collect()
+            }
+            message::Union::CursorData(cd) => {
+                let rgba = match decompress(&cd.colors) {
+                    Ok(v) => v,
+                    Err(_) => return Vec::new(),
+                };
+                if cd.width <= 0
+                    || cd.height <= 0
+                    || rgba.len() != cd.width as usize * cd.height as usize * 4
+                {
+                    return Vec::new();
+                }
+                vec![Action::Cursor {
+                    id: cd.id,
+                    hot_x: cd.hotx,
+                    hot_y: cd.hoty,
+                    width: cd.width,
+                    height: cd.height,
+                    rgba,
                 }]
             }
+            message::Union::CursorId(id) => vec![Action::CursorId(id)],
+            message::Union::Clipboard(cb) => clipboard_text(&cb).into_iter().collect(),
+            message::Union::MultiClipboards(all) => all
+                .clipboards
+                .iter()
+                .find_map(clipboard_text)
+                .into_iter()
+                .collect(),
+            message::Union::MessageBox(mb) => vec![Action::Notice {
+                kind: mb.msgtype,
+                title: mb.title,
+                text: mb.text,
+            }],
+            message::Union::Misc(m) => match m.union {
+                Some(misc::Union::SwitchDisplay(sd)) => self.switched(sd),
+                Some(misc::Union::CloseReason(reason)) => self.fail(reason),
+                _ => Vec::new(),
+            },
             message::Union::TestDelay(t) => {
                 // The device measures the round trip; its probe goes back as it came.
                 if t.from_client {
@@ -437,6 +633,113 @@ impl Controller {
             },
             _ => Vec::new(),
         }
+    }
+
+    fn displays_action(&self) -> Action {
+        Action::Displays {
+            current: self.current_display,
+            displays: self.displays.clone(),
+        }
+    }
+
+    /// The device shows another display, or the shown one changed its size.
+    fn switched(&mut self, sd: SwitchDisplay) -> Vec<Action> {
+        let shown = Display {
+            x: sd.x,
+            y: sd.y,
+            width: sd.width,
+            height: sd.height,
+            name: String::new(),
+            cursor_embedded: sd.cursor_embedded,
+        };
+        let at = sd.display.max(0) as usize;
+        if at < self.displays.len() {
+            let name = std::mem::take(&mut self.displays[at].name);
+            self.displays[at] = Display { name, ..shown };
+        } else if at == self.displays.len() {
+            self.displays.push(shown);
+        } else {
+            return Vec::new();
+        }
+        self.current_display = at as i32;
+        vec![self.displays_action()]
+    }
+
+    fn desktop(&mut self, msg: Message) -> Vec<Action> {
+        if !matches!(self.stage, Stage::Session) || self.config.kind != Kind::Desktop {
+            return Vec::new();
+        }
+        self.send(msg)
+    }
+
+    fn misc(&mut self, union: misc::Union) -> Vec<Action> {
+        let mut msg = Message::new();
+        msg.set_misc(Misc { union: Some(union), ..Default::default() });
+        self.desktop(msg)
+    }
+
+    /// A picture was taken: the device may send the next.
+    pub fn video_received(&mut self) -> Vec<Action> {
+        self.misc(misc::Union::VideoReceived(true))
+    }
+
+    /// Asks for a whole picture again (after the decoder lost its place).
+    pub fn refresh_video(&mut self) -> Vec<Action> {
+        self.misc(misc::Union::RefreshVideo(true))
+    }
+
+    pub fn switch_display(&mut self, display: i32) -> Vec<Action> {
+        self.misc(misc::Union::SwitchDisplay(SwitchDisplay { display, ..Default::default() }))
+    }
+
+    /// A pointer event. `mask` is the application's: the kind (0 move, 1 down, 2 up, 3 wheel)
+    /// and, from the fourth bit, the button (1 left, 2 right, 4 middle). `x` and `y` are the
+    /// device's own coordinates, or the wheel's steps.
+    pub fn mouse(&mut self, mask: i32, x: i32, y: i32, mods: u32) -> Vec<Action> {
+        let mut msg = Message::new();
+        msg.set_mouse_event(MouseEvent { mask, x, y, modifiers: modifiers(mods), ..Default::default() });
+        self.desktop(msg)
+    }
+
+    fn key(&mut self, union: key_event::Union, down: bool, mods: u32) -> Vec<Action> {
+        let mut msg = Message::new();
+        msg.set_key_event(KeyEvent {
+            down,
+            union: Some(union),
+            modifiers: modifiers(mods),
+            ..Default::default()
+        });
+        self.desktop(msg)
+    }
+
+    /// A key that is not a character (`ControlKey`'s number), down or up.
+    pub fn key_control(&mut self, control_key: i32, down: bool, mods: u32) -> Vec<Action> {
+        self.key(
+            key_event::Union::ControlKey(protobuf::EnumOrUnknown::from_i32(control_key)),
+            down,
+            mods,
+        )
+    }
+
+    /// A character key, down or up.
+    pub fn key_char(&mut self, chr: u32, down: bool, mods: u32) -> Vec<Action> {
+        self.key(key_event::Union::Chr(chr), down, mods)
+    }
+
+    /// Text as it is, whatever keys would make it (composed input, pasted text).
+    pub fn key_text(&mut self, text: &str) -> Vec<Action> {
+        self.key(key_event::Union::Seq(text.to_owned()), true, 0)
+    }
+
+    /// Text copied in the page, for the device's clipboard.
+    pub fn clipboard(&mut self, text: &str) -> Vec<Action> {
+        let mut msg = Message::new();
+        msg.set_clipboard(Clipboard {
+            content: text.as_bytes().to_vec().into(),
+            format: ClipboardFormat::Text.into(),
+            ..Default::default()
+        });
+        self.desktop(msg)
     }
 
     fn terminal(&mut self, action: terminal_action::Union) -> Vec<Action> {
@@ -485,12 +788,21 @@ impl Controller {
     }
 }
 
+/// The text of a clipboard message, if it carries text.
+fn clipboard_text(cb: &Clipboard) -> Option<Action> {
+    if cb.format.enum_value() != Ok(ClipboardFormat::Text) {
+        return None;
+    }
+    let bytes = if cb.compress { decompress(&cb.content).ok()? } else { cb.content.to_vec() };
+    String::from_utf8(bytes).ok().map(Action::ClipboardText)
+}
+
 fn decompress(data: &[u8]) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let mut out = Vec::new();
     ruzstd::StreamingDecoder::new(data)
-        .map_err(|e| format!("terminal output: {e}"))?
+        .map_err(|e| format!("compressed data: {e}"))?
         .read_to_end(&mut out)
-        .map_err(|e| format!("terminal output: {e}"))?;
+        .map_err(|e| format!("compressed data: {e}"))?;
     Ok(out)
 }
