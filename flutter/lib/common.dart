@@ -3810,9 +3810,11 @@ Color? disabledTextColor(BuildContext context, bool enabled) {
 }
 
 Widget loadPowered(BuildContext context) {
-  if (bind.mainGetBuildinOption(key: "hide-powered-by-me") == 'Y') {
+  // The credit to the upstream project is on the About page.
+  if (true) {
     return SizedBox.shrink();
   }
+  // ignore: dead_code
   return MouseRegion(
     cursor: SystemMouseCursors.click,
     child: GestureDetector(

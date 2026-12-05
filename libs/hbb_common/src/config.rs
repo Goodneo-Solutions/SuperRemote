@@ -2928,12 +2928,14 @@ pub fn is_disable_settings() -> bool {
 
 #[inline]
 pub fn is_disable_ab() -> bool {
-    is_some_hard_opton("disable-ab")
+    // SuperRemote has no address book of the upstream kind: machines come from the Superroute sign-in.
+    true
 }
 
 #[inline]
 pub fn is_disable_account() -> bool {
-    is_some_hard_opton("disable-account")
+    // No upstream account either; the sign-in is Superroute's, in the app's own pages.
+    true
 }
 
 #[inline]
