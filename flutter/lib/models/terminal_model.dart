@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/superroute.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/main.dart';
 import 'package:xterm/xterm.dart';
@@ -42,6 +43,10 @@ TerminalClipboardWritePermission terminalClipboardWritePermission(
   }
   return TerminalClipboardWritePermission.denied;
 }
+
+/// Whether the peer's answer says a new terminal was started, not an existing one rejoined.
+bool serviceIdIsNew(String message) =>
+    !message.toLowerCase().contains('reconnect');
 
 class TerminalModel with ChangeNotifier {
   final String id; // peer id
@@ -439,6 +444,15 @@ class TerminalModel with ChangeNotifier {
           terminal.viewWidth > 0 &&
           terminal.viewHeight > 0) {
         _scheduleMarkViewReady();
+      }
+
+      // SuperRemote: a terminal opened from a shortcut starts with its command (for example
+      // "Claude Code" → claude). Once, and never on a reconnect to a terminal that already runs.
+      final startCommand = takeTerminalStartCommand(id);
+      if (startCommand.isNotEmpty &&
+          !_suppressNextTerminalDataOutput &&
+          serviceIdIsNew(message)) {
+        _sendInputPayload('$startCommand\r');
       }
 
       // Process any buffered input

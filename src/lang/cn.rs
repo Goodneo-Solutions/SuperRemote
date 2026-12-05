@@ -828,5 +828,15 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Forever", "永久"),
         ("Post-quantum key exchange", "后量子密钥交换"),
         ("No post-quantum key exchange", "无后量子密钥交换"),
+        ("Please sign in again", "请重新登录"),
+        ("This device is registered", "本机已注册"),
+        ("Pairing code", "配对码"),
+        ("Not registered", "未注册"),
+        ("My machines", "我的机器"),
+        ("Sign in", "登录"),
+        ("No machines", "没有机器"),
+        ("Register", "注册"),
+        ("Sign out", "退出登录"),
+        ("Email", "邮箱"),
     ].iter().cloned().collect();
 }

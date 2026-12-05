@@ -343,6 +343,16 @@ programs:
   session, and any test of this on two real machines.
 - 2026-12-04 — SuperRTC (SRM23, §5.2): the post-quantum layer inside WebRTC, the exchange run over WebRTC on both
   sides, on by default, named in the interface. A RustDesk controller over WebRTC is refused as over any transport.
+- 2026-12-04 — The provider in the interface (`flutter/lib/common/superroute.dart`). On the desktop home page a
+  Superroute block shows this machine's pairing code, or that it is registered; on mobile a Superroute button on
+  the connection page. Its dialog: signing in with a Superroute account (`POST /api/v1/user/login`, token in
+  ML-DSA-65), the account's machines, registering the machine that shows a pairing code, and opening a session —
+  the desktop, a terminal, or a terminal shortcut (a name and a command; "Claude Code" → `claude` by default,
+  kept in the local option `provider-terminal-shortcuts`). Opening asks the provider for a grant
+  (`…/remote-devices/{id}/grants`) and leaves it where the login request takes it once
+  (`provider-grant-<id>`). Checked by the Dart analyzer only: the app was not built or run, no screen of this was
+  seen, and nothing was tried against a running Superroute. No screen to edit shortcuts or to change a machine's
+  settings yet; a session that reconnects does not ask for a new grant.
 - Next: the SuperRemote server (§7.1); until it exists a build still names RustDesk's public server as its default,
   which must be gone before any release. ML-DSA-65 identities (SRM7).
 

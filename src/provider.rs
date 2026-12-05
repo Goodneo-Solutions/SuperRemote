@@ -71,7 +71,27 @@ pub fn state() -> State {
     STATE.read().unwrap().clone()
 }
 
+/// Options the interface reads to show the device's registration. Shown only: nothing is
+/// decided by them, so it does not matter that a person at the machine can change them.
+pub const OPTION_SHOWN_PAIRING_CODE: &str = "provider-pairing-code";
+pub const OPTION_SHOWN_BOUND: &str = "provider-bound";
+/// Local options of the controller's interface: `provider-grant-<device id>` holds the grant it
+/// fetched for the session it is about to open.
+pub const LOCAL_OPTION_GRANT_PREFIX: &str = "provider-grant-";
+
+fn show(new: &State) {
+    for (key, value) in [
+        (OPTION_SHOWN_PAIRING_CODE, new.pairing_code.clone()),
+        (OPTION_SHOWN_BOUND, if new.bound { "Y".to_owned() } else { String::new() }),
+    ] {
+        if Config::get_option(key) != value {
+            Config::set_option(key.to_owned(), value);
+        }
+    }
+}
+
 fn store(new: State) {
+    show(&new);
     let mut state = STATE.write().unwrap();
     if *state != new {
         let pairing_only = State { pairing_code: state.pairing_code.clone(), ..new.clone() } == *state;
@@ -163,9 +183,18 @@ pub fn set_grant(remote_id: &str, grant: String) {
     GRANTS.lock().unwrap().insert(remote_id.to_owned(), grant);
 }
 
-/// The grant for a device, once: a grant opens one session.
+/// The grant for a device, once: a grant opens one session. The interface leaves it in a local
+/// option (it runs in another window, at times another process, than the session).
 pub fn take_grant(remote_id: &str) -> String {
-    GRANTS.lock().unwrap().remove(remote_id).unwrap_or_default()
+    if let Some(grant) = GRANTS.lock().unwrap().remove(remote_id) {
+        return grant;
+    }
+    let key = format!("{LOCAL_OPTION_GRANT_PREFIX}{remote_id}");
+    let grant = config::LocalConfig::get_option(&key);
+    if !grant.is_empty() {
+        config::LocalConfig::set_option(key, String::new());
+    }
+    grant
 }
 
 // --- the device's registration poll ---
