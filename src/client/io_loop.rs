@@ -237,10 +237,10 @@ impl<T: InvokeUiSession> Remote<T> {
                 };
                 // SuperRemote: false for a session to a RustDesk device (SRM16).
                 let post_quantum = peer.is_post_quantum();
-                // WebRTC keyed by the post-quantum exchange is SuperRTC; with a RustDesk device it
+                // WebRTC keyed by the post-quantum exchange is sQRTC; with a RustDesk device it
                 // stays WebRTC, which is what it is.
-                let super_rtc = stream_type.replacen("WebRTC", "SuperRTC", 1);
-                let stream_type = if post_quantum { super_rtc.as_str() } else { stream_type };
+                let sqrtc = stream_type.replacen("WebRTC", "sQRTC", 1);
+                let stream_type = if post_quantum { sqrtc.as_str() } else { stream_type };
                 self.handler
                     .set_connection_type(is_secured, direct, stream_type, post_quantum); // flutter -> connection_ready
                 if !is_secured

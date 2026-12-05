@@ -53,9 +53,10 @@ permissions from Superroute, audit, post-quantum security, device operations and
 - **SRM22 — The iOS client on the App Store (settled 2026-12-04).** The iOS app (a controller only, SRM1) is
   published through Apple (§3.2).
 
-- **SRM23 — SuperRTC is the transport (settled 2026-12-04).** WebRTC and the post-quantum exchange are combined:
+- **SRM23 — sQRTC is the transport (settled 2026-12-04).** WebRTC and the post-quantum exchange are combined:
   WebRTC as it is, with SuperRemote's ML-KEM-768 exchange run over it and every message sealed with its keys
-  inside DTLS. The combination is named SuperRTC and is the transport of SuperRemote sessions (§5.2).
+  inside DTLS. The combination is named sQRTC (first named SuperRTC; renamed by the product owner the same day)
+  and is the transport of SuperRemote sessions (§5.2).
 
 ## 2. What RustDesk gives us (the base)
 
@@ -112,7 +113,7 @@ our changes (a monthly merge of upstream releases, reviewed).
 
 ### 3.2 The web client and the iOS client (SRM21, SRM22; proposals for the build)
 
-- **Web client.** A browser speaks only WebSocket and WebRTC. With SuperRTC (§5.2) a browser reaches a device
+- **Web client.** A browser speaks only WebSocket and WebRTC. With sQRTC (§5.2) a browser reaches a device
   directly over WebRTC, the post-quantum layer included; the SuperRemote server (§7.1) is still needed, with
   WebSocket endpoints, for finding the device and as the relay when no direct path forms. The exchange, the layer
   and the grant check are this repository's Rust (`pq_kx`, `grant`) built for WebAssembly, under RustDesk's Flutter
@@ -202,7 +203,7 @@ What follows for RustDesk:
 
 A SuperRemote device also refuses, for the same reason, a connection that skips the key exchange (RustDesk's
 unencrypted fallbacks, direct access by IP address without a key). WebRTC is judged as any transport: with the
-exchange it is SuperRTC (§5.2), without it (a RustDesk controller) it is refused. Until SuperRemote devices have their own way to prove an identity without a rendezvous
+exchange it is sQRTC (§5.2), without it (a RustDesk controller) it is refused. Until SuperRemote devices have their own way to prove an identity without a rendezvous
 server (SRM7), direct access by IP address to a SuperRemote device does not work.
 
 Not covered yet: the identity that signs the exchange is RustDesk's Ed25519
@@ -213,11 +214,11 @@ RustDesk device is not post-quantum at all, and the controller's interface says 
 Code: `libs/hbb_common/src/pq_kx.rs` (the exchange and the refusal rule), `src/server.rs` `identity_handshake_as`
 (device), `src/client.rs` `secure_connection` (controller); tests in `pq_kx` and `client::kx_tests`.
 
-### 5.2 SuperRTC (SRM23)
+### 5.2 sQRTC (SRM23)
 
 WebRTC's own key exchange is DTLS. Post-quantum DTLS needs DTLS 1.3 with a hybrid group, which the WebRTC library
 used here does not have and browsers are only beginning to offer; and it would be the browser's or the library's
-exchange, not one this project controls. SuperRTC does not wait for it:
+exchange, not one this project controls. sQRTC does not wait for it:
 
 - The WebRTC connection is made as RustDesk makes it (ICE, DTLS, one ordered and reliable data channel), with the
   DTLS certificate bound to the device's signed identity.
@@ -228,9 +229,9 @@ exchange, not one this project controls. SuperRTC does not wait for it:
 - The session is then secret while X25519, ML-KEM or DTLS holds, and a recording of the DTLS traffic is not opened
   by breaking DTLS's exchange alone.
 
-SuperRTC is on by default on every server (RustDesk turns WebRTC off on private servers) and is one of the
+sQRTC is on by default on every server (RustDesk turns WebRTC off on private servers) and is one of the
 transports a connection races, with the TCP, UDP and relay paths, which carry the same post-quantum exchange. The
-interface names the transport "SuperRTC". With a RustDesk device there is no layer: that session is WebRTC and is
+interface names the transport "sQRTC". With a RustDesk device there is no layer: that session is WebRTC and is
 shown as not post-quantum.
 
 Code: `libs/hbb_common/src/webrtc.rs` (`set_post_quantum_key`, the layer in `send_bytes_inner` / `next`),
@@ -354,7 +355,7 @@ programs:
   `provider-api`, by default Superroute's. Not built: the controller asking the provider for a grant (it needs
   the sign-in), the interface (sign-in, device list, the pairing code on screen), a grant for a reconnecting
   session, and any test of this on two real machines.
-- 2026-12-04 — SuperRTC (SRM23, §5.2): the post-quantum layer inside WebRTC, the exchange run over WebRTC on both
+- 2026-12-04 — sQRTC (SRM23, §5.2): the post-quantum layer inside WebRTC, the exchange run over WebRTC on both
   sides, on by default, named in the interface. A RustDesk controller over WebRTC is refused as over any transport.
 - 2026-12-04 — The provider in the interface (`flutter/lib/common/superroute.dart`). On the desktop home page a
   Superroute block shows this machine's pairing code, or that it is registered; on mobile a Superroute button on
@@ -379,7 +380,7 @@ programs:
   `SuperRemote_provider.toml`; then a login without a grant is refused ("reached only by signed-in accounts its
   owner allows"), a terminal grant is admitted, the same grant a second time is refused, and a desktop grant for a
   terminal is refused. Not seen: the same through the interface's buttons, a desktop session (it needs the screen
-  permission of macOS), SuperRTC winning the race (TCP did, both ends being one machine), two machines, a network
+  permission of macOS), sQRTC winning the race (TCP did, both ends being one machine), two machines, a network
   between them, and Superroute itself in place of the stand-in.
 - 2026-12-04 — The About pages: SuperRemote 0.1.0 (the product's version; the core keeps the RustDesk version it
   speaks to peers with), superroute.ca, the privacy policy at superroute.ca/privacy, © SuperRoute Inc., "Based on

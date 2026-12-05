@@ -1354,7 +1354,7 @@ pub fn get_webrtc_enabled() -> bool {
 
 pub fn get_local_option(key: &str) -> String {
     let v = LocalConfig::get_option(key);
-    // SuperRemote: not WebRTC. SuperRTC (WebRTC with the post-quantum layer inside it) is the
+    // SuperRemote: not WebRTC. sQRTC (WebRTC with the post-quantum layer inside it) is the
     // transport of SuperRemote sessions on every server, unless someone turns it off.
     if key == keys::OPTION_ENABLE_UDP_PUNCH || key == keys::OPTION_ENABLE_IPV6_PUNCH {
         if v.is_empty() {

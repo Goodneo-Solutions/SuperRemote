@@ -6045,7 +6045,7 @@ mod kx_tests {
         assert!(err.contains("no post-quantum key exchange"), "{err}");
     }
 
-    // --- SuperRTC: the same two handshakes over WebRTC ---
+    // --- sQRTC: the same two handshakes over WebRTC ---
 
     /// A connected WebRTC pair on loopback: (the controller's, the device's).
     async fn webrtc_pair() -> (hbb_common::webrtc::WebRTCStream, hbb_common::webrtc::WebRTCStream) {
@@ -6080,7 +6080,7 @@ mod kx_tests {
     }
 
     #[tokio::test]
-    async fn test_superremote_peers_over_webrtc_run_superrtc() {
+    async fn test_superremote_peers_over_webrtc_run_sqrtc() {
         let body = async {
             let (rs_pk, rs_sk) = sign::gen_keypair();
             let (sign_pk, sign_sk) = sign::gen_keypair();
@@ -6109,7 +6109,7 @@ mod kx_tests {
                 .await
                 .unwrap();
             assert!(conn.is_secured());
-            assert!(conn.is_post_quantum(), "WebRTC between SuperRemote peers is SuperRTC");
+            assert!(conn.is_post_quantum(), "WebRTC between SuperRemote peers is sQRTC");
             conn.send(&test_delay(1)).await.unwrap();
             let decrypted = matches!(conn.next().await, Some(Ok(b)) if delay_in(&b) == Some(2));
             let (handshake_pq, stream_pq, device_decrypted, _device) = device_side.await.unwrap();
