@@ -371,6 +371,16 @@ programs:
   core) and run: it starts, mints its uid, proves its key and is given a pairing code by a local stand-in for the
   provider. Nobody but the product owner has seen the new home on screen; the session by grant between two
   machines is not run yet (it needs a rendezvous server).
+- 2026-12-04 — Run for real on one Mac: the built app as the device, registered on a local rendezvous server
+  (RustDesk's open-source one, built unchanged), a local stand-in for the provider that signs grants with
+  Superroute's own signer, and the core's client connecting to it (`client::live_login`, run by hand). Seen: the
+  two processes agree on the post-quantum key; an unbound device waits for the person at it, as RustDesk; after a
+  signed-in account claimed its pairing code the device is bound within one poll and keeps that in
+  `SuperRemote_provider.toml`; then a login without a grant is refused ("reached only by signed-in accounts its
+  owner allows"), a terminal grant is admitted, the same grant a second time is refused, and a desktop grant for a
+  terminal is refused. Not seen: the same through the interface's buttons, a desktop session (it needs the screen
+  permission of macOS), SuperRTC winning the race (TCP did, both ends being one machine), two machines, a network
+  between them, and Superroute itself in place of the stand-in.
 - Next: the SuperRemote server (§7.1); until it exists a build still names RustDesk's public server as its default,
   which must be gone before any release. ML-DSA-65 identities (SRM7).
 

@@ -6183,3 +6183,106 @@ mod kx_tests {
         assert!(!seen.decrypted && !decrypted);
     }
 }
+
+/// SuperRemote: one real login against a running SuperRemote device through a rendezvous server,
+/// with or without a session grant. Not part of the test suite: it needs that device, that
+/// server and a provider, and is run by hand (`--ignored`) with
+/// `SR_LIVE_ID` (the device's ID), `SR_LIVE_KEY` (the rendezvous server's key),
+/// `SR_LIVE_GRANT` (a grant, or empty) and `SR_LIVE_SESSION` (`terminal` or `desktop`).
+/// It prints what the device answered.
+#[cfg(test)]
+mod live_login {
+    use super::*;
+    use async_trait::async_trait;
+
+    #[derive(Clone)]
+    struct Ui {
+        lc: Arc<RwLock<LoginConfigHandler>>,
+    }
+
+    #[async_trait]
+    impl Interface for Ui {
+        fn send(&self, _data: Data) {}
+        fn msgbox(&self, _msgtype: &str, _title: &str, _text: &str, _link: &str) {}
+        fn handle_login_error(&self, _err: &str) -> bool {
+            false
+        }
+        fn handle_peer_info(&self, _pi: PeerInfo) {}
+        fn set_multiple_windows_session(&self, _sessions: Vec<WindowsSession>) {}
+        async fn handle_hash(
+            &self,
+            _pass: &str,
+            _hash: Hash,
+            _trust: &mut crate::trusted_devices::client::Session,
+            _peer: &mut Stream,
+        ) -> bool {
+            true
+        }
+        async fn handle_login_from_ui(
+            &self,
+            _os_username: String,
+            _os_password: String,
+            _password: String,
+            _remember: bool,
+            _trust: &mut crate::trusted_devices::client::Session,
+            _peer: &mut Stream,
+        ) {
+        }
+        async fn handle_test_delay(&self, _t: TestDelay, _peer: &mut Stream) {}
+        fn get_lch(&self) -> Arc<RwLock<LoginConfigHandler>> {
+            self.lc.clone()
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn login_to_a_running_device() {
+        let id = std::env::var("SR_LIVE_ID").expect("SR_LIVE_ID");
+        let key = std::env::var("SR_LIVE_KEY").expect("SR_LIVE_KEY");
+        let grant = std::env::var("SR_LIVE_GRANT").unwrap_or_default();
+        let conn_type = match std::env::var("SR_LIVE_SESSION").as_deref() {
+            Ok("desktop") => ConnType::DEFAULT_CONN,
+            _ => ConnType::TERMINAL,
+        };
+        let mut lc = LoginConfigHandler::default();
+        lc.initialize(id.clone(), conn_type, None, false, None, None, None, "");
+        let ui = Ui { lc: Arc::new(RwLock::new(lc)) };
+
+        let ((mut conn, direct, _pk, _kcp, transport), _) =
+            Client::start(&id, &key, "", conn_type, ui.clone()).await.expect("connect");
+        println!(
+            "LIVE connected: transport={transport} direct={direct} secured={} post_quantum={}",
+            conn.is_secured(),
+            conn.is_post_quantum()
+        );
+        let answer = hbb_common::timeout(20_000, async {
+            loop {
+                let bytes = match conn.next().await {
+                    Some(Ok(bytes)) => bytes,
+                    other => return format!("stream ended: {:?}", other.map(|r| r.map(|b| b.len()))),
+                };
+                let Ok(msg) = Message::parse_from_bytes(&bytes) else { continue };
+                match msg.union {
+                    Some(message::Union::Hash(_)) => {
+                        if !grant.is_empty() {
+                            crate::provider::set_grant(&id, grant.clone());
+                        }
+                        let login = ui.lc.read().unwrap().create_login_msg(String::new(), String::new(), vec![]);
+                        conn.send(&login).await.expect("send login");
+                    }
+                    Some(message::Union::LoginResponse(lr)) => match lr.union {
+                        Some(login_response::Union::Error(err)) => return format!("refused: {err}"),
+                        Some(login_response::Union::PeerInfo(pi)) => {
+                            return format!("admitted: peer {} ({})", pi.hostname, pi.platform)
+                        }
+                        _ => return "empty login response".to_owned(),
+                    },
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| "no answer in 20 s".to_owned());
+        println!("LIVE answer: {answer}");
+    }
+}
