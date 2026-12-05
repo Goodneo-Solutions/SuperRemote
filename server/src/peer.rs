@@ -42,6 +42,10 @@ pub(crate) struct Peer {
     pub(crate) info: PeerInfo,
     // pub(crate) disabled: bool,
     pub(crate) reg_pk: (u32, Instant), // how often register_pk
+    // SuperRemote: until when (seconds since the epoch) the device is bound to an owner, by the
+    // provider's binding it showed when it registered. 0: it belongs to nobody. Kept in memory:
+    // a device shows its binding again whenever it registers.
+    pub(crate) bound_until: i64,
 }
 
 impl Default for Peer {
@@ -56,6 +60,7 @@ impl Default for Peer {
             // user: None,
             // disabled: false,
             reg_pk: (0, get_expired_time()),
+            bound_until: 0,
         }
     }
 }

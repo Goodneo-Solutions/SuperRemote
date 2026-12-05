@@ -49,6 +49,18 @@ pub struct Claims {
 
 /// Checks the form, the signature and the times of a grant. `now`: seconds since the epoch.
 pub fn verify(grant: &str, provider_public_key: &[u8], now: i64) -> ResultType<Claims> {
+    let v = open(grant, PREFIX, DOMAIN, provider_public_key)?;
+    claims_of(&v, now)
+}
+
+/// The signed payload of a `<prefix>.<payload>.<signature>` statement of the provider, after its
+/// signature under `domain` was checked.
+fn open(
+    grant: &str,
+    wanted_prefix: &str,
+    domain: &[u8],
+    provider_public_key: &[u8],
+) -> ResultType<serde_json::Value> {
     if grant.len() > MAX_LEN {
         bail!("grant refused: too long");
     }
@@ -58,7 +70,7 @@ pub fn verify(grant: &str, provider_public_key: &[u8], now: i64) -> ResultType<C
     else {
         bail!("grant refused: not a grant");
     };
-    if prefix != PREFIX {
+    if prefix != wanted_prefix {
         bail!("grant refused: unknown form");
     }
     let decode = |part: &str| base64::decode(part, base64::Variant::UrlSafeNoPadding);
@@ -76,8 +88,8 @@ pub fn verify(grant: &str, provider_public_key: &[u8], now: i64) -> ResultType<C
     else {
         bail!("grant refused: invalid signature");
     };
-    let mut signed = Vec::with_capacity(DOMAIN.len() + payload.len());
-    signed.extend_from_slice(DOMAIN);
+    let mut signed = Vec::with_capacity(domain.len() + payload.len());
+    signed.extend_from_slice(domain);
     signed.extend_from_slice(&payload);
     if !VerifyingKey::<MlDsa65>::decode(&key).verify_with_context(&signed, &[], &signature) {
         bail!("grant refused: invalid signature");
@@ -86,6 +98,10 @@ pub fn verify(grant: &str, provider_public_key: &[u8], now: i64) -> ResultType<C
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&payload) else {
         bail!("grant refused: unreadable");
     };
+    Ok(v)
+}
+
+fn claims_of(v: &serde_json::Value, now: i64) -> ResultType<Claims> {
     let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
     let number = |k: &str| v.get(k).and_then(|x| x.as_i64());
     if number("v") != Some(1) {
@@ -136,6 +152,47 @@ pub fn verify(grant: &str, provider_public_key: &[u8], now: i64) -> ResultType<C
         issued_at,
         expires_at,
     })
+}
+
+// --- the binding of a device, for the server ---
+
+pub const BINDING_PREFIX: &str = "srb1";
+const BINDING_DOMAIN: &[u8] = b"superremote-binding-v1\n";
+/// A binding is renewed with every poll of the device; one that claims to live longer than
+/// this is refused.
+pub const MAX_BINDING_LIFETIME_SECS: i64 = 7 * 24 * 3600;
+
+/// The provider's statement that a device is bound to an owner, which the device shows the
+/// rendezvous server: the server then lets nobody find or relay to the device without a grant.
+/// Wire form as a grant's, with the prefix `srb1` and the line "superremote-binding-v1".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    pub remote_id: String,
+    /// The device's public key, base64.
+    pub device_key: String,
+    pub expires_at: i64,
+}
+
+pub fn verify_binding(binding: &str, provider_public_key: &[u8], now: i64) -> ResultType<Binding> {
+    let v = open(binding, BINDING_PREFIX, BINDING_DOMAIN, provider_public_key)?;
+    let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
+    let number = |k: &str| v.get(k).and_then(|x| x.as_i64());
+    let (Some(1), Some(remote_id), Some(device_key), Some(issued_at), Some(expires_at)) =
+        (number("v"), text("remote_id"), text("device_key"), number("iat"), number("exp"))
+    else {
+        bail!("binding refused: incomplete");
+    };
+    if remote_id.is_empty()
+        || device_key.is_empty()
+        || expires_at <= issued_at
+        || expires_at - issued_at > MAX_BINDING_LIFETIME_SECS
+    {
+        bail!("binding refused: invalid");
+    }
+    if issued_at > now + CLOCK_SKEW_SECS || now > expires_at + CLOCK_SKEW_SECS {
+        bail!("binding refused: not in its time");
+    }
+    Ok(Binding { remote_id, device_key, expires_at })
 }
 
 /// What a device asks of a grant before it opens a session: a valid grant, for this device and

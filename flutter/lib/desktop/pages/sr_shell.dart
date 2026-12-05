@@ -128,7 +128,7 @@ class _Rail extends StatelessWidget {
           if (controllable)
             _RailItem(
               icon: Icons.computer_rounded,
-              label: translate('This machine'),
+              label: translate('Device'),
               selected: section == SrSection.device,
               onTap: () => onSelect(SrSection.device),
             ),

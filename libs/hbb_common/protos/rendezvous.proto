@@ -48,6 +48,9 @@ message PunchHoleRequest {
   // the webrtc:// payload): under force_relay it tells the peer whether the relay is
   // transport-forced (WebSocket — answer may use full ICE) or policy (Relay-only + TURN).
   string webrtc_sdp_offer = 12;
+  // SuperRemote: the controller's session grant, for a device bound to an owner (field numbers
+  // RustDesk does not use). The server lets nobody find such a device without one.
+  string provider_grant = 100;
 }
 
 message ControlPermissions {
@@ -120,6 +123,8 @@ message RegisterPk {
   bytes pk = 3;
   string old_id = 4;
   bool no_register_device = 5;
+  // SuperRemote: the provider's statement that this device is bound to an owner.
+  string provider_binding = 100;
 }
 
 message RegisterPkResponse {
@@ -177,6 +182,8 @@ message RequestRelay {
   ControlPermissions control_permissions = 9;
   ControlledContext controlled_context = 10;
   string switch_code = 11;
+  // SuperRemote: as PunchHoleRequest.provider_grant.
+  string provider_grant = 100;
 }
 
 message RelayResponse {

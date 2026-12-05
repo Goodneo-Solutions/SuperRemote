@@ -856,5 +856,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Privacy Policy", "隱私權政策"),
         ("Source code", "原始碼"),
         ("Connect by ID", "按 ID 連線"),
+        ("Device", "本機"),
     ].iter().cloned().collect();
 }
