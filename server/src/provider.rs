@@ -122,6 +122,86 @@ pub fn relays_at_all(provider_key: Option<&[u8]>, bound_until: i64, now: i64) ->
     provider_key.is_none() || bound_until > now
 }
 
+// --- what the server tells the provider ---
+
+/// Where the provider takes the server's reports, and the token the server proves itself with.
+/// Without both, nothing is reported.
+pub const ENV_PROVIDER_API: &str = "SUPERREMOTE_PROVIDER_API";
+pub const ENV_SERVER_TOKEN: &str = "SUPERREMOTE_SERVER_TOKEN";
+
+/// How a session granted by the provider was set up through this server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Path {
+    /// The controller was told where the device is.
+    Direct,
+    /// The session was handed to the relay.
+    Relay,
+}
+
+impl Path {
+    fn name(self) -> &'static str {
+        match self {
+            Path::Direct => "direct",
+            Path::Relay => "relay",
+        }
+    }
+}
+
+/// The grant a request for a bound device was let through with: its id, for the report.
+/// `None`: the device is not bound, or no provider is set.
+pub fn grant_id(
+    provider_key: Option<&[u8]>,
+    bound_until: i64,
+    grant_text: &str,
+    now: i64,
+) -> Option<String> {
+    let provider_key = provider_key?;
+    if bound_until <= now {
+        return None;
+    }
+    grant::verify(grant_text, provider_key, now).ok().map(|c| c.id)
+}
+
+/// The body of one report. No address of anyone is in it: the provider knows who asked for the
+/// grant, and the server keeps what it sees of the network to itself.
+pub fn report_body(grant_id: &str, remote_id: &str, path: Path, at: i64) -> String {
+    serde_json::json!({ "v": 1, "grant_id": grant_id, "remote_id": remote_id, "path": path.name(), "at": at })
+        .to_string()
+}
+
+/// Tells the provider that a granted session was set up. Never waits and never fails a session:
+/// a report that does not arrive is logged and dropped.
+pub fn report(bound_until: i64, grant_text: &str, remote_id: &str, path: Path) {
+    let Some(grant_id) = grant_id(key().as_deref(), bound_until, grant_text, now()) else {
+        return;
+    };
+    let (Ok(api), Ok(token)) = (std::env::var(ENV_PROVIDER_API), std::env::var(ENV_SERVER_TOKEN)) else {
+        return;
+    };
+    if api.is_empty() || token.is_empty() {
+        return;
+    }
+    let body = report_body(&grant_id, remote_id, path, now());
+    hbb_common::tokio::spawn(async move {
+        let url = format!("{}/api/v1/remote-devices/sessions/report", api.trim_end_matches('/'));
+        let sent = async {
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(8))
+                .build()?
+                .post(url)
+                .header("Content-Type", "application/json")
+                .header("X-SuperRemote-Server-Token", token)
+                .body(body)
+                .send()
+                .await?
+                .error_for_status()
+        };
+        if let Err(err) = sent.await {
+            log::warn!("session report not delivered: {}", err);
+        }
+    });
+}
+
 pub fn reach_now(bound_until: i64, grant: &str, id: &str, pk: &[u8]) -> bool {
     may_reach(key().as_deref(), bound_until, grant, id, pk, now())
 }
@@ -209,6 +289,21 @@ mod tests {
         assert!(may_relay(Some(&key), bound, &grant, ID, &pk(), NOW));
         assert!(!may_relay(Some(&key), bound, "", ID, &pk(), NOW));
         assert!(relays_at_all(Some(&key), bound, NOW));
+    }
+
+    #[test]
+    fn a_report_names_the_grant_the_device_and_the_path_and_nobody_s_address() {
+        let (key, grant) = (provider(), text(VECTOR, "grant"));
+        let id = grant_id(Some(&key), NOW + 1000, &grant, NOW).unwrap();
+        assert_eq!(id, "0b0e2d6e-3c1c-4d3e-9b62-5a0d6f0f2a11");
+        let body: serde_json::Value =
+            serde_json::from_str(&report_body(&id, ID, Path::Relay, NOW)).unwrap();
+        assert_eq!(body, serde_json::json!({"v": 1, "grant_id": id, "remote_id": ID, "path": "relay", "at": NOW}));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&report_body(&id, ID, Path::Direct, NOW)).unwrap()["path"], "direct");
+        // Nothing to report for a device that belongs to nobody, without a provider, or without a valid grant.
+        assert_eq!(grant_id(Some(&key), 0, &grant, NOW), None);
+        assert_eq!(grant_id(None, NOW + 1000, &grant, NOW), None);
+        assert_eq!(grant_id(Some(&key), NOW + 1000, "", NOW), None);
     }
 
     #[test]

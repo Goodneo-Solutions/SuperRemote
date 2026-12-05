@@ -617,6 +617,12 @@ impl RendezvousServer {
                             log::info!("relay to {} refused for {}", rf.id, addr);
                             return true;
                         }
+                        crate::provider::report(
+                            bound_until,
+                            &rf.provider_grant,
+                            &rf.id,
+                            crate::provider::Path::Relay,
+                        );
                         let mut msg_out = RendezvousMessage::new();
                         msg_out.set_request_relay(relay_request_for_peer(rf, addr));
                         let peer_addr = peer.read().await.socket_addr;
@@ -871,6 +877,12 @@ impl RendezvousServer {
             let mut msg_out = RendezvousMessage::new();
             let peer_is_lan = self.is_lan(peer_addr);
             let is_lan = self.is_lan(addr);
+            crate::provider::report(
+                bound_until,
+                &provider_grant,
+                &id,
+                crate::provider::Path::Direct,
+            );
             let mut relay_server = self.get_relay_server(addr.ip(), peer_addr.ip());
             // SuperRemote: no relay is named for a device that belongs to nobody.
             let relayed =
