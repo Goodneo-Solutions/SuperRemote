@@ -18,6 +18,8 @@ pub use tokio_util;
 pub mod proxy;
 pub mod socket_client;
 pub mod pq_kx;
+// SuperRemote: session grants signed by a sign-in provider.
+pub mod grant;
 pub mod tcp;
 pub mod udp;
 pub use env_logger;

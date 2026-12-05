@@ -1,0 +1,300 @@
+//! SuperRemote: session grants (docs/DESIGN.md §4.2).
+//!
+//! A grant is a provider's short-lived, signed statement that one signed-in account may open one
+//! kind of session on one device. The controller gets it from the provider (Superroute) and
+//! hands it to the device when it connects; the device checks it here, by itself: the
+//! signature under the provider's ML-DSA-65 key, that the grant names this device and its key,
+//! what it is for, that it has not expired and that it was not used before.
+//!
+//! Wire form: `srg1.<base64url payload>.<base64url signature>`, the signature over
+//! `"superremote-grant-v1\n"` followed by the payload's bytes (pure ML-DSA-65, empty context).
+//! The payload is JSON.
+
+use crate::{bail, ResultType};
+use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa65, Signature, VerifyingKey};
+use sodiumoxide::base64;
+use std::collections::HashMap;
+use std::convert::TryFrom;
+
+pub const PREFIX: &str = "srg1";
+const DOMAIN: &[u8] = b"superremote-grant-v1\n";
+/// A grant is a few hundred bytes of claims and a 3309-byte signature.
+const MAX_LEN: usize = 8 * 1024;
+/// How far the device's clock and the provider's may differ.
+pub const CLOCK_SKEW_SECS: i64 = 60;
+/// A provider never issues a grant that lives longer; one that claims to is refused.
+pub const MAX_LIFETIME_SECS: i64 = 600;
+
+pub const PURPOSE_DESKTOP: &str = "desktop";
+pub const PURPOSE_TERMINAL: &str = "terminal";
+
+/// What a grant says, after its signature was checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Claims {
+    /// The grant's own id: one grant opens one session.
+    pub id: String,
+    /// The provider's id of the device.
+    pub device_id: i64,
+    /// The SuperRemote ID of the device the grant is for.
+    pub remote_id: String,
+    /// That device's public key, base64, as the provider knows it.
+    pub device_key: String,
+    /// The provider's id of the account, and its name for the device's screen and log.
+    pub account_id: i64,
+    pub account_name: String,
+    pub purpose: String,
+    pub issued_at: i64,
+    pub expires_at: i64,
+}
+
+/// Checks the form, the signature and the times of a grant. `now`: seconds since the epoch.
+pub fn verify(grant: &str, provider_public_key: &[u8], now: i64) -> ResultType<Claims> {
+    if grant.len() > MAX_LEN {
+        bail!("grant refused: too long");
+    }
+    let mut parts = grant.split('.');
+    let (Some(prefix), Some(payload), Some(signature), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        bail!("grant refused: not a grant");
+    };
+    if prefix != PREFIX {
+        bail!("grant refused: unknown form");
+    }
+    let decode = |part: &str| base64::decode(part, base64::Variant::UrlSafeNoPadding);
+    let (Ok(payload), Ok(signature)) = (decode(payload), decode(signature)) else {
+        bail!("grant refused: not a grant");
+    };
+
+    // The signature first: nothing of an unsigned payload is read.
+    let Ok(key) = EncodedVerifyingKey::<MlDsa65>::try_from(provider_public_key) else {
+        bail!("grant refused: the provider's key is not an ML-DSA-65 key");
+    };
+    let Some(signature) = EncodedSignature::<MlDsa65>::try_from(&signature[..])
+        .ok()
+        .and_then(|s| Signature::<MlDsa65>::decode(&s))
+    else {
+        bail!("grant refused: invalid signature");
+    };
+    let mut signed = Vec::with_capacity(DOMAIN.len() + payload.len());
+    signed.extend_from_slice(DOMAIN);
+    signed.extend_from_slice(&payload);
+    if !VerifyingKey::<MlDsa65>::decode(&key).verify_with_context(&signed, &[], &signature) {
+        bail!("grant refused: invalid signature");
+    }
+
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&payload) else {
+        bail!("grant refused: unreadable");
+    };
+    let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
+    let number = |k: &str| v.get(k).and_then(|x| x.as_i64());
+    if number("v") != Some(1) {
+        bail!("grant refused: unknown version");
+    }
+    let (
+        Some(id),
+        Some(device_id),
+        Some(remote_id),
+        Some(device_key),
+        Some(account_id),
+        Some(purpose),
+        Some(issued_at),
+        Some(expires_at),
+    ) = (
+        text("jti"),
+        number("device_id"),
+        text("remote_id"),
+        text("device_key"),
+        number("sub"),
+        text("purpose"),
+        number("iat"),
+        number("exp"),
+    )
+    else {
+        bail!("grant refused: incomplete");
+    };
+    if id.is_empty() || remote_id.is_empty() || device_key.is_empty() {
+        bail!("grant refused: incomplete");
+    }
+    if expires_at <= issued_at || expires_at - issued_at > MAX_LIFETIME_SECS {
+        bail!("grant refused: invalid lifetime");
+    }
+    if issued_at > now + CLOCK_SKEW_SECS {
+        bail!("grant refused: not valid yet");
+    }
+    if now > expires_at + CLOCK_SKEW_SECS {
+        bail!("grant refused: expired");
+    }
+    Ok(Claims {
+        id,
+        device_id,
+        remote_id,
+        device_key,
+        account_id,
+        account_name: text("name").unwrap_or_default(),
+        purpose,
+        issued_at,
+        expires_at,
+    })
+}
+
+/// What a device asks of a grant before it opens a session: a valid grant, for this device and
+/// its key, and for this kind of session. `device_key`: the device's public key, base64.
+pub fn admit(
+    grant: &str,
+    provider_public_key: &[u8],
+    remote_id: &str,
+    device_key: &str,
+    purpose: &str,
+    now: i64,
+) -> ResultType<Claims> {
+    let claims = verify(grant, provider_public_key, now)?;
+    if claims.remote_id != remote_id {
+        bail!("grant refused: for another device");
+    }
+    // A device that has a new key since the provider last heard of it is not the device granted.
+    if claims.device_key != device_key {
+        bail!("grant refused: for another key of this device");
+    }
+    if claims.purpose != purpose {
+        bail!(
+            "grant refused: it is for a {} session, not a {} session",
+            claims.purpose,
+            purpose
+        );
+    }
+    Ok(claims)
+}
+
+/// The grants a device has already opened a session with. One grant opens one session.
+#[derive(Default)]
+pub struct Used {
+    until: HashMap<String, i64>,
+}
+
+impl Used {
+    /// Records the grant as used. False when it was used before.
+    pub fn first_use(&mut self, claims: &Claims, now: i64) -> bool {
+        // A grant past its time is refused by `verify`, so it need not be remembered.
+        self.until
+            .retain(|_, expires_at| *expires_at + CLOCK_SKEW_SECS >= now);
+        self.until
+            .insert(claims.id.clone(), claims.expires_at)
+            .is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A grant made by Superroute's own signer (PHP, OpenSSL) with a test key: what the two
+    // sides agree on is checked against the other side's bytes, not against ourselves.
+    const VECTOR: &str = include_str!("testdata/superroute_grant.json");
+    const ISSUED: i64 = 1796414400;
+    const DEVICE_KEY: &str = "ZGV2aWNlLXB1YmxpYy1rZXk=";
+
+    fn vector() -> (Vec<u8>, String) {
+        let v: serde_json::Value = serde_json::from_str(VECTOR).unwrap();
+        let key = base64::decode(v["public_key"].as_str().unwrap(), base64::Variant::Original)
+            .unwrap();
+        (key, v["grant"].as_str().unwrap().to_owned())
+    }
+
+    fn refusal(r: ResultType<Claims>) -> String {
+        r.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_grant_signed_by_superroute_is_read() {
+        let (key, grant) = vector();
+        let claims = verify(&grant, &key, ISSUED + 10).unwrap();
+        assert_eq!(claims.id, "0b0e2d6e-3c1c-4d3e-9b62-5a0d6f0f2a11");
+        assert_eq!(claims.device_id, 15);
+        assert_eq!(claims.remote_id, "555000111");
+        assert_eq!(claims.device_key, DEVICE_KEY);
+        assert_eq!(claims.account_id, 2);
+        assert_eq!(claims.account_name, "Dana Müller");
+        assert_eq!(claims.purpose, PURPOSE_DESKTOP);
+        assert_eq!((claims.issued_at, claims.expires_at), (ISSUED, ISSUED + 120));
+    }
+
+    #[test]
+    fn a_grant_is_valid_only_in_its_time() {
+        let (key, grant) = vector();
+        assert!(verify(&grant, &key, ISSUED - CLOCK_SKEW_SECS).is_ok());
+        assert!(refusal(verify(&grant, &key, ISSUED - CLOCK_SKEW_SECS - 1)).contains("not valid yet"));
+        assert!(verify(&grant, &key, ISSUED + 120 + CLOCK_SKEW_SECS).is_ok());
+        assert!(refusal(verify(&grant, &key, ISSUED + 120 + CLOCK_SKEW_SECS + 1)).contains("expired"));
+    }
+
+    #[test]
+    fn a_changed_grant_is_refused() {
+        let (key, grant) = vector();
+        let parts: Vec<&str> = grant.split('.').collect();
+        // Another payload under the same signature: an account that gives itself another device.
+        let payload = base64::decode(parts[1], base64::Variant::UrlSafeNoPadding).unwrap();
+        let forged = String::from_utf8(payload).unwrap().replace("555000111", "555000112");
+        let forged = base64::encode(forged, base64::Variant::UrlSafeNoPadding);
+        let changed = format!("{}.{}.{}", parts[0], forged, parts[2]);
+        assert!(refusal(verify(&changed, &key, ISSUED)).contains("invalid signature"));
+        // A changed signature.
+        let mut signature = base64::decode(parts[2], base64::Variant::UrlSafeNoPadding).unwrap();
+        signature[100] ^= 1;
+        let signature = base64::encode(signature, base64::Variant::UrlSafeNoPadding);
+        let changed = format!("{}.{}.{}", parts[0], parts[1], signature);
+        assert!(refusal(verify(&changed, &key, ISSUED)).contains("invalid signature"));
+        // Another provider's key.
+        let mut other = key.clone();
+        other[40] ^= 1;
+        assert!(refusal(verify(&grant, &other, ISSUED)).contains("invalid signature"));
+    }
+
+    #[test]
+    fn what_is_not_a_grant_is_refused() {
+        let (key, grant) = vector();
+        let parts: Vec<&str> = grant.split('.').collect();
+        for bad in [
+            String::new(),
+            "srg1".to_owned(),
+            "srg1.a".to_owned(),
+            format!("srg2.{}.{}", parts[1], parts[2]),
+            format!("{}.{}.{}.x", parts[0], parts[1], parts[2]),
+            format!("{}.{}.{}", parts[0], parts[1], "AAAA"),
+            format!("{}.{}.{}", parts[0], "***", parts[2]),
+            "x".repeat(MAX_LEN + 1),
+        ] {
+            assert!(verify(&bad, &key, ISSUED).is_err(), "{}", &bad[..bad.len().min(40)]);
+        }
+        assert!(refusal(verify(&grant, &key[..100], ISSUED)).contains("not an ML-DSA-65 key"));
+        assert!(refusal(verify(&grant, &[], ISSUED)).contains("not an ML-DSA-65 key"));
+    }
+
+    #[test]
+    fn a_device_admits_only_a_grant_for_itself_its_key_and_the_session_asked() {
+        let (key, grant) = vector();
+        let now = ISSUED + 5;
+        assert!(admit(&grant, &key, "555000111", DEVICE_KEY, PURPOSE_DESKTOP, now).is_ok());
+        assert!(refusal(admit(&grant, &key, "555000112", DEVICE_KEY, PURPOSE_DESKTOP, now))
+            .contains("another device"));
+        assert!(refusal(admit(&grant, &key, "555000111", "b3RoZXI=", PURPOSE_DESKTOP, now))
+            .contains("another key"));
+        // A grant for the desktop opens no terminal, and the other way round.
+        assert!(refusal(admit(&grant, &key, "555000111", DEVICE_KEY, PURPOSE_TERMINAL, now))
+            .contains("desktop session, not a terminal session"));
+    }
+
+    #[test]
+    fn a_grant_opens_one_session() {
+        let (key, grant) = vector();
+        let claims = verify(&grant, &key, ISSUED).unwrap();
+        let mut used = Used::default();
+        assert!(used.first_use(&claims, ISSUED));
+        assert!(!used.first_use(&claims, ISSUED + 1));
+        assert!(!used.first_use(&claims, ISSUED + 120 + CLOCK_SKEW_SECS));
+        // Past its time it is forgotten: `verify` refuses it from then on.
+        let other = Claims { id: "another".to_owned(), expires_at: ISSUED + 900, ..claims.clone() };
+        assert!(used.first_use(&other, ISSUED + 120 + CLOCK_SKEW_SECS + 1));
+        assert_eq!(used.until.len(), 1);
+    }
+}

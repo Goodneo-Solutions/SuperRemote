@@ -278,6 +278,11 @@ programs:
 - 2026-12-04 — The link to SuperEdge (SRM18): `src/superedge.rs` reads the device id, keeps it in the option
   `superedge-device-id` and announces the SuperRemote ID and public key, for as long as the device service runs.
   SuperEdge's side (the loopback path and the telemetry field) is in SuperEdge's repositories.
+- 2026-12-04 — Session grants, the device's side: `libs/hbb_common/src/grant.rs` checks a provider's grant (form
+  `srg1.<payload>.<signature>`, ML-DSA-65 over `"superremote-grant-v1\n"` + payload): the signature, the device
+  and its key, the purpose (`desktop` or `terminal`), the times, and that a grant opens one session. Tested
+  against a grant made by Superroute's own signer (`testdata/superroute_grant.json`, a test key). Not wired into
+  a connection yet: a device does not ask for a grant and still accepts a password.
 - Next: the SuperRemote server (§7.1); until it exists a build still names RustDesk's public server as its default,
   which must be gone before any release. ML-DSA-65 identities (SRM7).
 
