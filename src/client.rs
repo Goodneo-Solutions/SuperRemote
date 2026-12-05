@@ -6329,6 +6329,33 @@ mod live_login {
         .unwrap_or_else(|_| "no answer in 20 s".to_owned());
         println!("LIVE answer: {answer}");
     }
+
+    /// The other end of a live run: this process is a device, apart from the SuperRemote
+    /// installed on the machine. `SR_LIVE_APP` names it, so its settings, its ID and its key
+    /// live in a folder of their own (write `<name>2.toml` there first, with the rendezvous
+    /// server, its key, the relay and the provider). It registers with the provider and the
+    /// rendezvous server and serves until it is stopped. It tells no SuperEdge about itself.
+    /// Name the relay by an address that is not loopback: the relay keeps loopback TCP for its
+    /// console and pairs nobody who comes from there.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn serve_as_a_device() {
+        let app = std::env::var("SR_LIVE_APP").expect("SR_LIVE_APP");
+        assert_ne!(app, "SuperRemote", "the live device must not be the installed one");
+        *config::APP_NAME.write().unwrap() = app;
+        hbb_common::init_log(false, "");
+        println!("LIVE device {} settings {:?}", Config::get_id(), Config::file());
+        tokio::spawn(crate::provider::run());
+        let server = crate::server::new();
+        loop {
+            for host in Config::get_rendezvous_servers() {
+                if let Err(err) = crate::RendezvousMediator::start(server.clone(), host).await {
+                    println!("LIVE device: rendezvous {err}");
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+    }
 }
 
 #[cfg(test)]
