@@ -346,6 +346,24 @@ fn write_public_key(path: &str, pk: &str, required: bool) -> ResultType<()> {
     publish_public_key(temporary, &path, pk)
 }
 
+/// SuperRemote (SRM7): the pin of the server's ML-DSA-65 identity key, written beside its
+/// Ed25519 key as `id_mldsa65.pin` for whoever builds an app for this server or names it in
+/// one (`RS_PQ_PIN`, option `server-pq-pin`). The key itself is derived from the Ed25519 key
+/// and kept nowhere.
+pub fn publish_pq_pin(sk: &sign::SecretKey) {
+    let Some(identity) = hbb_common::pq_sign::Identity::cached(&sk.0) else {
+        return;
+    };
+    let pin = base64::encode(hbb_common::pq_sign::pin(identity.public_key()));
+    log::info!("Post-quantum identity pin: {}", pin);
+    let file = "id_mldsa65.pin";
+    if fs::read_to_string(file).ok().as_deref() != Some(pin.as_str()) {
+        if let Err(err) = fs::write(file, &pin) {
+            log::warn!("{} not written: {}", file, err);
+        }
+    }
+}
+
 pub fn gen_sk(wait: u64) -> ResultType<(String, Option<sign::SecretKey>)> {
     let sk_file = "id_ed25519";
     let pub_file = format!("{sk_file}.pub");

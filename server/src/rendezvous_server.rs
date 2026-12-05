@@ -186,6 +186,9 @@ impl RendezvousServer {
         rmem: usize,
     ) -> ResultType<()> {
         let (key, sk) = Self::get_server_sk(key)?;
+        if let Some(sk) = sk.as_ref() {
+            crate::common::publish_pq_pin(sk);
+        }
         let nat_port = port - 1;
         let ws_port = port + 2;
         let pm = PeerMap::new().await?;
@@ -657,6 +660,13 @@ impl RendezvousServer {
         // SuperRemote: the provider's binding the device shows, checked for this ID and key.
         let bound_until =
             crate::provider::bound_until_now(&rk.provider_binding, &id, &rk.pk);
+        // SuperRemote (SRM7): the device's ML-DSA-65 identity key, kept as told and handed to
+        // controllers with the device's key. Anything that is not such a key counts as none.
+        let pq_pk = if hbb_common::pq_sign::is_public_key(&rk.pq_sign_pk) {
+            base64::encode(&rk.pq_sign_pk)
+        } else {
+            String::new()
+        };
         let ip = addr.ip().to_string();
         if id.len() < 6 || id.len() > MAX_PEER_ID_LEN {
             return Some(UUID_MISMATCH);
@@ -694,7 +704,10 @@ impl RendezvousServer {
                 }
                 let ip_changed = peer.info.ip != ip;
                 (
-                    peer.uuid != rk.uuid || peer.pk != rk.pk || ip_changed,
+                    peer.uuid != rk.uuid
+                        || peer.pk != rk.pk
+                        || peer.info.pq_pk != pq_pk
+                        || ip_changed,
                     ip_changed,
                 )
             }
@@ -730,7 +743,9 @@ impl RendezvousServer {
         // After the checks above: only the device that holds this ID sets its binding.
         peer.write().await.bound_until = bound_until;
         if changed {
-            self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
+            self.pm
+                .update_pk(id, peer, addr, rk.uuid, rk.pk, ip, pq_pk)
+                .await;
         }
         Some(register_pk_response::Result::OK)
     }
@@ -1630,11 +1645,20 @@ impl RendezvousServer {
         } else {
             match self.pm.get(&id).await {
                 Some(peer) => {
-                    let pk = peer.read().await.pk.clone();
+                    let (pk, pq_sign_pk) = {
+                        let peer = peer.read().await;
+                        (
+                            peer.pk.clone(),
+                            base64::decode(&peer.info.pq_pk).unwrap_or_default(),
+                        )
+                    };
                     sign::sign(
                         &hbb_common::rendezvous_proto::IdPk {
                             id,
                             pk,
+                            // SuperRemote (SRM7): with it, a controller takes the device only
+                            // with its ML-DSA-65 signature.
+                            pq_sign_pk: pq_sign_pk.into(),
                             ..Default::default()
                         }
                         .write_to_bytes()

@@ -9,7 +9,7 @@
 //! stream's keys. The client's side is `key_exchange` in the app's `common.rs`.
 
 use crate::{
-    bail, pq_kx,
+    bail, pq_kx, pq_sign,
     rendezvous_proto::{KeyExchange, KxParams},
     tcp::{Encrypt, KxTranscript, KX_PARAMS_DOMAIN, KX_VERSION_LATEST},
     ResultType,
@@ -48,13 +48,47 @@ pub fn offer(sign_sk: &sign::SecretKey) -> (KeyExchange, Offer) {
     };
     let mut payload = KX_PARAMS_DOMAIN.to_vec();
     payload.extend_from_slice(&params.write_to_bytes().unwrap_or_default());
+    let signed_params = sign::sign(&payload, sign_sk);
+    // SRM7: the same parameters under the server's ML-DSA-65 identity. A client that knows the
+    // server's pin takes the offer only with it; RustDesk's clients ignore both fields.
+    let (pq_sign_pk, pq_signature) = match pq_sign::Identity::cached(&sign_sk.0) {
+        Some(identity) => (
+            identity.public_key().to_vec(),
+            identity.sign(pq_sign::SERVER_KX_DOMAIN, &signed_params),
+        ),
+        None => Default::default(),
+    };
     let message = KeyExchange {
         keys: vec![sign::sign(&pk, sign_sk).into()],
         version: KX_VERSION_LATEST,
-        signed_params: sign::sign(&payload, sign_sk).into(),
+        signed_params: signed_params.into(),
+        pq_sign_pk: pq_sign_pk.into(),
+        pq_signature: pq_signature.into(),
         ..Default::default()
     };
     (message, Offer { pk, sk, pq })
+}
+
+/// What a client makes of the ML-DSA-65 part of a server's offer (SRM7). With a pin, the offer
+/// must carry the pinned key and that key's signature of the signed parameters: `Ok(true)`,
+/// or the exchange is refused. Without a pin nothing says whose key it would be: `Ok(false)`,
+/// and the server is known by its Ed25519 key alone.
+pub fn check_offer_identity(offer: &KeyExchange, pin: Option<&[u8]>) -> ResultType<bool> {
+    let Some(pin) = pin else {
+        return Ok(false);
+    };
+    if !pq_sign::pinned(pin, &offer.pq_sign_pk) {
+        bail!("Key exchange refused: the server did not show its post-quantum identity key");
+    }
+    if !pq_sign::verify(
+        &offer.pq_sign_pk,
+        pq_sign::SERVER_KX_DOMAIN,
+        &offer.signed_params,
+        &offer.pq_signature,
+    ) {
+        bail!("Key exchange refused: the server's post-quantum signature does not verify");
+    }
+    Ok(true)
 }
 
 impl Offer {
@@ -87,5 +121,43 @@ impl Offer {
             },
         )?;
         Ok(Keys { send: keys.clone(), recv: keys, post_quantum })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pinned_server_is_taken_only_with_its_post_quantum_signature() {
+        let (_, sk) = sign::gen_keypair();
+        let identity = pq_sign::Identity::from_ed25519(&sk.0).unwrap();
+        let pin = pq_sign::pin(identity.public_key());
+        let (message, _) = offer(&sk);
+        assert_eq!(&message.pq_sign_pk[..], identity.public_key());
+        assert!(check_offer_identity(&message, Some(&pin)).unwrap());
+        // Nobody to hold the server to: its Ed25519 key alone names it.
+        assert!(!check_offer_identity(&message, None).unwrap());
+
+        let refused = |m: &KeyExchange| check_offer_identity(m, Some(&pin)).is_err();
+        // A RustDesk server, or someone who took the fields out.
+        let mut stripped = message.clone();
+        stripped.pq_sign_pk = Default::default();
+        stripped.pq_signature = Default::default();
+        assert!(refused(&stripped));
+        let mut unsigned = message.clone();
+        unsigned.pq_signature = Default::default();
+        assert!(refused(&unsigned));
+        // Another server's key and signature, each valid for itself.
+        let (other, _) = offer(&sign::gen_keypair().1);
+        assert!(refused(&other));
+        // The pinned server's signature under other parameters.
+        let (again, _) = offer(&sk);
+        let mut moved = message.clone();
+        moved.signed_params = again.signed_params.clone();
+        assert!(refused(&moved));
+        let mut wrong_key = message.clone();
+        wrong_key.pq_sign_pk = other.pq_sign_pk.clone();
+        assert!(refused(&wrong_key));
     }
 }

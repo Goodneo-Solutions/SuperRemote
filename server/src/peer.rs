@@ -30,6 +30,10 @@ pub const MAX_PEER_ID_LEN: usize = 253;
 pub(crate) struct PeerInfo {
     #[serde(default)]
     pub(crate) ip: String,
+    // SuperRemote (SRM7): the device's ML-DSA-65 identity key, base64, as it registered it.
+    // Empty for a device that registered none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) pq_pk: String,
 }
 
 pub(crate) struct Peer {
@@ -106,6 +110,7 @@ impl PeerMap {
         uuid: Bytes,
         pk: Bytes,
         ip: String,
+        pq_pk: String,
     ) -> register_pk_response::Result {
         log::info!("update_pk {} {:?} {:?} {:?}", id, addr, uuid, pk);
         let (info_str, guid) = {
@@ -115,6 +120,7 @@ impl PeerMap {
             w.pk = pk.clone();
             w.last_reg_time = Instant::now();
             w.info.ip = ip;
+            w.info.pq_pk = pq_pk;
             (
                 serde_json::to_string(&w.info).unwrap_or_default(),
                 w.guid.clone(),

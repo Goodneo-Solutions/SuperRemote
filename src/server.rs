@@ -308,21 +308,29 @@ pub(crate) async fn identity_handshake_as(
         } else {
             tcp::KX_VERSION_LATEST
         };
+        let signed_id = sign::sign(
+            &IdPk {
+                id: id(),
+                pk: Bytes::from(our_pk_b.0.to_vec()),
+                dtls_fingerprint,
+                kx_version: advertised,
+                pq_kem_pk: Bytes::from(pq.encapsulation_key().to_vec()),
+                ..Default::default()
+            }
+            .write_to_bytes()
+            .unwrap_or_default(),
+            &sk,
+        );
+        // SuperRemote (SRM7): the same message under the device's ML-DSA-65 identity. A
+        // controller that was told that key by the server takes the device only with this.
+        let pq_signature = hbb_common::pq_sign::Identity::cached(&sk.0)
+            .map(|identity| {
+                identity.sign(hbb_common::pq_sign::DEVICE_IDENTITY_DOMAIN, &signed_id)
+            })
+            .unwrap_or_default();
         msg_out.set_signed_id(SignedId {
-            id: sign::sign(
-                &IdPk {
-                    id: id(),
-                    pk: Bytes::from(our_pk_b.0.to_vec()),
-                    dtls_fingerprint,
-                    kx_version: advertised,
-                    pq_kem_pk: Bytes::from(pq.encapsulation_key().to_vec()),
-                    ..Default::default()
-                }
-                .write_to_bytes()
-                .unwrap_or_default(),
-                &sk,
-            )
-            .into(),
+            id: signed_id.into(),
+            pq_signature: pq_signature.into(),
             ..Default::default()
         });
         timeout(CONNECT_TIMEOUT, stream.send(&msg_out)).await??;

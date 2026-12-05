@@ -1324,13 +1324,23 @@ impl RendezvousMediator {
             *LAST_NOT_DEPLOYED_REGISTER.lock().await = None;
         }
         let mut msg_out = Message::new();
-        let pk = Config::get_key_pair().1;
+        let (sk, pk) = Config::get_key_pair();
         let uuid = hbb_common::get_uuid();
         let id = Config::get_id();
+        // SuperRemote (SRM7): the device's ML-DSA-65 identity key, for the server to tell
+        // controllers. Only on a connection: it is two kilobytes, more than a datagram should
+        // carry, and a server that registers by UDP is RustDesk's and has no use for it.
+        let pq_sign_pk = match &socket {
+            Sink::Stream(_) => hbb_common::pq_sign::Identity::cached(&sk)
+                .map(|identity| identity.public_key().to_vec())
+                .unwrap_or_default(),
+            Sink::Framed(..) => Vec::new(),
+        };
         msg_out.set_register_pk(RegisterPk {
             id,
             uuid: uuid.into(),
             pk: pk.into(),
+            pq_sign_pk: pq_sign_pk.into(),
             no_register_device: Config::no_register_device(),
             // SuperRemote: the provider's statement that this device has an owner.
             provider_binding: crate::provider::state().binding,

@@ -14,6 +14,10 @@ message IdPk {
   // controller that knows it answers with PublicKey.pq_ciphertext and both sides mix the shared
   // secret into the session key. RustDesk does not use the field number and ignores it.
   bytes pq_kem_pk = 100;
+  // SuperRemote (SRM7), in the server's word for a device's key: the device's ML-DSA-65 identity
+  // key as it registered it. A controller that reads one accepts the device only with its
+  // ML-DSA-65 signature (SignedId.pq_signature).
+  bytes pq_sign_pk = 101;
 }
 
 message RegisterPeer {
@@ -125,6 +129,9 @@ message RegisterPk {
   bool no_register_device = 5;
   // SuperRemote: the provider's statement that this device is bound to an owner.
   string provider_binding = 100;
+  // SuperRemote (SRM7): the device's ML-DSA-65 identity key. Sent only on the encrypted
+  // connection to a SuperRemote server.
+  bytes pq_sign_pk = 101;
 }
 
 message RegisterPkResponse {
@@ -255,6 +262,11 @@ message KeyExchange {
   // SuperRemote, from the client: the ML-KEM-768 ciphertext for the key the server signed in
   // KxParams.pq_kem_pk.
   bytes pq_ciphertext = 100;
+  // SuperRemote (SRM7), from the server: its ML-DSA-65 identity key and that key's signature of
+  // `signed_params` (the bytes as they are above). A client that knows the server's
+  // post-quantum pin takes the exchange only with both.
+  bytes pq_sign_pk = 101;
+  bytes pq_signature = 102;
 }
 
 // Signed by the server beside its ephemeral public key: that key as it went out, so the signature

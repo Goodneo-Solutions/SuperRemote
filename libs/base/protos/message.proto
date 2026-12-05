@@ -797,7 +797,10 @@ message PublicKey {
   bytes pq_ciphertext = 100;
 }
 
-message SignedId { bytes id = 1; }
+message SignedId { bytes id = 1;   // SuperRemote (SRM7): the device's ML-DSA-65 signature of `id` (the bytes above, as signed with
+  // its Ed25519 key), under the device's post-quantum identity key. RustDesk ignores the field.
+  bytes pq_signature = 100;
+}
 
 message AudioFormat {
   uint32 sample_rate = 1;

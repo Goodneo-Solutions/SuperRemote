@@ -1700,12 +1700,16 @@ impl Client {
         let is_webrtc = conn.is_webrtc();
         let mut sign_pk = None;
         let mut option_pk = None;
+        let mut pq_sign_pk = Vec::new();
         if !signed_id_pk.is_empty() {
             if let Some(rs_pk) = rs_pk {
                 if let Ok((id, pk)) = decode_id_pk(&signed_id_pk, &rs_pk) {
                     if id == peer_id {
                         sign_pk = Some(sign::PublicKey(pk));
                         option_pk = Some(pk.to_vec());
+                        // SuperRemote (SRM7): the device's ML-DSA-65 key, if the server holds one.
+                        pq_sign_pk = crate::common::decode_id_pk_pq_sign(&signed_id_pk, &rs_pk)
+                            .unwrap_or_default();
                     }
                 }
             }
@@ -1734,6 +1738,15 @@ impl Client {
                             decode_id_pk_dtls(&si.id, &sign_pk)
                         {
                             if id == peer_id {
+                                // SuperRemote (SRM7): a device with an ML-DSA-65 key on the
+                                // server is this device only with that key's signature.
+                                if crate::common::check_device_pq_identity(
+                                    &pq_sign_pk,
+                                    &si.id,
+                                    &si.pq_signature,
+                                )? {
+                                    log::info!("{} verified with ML-DSA-65", peer_id);
+                                }
                                 // WebRTC only: bind the DTLS channel to the verified peer identity.
                                 // webrtc-rs already bound the certificate to the remote SDP, so
                                 // requiring the peer to have SIGNED that fingerprint defeats a
@@ -1797,6 +1810,7 @@ impl Client {
                                     conn.set_negotiated_key(key, true, &transcript)?;
                                 }
                             } else {
+                                crate::common::refuse_unproved_pq_identity(&pq_sign_pk)?;
                                 if is_webrtc {
                                     bail!("WebRTC handshake id mismatch (possible MITM)");
                                 }
@@ -1804,6 +1818,7 @@ impl Client {
                                 conn.send(&Message::new()).await?;
                             }
                         } else {
+                            crate::common::refuse_unproved_pq_identity(&pq_sign_pk)?;
                             if is_webrtc {
                                 bail!("WebRTC peer identity could not be verified (refusing unbound channel)");
                             }
@@ -1814,6 +1829,7 @@ impl Client {
                             conn.send(&msg_out).await?;
                         }
                     } else {
+                        crate::common::refuse_unproved_pq_identity(&pq_sign_pk)?;
                         if is_webrtc {
                             bail!("WebRTC handshake received an unexpected message type");
                         }
@@ -1821,6 +1837,7 @@ impl Client {
                         conn.send(&Message::new()).await?;
                     }
                 } else {
+                    crate::common::refuse_unproved_pq_identity(&pq_sign_pk)?;
                     if is_webrtc {
                         bail!("WebRTC handshake received a malformed message");
                     }
@@ -5986,17 +6003,22 @@ mod kx_tests {
         secure: bool,
         rs_sk: sign::SecretKey,
     ) -> (String, Vec<u8>, oneshot::Receiver<ResultType<(bool, bool)>>) {
+        superremote_device_vouched(secure, rs_sk, |sign_pk, _| IdPk {
+            id: PEER_ID.to_owned(),
+            pk: sign_pk.0.to_vec().into(),
+            ..Default::default()
+        })
+        .await
+    }
+
+    /// The same, with the server's word for the device made by `word` from the device's keys.
+    async fn superremote_device_vouched(
+        secure: bool,
+        rs_sk: sign::SecretKey,
+        word: impl FnOnce(&sign::PublicKey, &sign::SecretKey) -> IdPk,
+    ) -> (String, Vec<u8>, oneshot::Receiver<ResultType<(bool, bool)>>) {
         let (sign_pk, sign_sk) = sign::gen_keypair();
-        let signed_id_pk = sign::sign(
-            &IdPk {
-                id: PEER_ID.to_owned(),
-                pk: sign_pk.0.to_vec().into(),
-                ..Default::default()
-            }
-            .write_to_bytes()
-            .unwrap(),
-            &rs_sk,
-        );
+        let signed_id_pk = sign::sign(&word(&sign_pk, &sign_sk).write_to_bytes().unwrap(), &rs_sk);
         let listener = hbb_common::tcp::new_listener("127.0.0.1:0", false)
             .await
             .unwrap();
@@ -6078,6 +6100,101 @@ mod kx_tests {
         let _conn = connect_tcp(host, 3000).await.unwrap();
         let err = device.await.unwrap().unwrap_err().to_string();
         assert!(err.contains("no post-quantum key exchange"), "{err}");
+    }
+
+    // --- SuperRemote (SRM7): ML-DSA-65 device identities ---
+
+    fn pq_key_of(sk: &sign::SecretKey) -> Vec<u8> {
+        hbb_common::pq_sign::Identity::from_ed25519(&sk.0)
+            .unwrap()
+            .public_key()
+            .to_vec()
+    }
+
+    #[tokio::test]
+    async fn test_a_device_proves_the_ml_dsa_key_the_server_holds_for_it() {
+        let (rs_pk, rs_sk) = sign::gen_keypair();
+        let (host, signed_id_pk, device) =
+            superremote_device_vouched(true, rs_sk, |sign_pk, sign_sk| IdPk {
+                id: PEER_ID.to_owned(),
+                pk: sign_pk.0.to_vec().into(),
+                pq_sign_pk: pq_key_of(sign_sk).into(),
+                ..Default::default()
+            })
+            .await;
+        let mut conn = connect_tcp(host, 3000).await.unwrap();
+        Client::secure_connection(PEER_ID, signed_id_pk, &crate::encode64(rs_pk.0), &mut conn)
+            .await
+            .unwrap();
+        assert!(conn.is_secured() && conn.is_post_quantum());
+        conn.send(&test_delay(1)).await.unwrap();
+        let decrypted = matches!(conn.next().await, Some(Ok(b)) if delay_in(&b) == Some(2));
+        let (post_quantum, device_decrypted) = device.await.unwrap().unwrap();
+        assert!(post_quantum && decrypted && device_decrypted);
+    }
+
+    #[tokio::test]
+    async fn test_a_device_that_cannot_prove_the_ml_dsa_key_is_refused() {
+        // Whoever answers holds the device's Ed25519 key — what forging Ed25519 would give —
+        // but not the ML-DSA-65 key the server holds for the device.
+        let (rs_pk, rs_sk) = sign::gen_keypair();
+        let (host, signed_id_pk, _device) =
+            superremote_device_vouched(true, rs_sk, |sign_pk, _| IdPk {
+                id: PEER_ID.to_owned(),
+                pk: sign_pk.0.to_vec().into(),
+                pq_sign_pk: pq_key_of(&sign::gen_keypair().1).into(),
+                ..Default::default()
+            })
+            .await;
+        let mut conn = connect_tcp(host, 3000).await.unwrap();
+        let err =
+            Client::secure_connection(PEER_ID, signed_id_pk, &crate::encode64(rs_pk.0), &mut conn)
+                .await
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("did not prove its post-quantum identity key"), "{err}");
+        assert!(!conn.is_secured());
+    }
+
+    #[tokio::test]
+    async fn test_no_unsecured_session_with_a_device_that_has_an_ml_dsa_key() {
+        // The identity message is signed with another Ed25519 key than the server's word names.
+        // RustDesk goes on without a key exchange there; not with a device that has an
+        // ML-DSA-65 key on the server.
+        let (rs_pk, rs_sk) = sign::gen_keypair();
+        let (host, signed_id_pk, _device) =
+            superremote_device_vouched(true, rs_sk, |_, sign_sk| IdPk {
+                id: PEER_ID.to_owned(),
+                pk: sign::gen_keypair().0 .0.to_vec().into(),
+                pq_sign_pk: pq_key_of(sign_sk).into(),
+                ..Default::default()
+            })
+            .await;
+        let mut conn = connect_tcp(host, 3000).await.unwrap();
+        let err =
+            Client::secure_connection(PEER_ID, signed_id_pk, &crate::encode64(rs_pk.0), &mut conn)
+                .await
+                .unwrap_err()
+                .to_string();
+        assert!(err.contains("did not prove its post-quantum identity key"), "{err}");
+    }
+
+    #[test]
+    fn test_the_ml_dsa_signature_is_wanted_only_where_the_server_holds_a_key() {
+        use crate::common::check_device_pq_identity;
+        use hbb_common::pq_sign::{Identity, DEVICE_IDENTITY_DOMAIN, SERVER_KX_DOMAIN};
+        let identity = Identity::from_ed25519(&sign::gen_keypair().1 .0).unwrap();
+        let signed_id = b"the identity message as signed with Ed25519";
+        let signature = identity.sign(DEVICE_IDENTITY_DOMAIN, signed_id);
+        // No key on the server: a RustDesk device, or a SuperRemote device from before.
+        assert!(!check_device_pq_identity(&[], signed_id, &[]).unwrap());
+        assert!(!check_device_pq_identity(&[], signed_id, &signature).unwrap());
+        assert!(check_device_pq_identity(identity.public_key(), signed_id, &signature).unwrap());
+        // The signature taken out, one of another message, one made for another purpose.
+        assert!(check_device_pq_identity(identity.public_key(), signed_id, &[]).is_err());
+        assert!(check_device_pq_identity(identity.public_key(), b"another", &signature).is_err());
+        let other_purpose = identity.sign(SERVER_KX_DOMAIN, signed_id);
+        assert!(check_device_pq_identity(identity.public_key(), signed_id, &other_purpose).is_err());
     }
 
     // --- sQRTC: the same two handshakes over WebRTC ---

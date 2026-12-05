@@ -299,6 +299,42 @@ Code: `libs/hbb_common/src/rendezvous_kx.rs` (the server's side), `key_exchange`
 `server/src/rendezvous_server.rs`, `make_pair_` in `server/src/relay_server.rs`. Run for real on one Mac: a device
 registered on its encrypted connection, and sessions opened directly and through the relay.
 
+### 5.4 ML-DSA-65 identities (SRM7, built 2026-12-05 on branch `ml-dsa-identity`)
+
+The exchanges of §5.1 and §5.3 keep a session secret; what says whose keys were exchanged was Ed25519 alone.
+Each of those signatures now has an ML-DSA-65 one beside it:
+
+- **The key.** Not a second key to keep: its seed is a keyed hash of the seed of the Ed25519 key a device or
+  server already has. Working the Ed25519 private scalar out of the public key does not give that seed, so the
+  derived key is unknown to whoever can forge Ed25519; and no file, setting or registration is added.
+- **The server.** Its offer on every connection carries its ML-DSA-65 key and that key's signature of the signed
+  parameters (`KeyExchange.pq_sign_pk`, `pq_signature`). A client that knows the server's pin — a hash of the key:
+  built in for the default server (`RS_PQ_PIN`), the option `server-pq-pin` for a server a person names — takes
+  the exchange only with both. The server writes its pin beside its key as `id_mldsa65.pin`. Without a pin the
+  server is known by its Ed25519 key, as before.
+- **The device.** It registers its ML-DSA-65 key with its Ed25519 one (`RegisterPk.pq_sign_pk`, on the encrypted
+  connection only), and the server puts it into its word for the device's key (`IdPk.pq_sign_pk`). The device
+  signs its identity message of every connection with it (`SignedId.pq_signature`). A controller that reads a
+  key in the server's word takes the device only with that signature, and never goes on without a key exchange
+  with such a device.
+- **Older peers.** All of it rides in fields RustDesk and SuperRemote 0.1.5 ignore. A device that registered no
+  key (0.1.5, RustDesk) is known by its Ed25519 key; a 0.1.5 controller ignores the signature; a server from
+  before this hands out no key. Nothing is refused for being older.
+
+What makes the chain hold against a forger of Ed25519: the pin (so the server's word comes over a connection
+keyed with a key the pinned identity signed), then the key in that word, then the device's signature. Without a
+pin the device's signature is still checked, under a server known classically.
+
+Not built: the browser's controller checks neither signature yet (`web/core`); the provider does not know a
+device's ML-DSA-65 key (grants and bindings name the Ed25519 one); `RS_PQ_PIN` is empty until the default server
+runs this version (the server first, then the pin into the app — an app built with a pin refuses the older
+server); the interface does not say whether a session's identities were post-quantum; direct access by IP
+address stays off.
+
+Code: `libs/hbb_common/src/pq_sign.rs`, `rendezvous_kx::check_offer_identity`, `server_pq_pin` /
+`check_device_pq_identity` in `src/common.rs`, `register_pk` and `get_pk` in `server/src/rendezvous_server.rs`;
+tests in `pq_sign`, `rendezvous_kx`, `client::kx_tests` and `common::tests`.
+
 ## 6. SuperCam monitoring
 
 - **Cameras.** Live view, playback and a camera wall of SuperCam cameras in the SuperRemote app, through Superroute's
@@ -475,8 +511,9 @@ programs:
 - 2026-12-04 — The server is deployed (tag `0.1.0`, `remote.srsr.ca`, TCP 21115–21117) and its public key is in
   `RS_PUB_KEY`. Asked from outside with a clean profile: an unknown ID is answered "ID does not exist" under the
   key exchange, and a client naming the server by another key is refused at the exchange.
-- Next: ML-DSA-65 identities (SRM7); the session window, settings
-  and dialogs laid out anew.
+- 2026-12-05 — ML-DSA-65 identities of servers and devices (SRM7, §5.4), on branch `ml-dsa-identity`: checked by
+  the tests named there; not run between two machines, not deployed, the default server's pin not set.
+- Next: the same checks in the browser's controller; the session window, settings and dialogs laid out anew.
 
 Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.
 

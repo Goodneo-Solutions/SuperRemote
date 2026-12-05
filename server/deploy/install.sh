@@ -171,6 +171,7 @@ for i in $(seq 1 30); do
         # Fifteen seconds in: past the rendezvous server's own check of itself, which ends it when it fails.
         echo "SuperRemote server $VERSION is running."
         echo "Server public key (for the apps): $($S cat /var/lib/superremote/id_ed25519.pub)"
+        echo "Post-quantum identity pin (RS_PQ_PIN / server-pq-pin): $($S cat /var/lib/superremote/id_mldsa65.pin 2>/dev/null)"
         exit 0
     fi
     sleep 1

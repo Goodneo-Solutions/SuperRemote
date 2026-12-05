@@ -2307,6 +2307,16 @@ async fn secure_tcp_impl(conn: &mut Stream, key: &str, log_on_success: bool) -> 
 /// when the server sent something else first, nothing parseable, or closed: `secure_tcp`
 /// tolerates that for servers from before the exchange, `secure_tcp_required` does not.
 async fn key_exchange(conn: &mut Stream, key: &str, log_on_success: bool) -> ResultType<bool> {
+    key_exchange_pinned(conn, key, server_pq_pin(key), log_on_success).await
+}
+
+/// [`key_exchange`] with the server's post-quantum pin given (SRM7).
+async fn key_exchange_pinned(
+    conn: &mut Stream,
+    key: &str,
+    pq_pin: Option<Vec<u8>>,
+    log_on_success: bool,
+) -> ResultType<bool> {
     let rs_pk = get_rs_pk(key);
     let Some(rs_pk) = rs_pk else {
         bail!("Handshake failed: invalid public key from rendezvous server");
@@ -2344,6 +2354,15 @@ async fn key_exchange(conn: &mut Stream, key: &str, log_on_success: bool) -> Res
                                 bail!("Key exchange version or public key does not match its signature");
                             }
                             pq_kem_pk = params.pq_kem_pk.to_vec();
+                        }
+                        // SuperRemote (SRM7): a server whose post-quantum pin is known is
+                        // taken only with its ML-DSA-65 signature of the same parameters.
+                        if hbb_common::rendezvous_kx::check_offer_identity(
+                            &ex,
+                            pq_pin.as_deref(),
+                        )? && log_on_success
+                        {
+                            log::info!("Server identity verified with ML-DSA-65");
                         }
                         let (asymmetric_value, symmetric_value, key) =
                             create_symmetric_key_msg(their_pk_b);
@@ -2391,6 +2410,9 @@ async fn key_exchange(conn: &mut Stream, key: &str, log_on_success: bool) -> Res
 /// connection: "Y", "N", or empty for the rule below.
 pub const OPTION_SERVER_KEY_EXCHANGE: &str = "server-key-exchange";
 
+/// The option with the post-quantum pin of a server a person named (see [`server_pq_pin`]).
+pub const OPTION_SERVER_PQ_PIN: &str = "server-pq-pin";
+
 /// SuperRemote: whether everything said to the rendezvous server waits for its key exchange.
 /// SuperRemote's servers make it on every connection and take nothing before it; RustDesk's
 /// open-source server, which a person may name to reach RustDesk devices, has none, and its
@@ -2403,6 +2425,27 @@ pub fn server_always_exchanges() -> bool {
         .next()
         .unwrap_or_default();
     server_always_exchanges_for(&server)
+}
+
+/// SuperRemote (SRM7): the pin of the ML-DSA-65 identity key of the server known by `key`, if
+/// one is known: the default server's is built in, another server's is the option
+/// `server-pq-pin` (base64, what that server wrote as `id_mldsa65.pin`). With a pin the
+/// server's key exchange is taken only with its ML-DSA-65 signature; without one the server is
+/// known by its Ed25519 key alone. RustDesk's servers have none.
+pub fn server_pq_pin(key: &str) -> Option<Vec<u8>> {
+    let pin = if key == config::RS_PUB_KEY {
+        config::RS_PQ_PIN.to_owned()
+    } else if key == config::RUSTDESK_RS_PUB_KEY {
+        String::new()
+    } else {
+        Config::get_option(OPTION_SERVER_PQ_PIN)
+    };
+    if pin.is_empty() {
+        return None;
+    }
+    // A pin that cannot be read names no key: every offer is refused, rather than taken as if
+    // no pin were set.
+    Some(crate::decode64(pin.trim()).unwrap_or_default())
 }
 
 /// Whether the address is one of RustDesk's own servers.
@@ -2536,6 +2579,51 @@ pub fn decode_id_pk_pq(signed: &[u8], key: &sign::PublicKey) -> ResultType<Vec<u
         &sign::verify(signed, key).map_err(|_| anyhow!("Signature mismatch"))?,
     )?;
     Ok(res.pq_kem_pk.to_vec())
+}
+
+/// SuperRemote (SRM7): the device's ML-DSA-65 identity key in the server's word for the device
+/// (`signed`, which must already have verified under `key`). Empty when the server holds none
+/// for it: a RustDesk device, a SuperRemote device from before these identities, or a server
+/// that does not keep them.
+pub fn decode_id_pk_pq_sign(signed: &[u8], key: &sign::PublicKey) -> ResultType<Vec<u8>> {
+    let res = IdPk::parse_from_bytes(
+        &sign::verify(signed, key).map_err(|_| anyhow!("Signature mismatch"))?,
+    )?;
+    Ok(res.pq_sign_pk.to_vec())
+}
+
+/// SuperRemote (SRM7): what a controller makes of a device's identity message, given the
+/// ML-DSA-65 key the server holds for the device. `Ok(true)`: the device proved that key.
+/// `Ok(false)`: the server holds none, and the device is known by its Ed25519 key alone.
+/// `Err`: the server holds one and the device did not sign with it — whoever answered is not
+/// that device, or something between took the signature out.
+pub fn check_device_pq_identity(
+    registered_pq_sign_pk: &[u8],
+    signed_id: &[u8],
+    pq_signature: &[u8],
+) -> ResultType<bool> {
+    if registered_pq_sign_pk.is_empty() {
+        return Ok(false);
+    }
+    if !hbb_common::pq_sign::verify(
+        registered_pq_sign_pk,
+        hbb_common::pq_sign::DEVICE_IDENTITY_DOMAIN,
+        signed_id,
+        pq_signature,
+    ) {
+        bail!("refused: the device did not prove its post-quantum identity key");
+    }
+    Ok(true)
+}
+
+/// SuperRemote (SRM7): RustDesk goes on without a key exchange when a device's identity
+/// message does not verify. Never with a device that has an ML-DSA-65 key on the server: such a
+/// device always signs, so what did not verify is not that device.
+pub fn refuse_unproved_pq_identity(registered_pq_sign_pk: &[u8]) -> ResultType<()> {
+    if !registered_pq_sign_pk.is_empty() {
+        bail!("refused: the device did not prove its post-quantum identity key");
+    }
+    Ok(())
 }
 
 pub fn create_symmetric_key_msg(their_pk_b: [u8; 32]) -> (Bytes, Bytes, secretbox::Key) {
@@ -3581,6 +3669,71 @@ mod tests {
         };
         assert_eq!(nat.port, 7);
         assert!(server.await.unwrap().unwrap(), "the server's keys are post-quantum too");
+    }
+
+    #[tokio::test]
+    async fn test_a_pinned_server_is_taken_only_with_its_ml_dsa_signature() {
+        let pin_of = |sk: &sign::SecretKey| {
+            let identity = hbb_common::pq_sign::Identity::from_ed25519(&sk.0).unwrap();
+            hbb_common::pq_sign::pin(identity.public_key())
+        };
+        // The server the pin names.
+        let (key, sk) = server_key();
+        let pin = pin_of(&sk);
+        let (host, server) = superremote_server(sk, true).await;
+        let mut conn = connect(&host).await;
+        assert!(key_exchange_pinned(&mut conn, &key, Some(pin.clone()), false).await.unwrap());
+        assert!(conn.is_secured() && conn.is_post_quantum());
+        drop(conn);
+        drop(server);
+        // A server with the right Ed25519 key that signs nothing with ML-DSA-65: RustDesk's
+        // exchange, or the signature taken out on the way.
+        let (key, sk) = server_key();
+        let (eph_pk, _) = box_::gen_keypair();
+        let host = rendezvous_stub(move |mut s| async move {
+            let mut msg = RendezvousMessage::new();
+            msg.set_key_exchange(signed_key_exchange(&eph_pk, &sk, 1));
+            s.send(&msg).await.unwrap();
+            sleep(Duration::from_secs(1)).await;
+        })
+        .await;
+        let mut conn = connect(&host).await;
+        let err = key_exchange_pinned(&mut conn, &key, Some(pin.clone()), false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("did not show its post-quantum identity key"), "{err}");
+        assert!(!conn.is_secured());
+        // A server that signs with another ML-DSA-65 key than the pinned one.
+        let (key, sk) = server_key();
+        let (host, _server) = superremote_server(sk, true).await;
+        let mut conn = connect(&host).await;
+        assert!(key_exchange_pinned(&mut conn, &key, Some(pin), false).await.is_err());
+        assert!(!conn.is_secured());
+        // A pin that cannot be read refuses every server; no pin holds a server to nothing.
+        let (key, sk) = server_key();
+        let (host, _server) = superremote_server(sk, true).await;
+        let mut conn = connect(&host).await;
+        assert!(key_exchange_pinned(&mut conn, &key, Some(Vec::new()), false).await.is_err());
+        let (key, sk) = server_key();
+        let (host, _server) = superremote_server(sk, true).await;
+        let mut conn = connect(&host).await;
+        assert!(key_exchange_pinned(&mut conn, &key, None, false).await.unwrap());
+    }
+
+    #[test]
+    fn test_the_default_server_has_its_own_pin_and_rustdesk_has_none() {
+        assert_eq!(
+            server_pq_pin(config::RS_PUB_KEY).is_some(),
+            !config::RS_PQ_PIN.is_empty()
+        );
+        assert!(server_pq_pin(config::RUSTDESK_RS_PUB_KEY).is_none());
+        if !config::RS_PQ_PIN.is_empty() {
+            assert_eq!(
+                server_pq_pin(config::RS_PUB_KEY).unwrap().len(),
+                hbb_common::pq_sign::PIN_LEN
+            );
+        }
     }
 
     #[tokio::test]

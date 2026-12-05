@@ -120,6 +120,11 @@ const CHARS: &[char] = &[
 pub const RENDEZVOUS_SERVERS: &[&str] = &["remote.srsr.ca"];
 // The public key of that server. The server serves only clients that name it by this key.
 pub const RS_PUB_KEY: &str = "BR8cziRvK8TczxdGZPQiotZp8hF4ESzLUlMo0wO7X7o=";
+/// SuperRemote (SRM7): the pin of the default server's ML-DSA-65 identity key, base64
+/// (`pq_sign::pin`; the server writes it beside its key as `id_mldsa65.pin`). Empty until the
+/// default server runs a version that signs with it: a build with a pin refuses a server
+/// without the signature.
+pub const RS_PQ_PIN: &str = "";
 
 // RustDesk's public server and its key. Not where SuperRemote registers: where a person looks
 // for a RustDesk device (SRM16: a SuperRemote controller may connect to RustDesk devices).
