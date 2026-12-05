@@ -114,6 +114,9 @@ jobs:
             Write-Error "Expected an arm64 Dart SDK but got: $dartVer"
             exit 1
           }
+          # The tool's snapshot was made by the x64 Dart and the arm64 one refuses it: have it rebuilt.
+          Remove-Item -Force "$flutterRoot\bin\cache\flutter_tools.snapshot", "$flutterRoot\bin\cache\flutter_tools.stamp" -ErrorAction SilentlyContinue
+          & "$flutterRoot\bin\flutter.bat" --version
           & "$flutterRoot\bin\flutter.bat" precache --windows
           if (-not (Test-Path "$flutterRoot\bin\cache\artifacts\engine\windows-arm64-release")) {
             Write-Error "The windows-arm64-release engine is missing."
