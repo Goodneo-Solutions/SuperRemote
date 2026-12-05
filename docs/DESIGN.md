@@ -57,6 +57,11 @@ permissions from Superroute, audit, post-quantum security, device operations and
   WebRTC as it is, with SuperRemote's ML-KEM-768 exchange run over it and every message sealed with its keys
   inside DTLS. The combination is named sQRTC (first named SuperRTC; renamed by the product owner the same day)
   and is the transport of SuperRemote sessions (§5.2).
+- **SRM24 — A device's files as a drive of the controller (product owner 2026-12-05: "先做远程磁盘映射到本地").**
+  The app mounts a device's files on the controller as a disk of the system, with no driver installed (§3.4).
+  Only this direction is built; the controller's disk shown on the device is a second step, and it shares a
+  chosen folder, never a whole disk, with the controller's consent. A browser cannot mount a disk: the web
+  client keeps to transferring files.
 
 ## 2. What RustDesk gives us (the base)
 
@@ -110,6 +115,27 @@ our changes (a monthly merge of upstream releases, reviewed).
 - **Colours.** #3B8CFE → #1A55C6 → #0A2F8A, orange #FD7E14 for what needs attention, light and dark.
 - **Still RustDesk's** (to redesign next): the page for connecting by ID and its peer lists, the settings, the
   session window and its toolbar, the dialogs, and the whole mobile interface.
+
+### 3.4 A mapped drive (SRM24, built 2026-12-05)
+
+- **A session without a window.** A drive is a file transfer session: whoever may not transfer files may not
+  map a drive, a grant for the desktop covers it as it covers files, and a device that only sends files
+  (`one-way-file-transfer`) gives a drive that is only read.
+- **The messages.** `DriveRequest` / `DriveResponse` inside the file messages: stat, list, read and write at an
+  offset, create, make and remove a folder, remove, rename, copy, set the length, free space. Each names its
+  file by path and stands alone — nothing stays open on the device between two requests. A path is absolute
+  with `/` between names; on Windows `/` lists the drives. A path with `..` is refused. A read answers at most
+  256 KiB. A device says it can in `platform_additions.drive`; one that does not is refused with a notice.
+- **On the controller** (`src/drive.rs`). The files are served to the system's own WebDAV client from
+  `127.0.0.1` on a port of its own, under a path with 128 random bits that only the mount is told; a request
+  for another path or by another host name is answered 404. The system mounts it: `mount_webdav` on macOS
+  (under `~/SuperRemote/<device>`), `net use` to a free letter on Windows, `gio mount` on Linux. Answers about
+  files are kept for two seconds, and dropped by any change made through the drive.
+- **Its life.** The drive ends when its session ends, when it is disconnected on the machine's card, and when
+  the app's process ends: a mounted drive whose server is gone hangs whoever looks at it.
+- **Not yet:** a device reached by password rather than a grant; a part of the device instead of all of it;
+  Windows and Linux were not run (macOS was, both ends); on a Windows device the files are those the service's
+  account sees.
 
 ### 3.2 The web client and the iOS client (SRM21, SRM22; proposals for the build)
 
