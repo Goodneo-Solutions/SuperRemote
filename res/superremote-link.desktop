@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=SuperRemote
+NoDisplay=true
+MimeType=x-scheme-handler/superremote;
+TryExec=superremote
+Exec=superremote %u
+Icon=superremote
+Terminal=false
+Type=Application
+StartupNotify=false
+StartupWMClass=superremote
