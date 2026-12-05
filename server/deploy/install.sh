@@ -17,7 +17,8 @@
 #   SUPERREMOTE_PROVIDER_API  where the provider takes the reports (default https://api.superroute.ca)
 #
 # Ports to open on the host: TCP 21115, 21116, 21117. The WebSocket ports (21118, 21119) have no key exchange of
-# their own and stay closed until a TLS front is put before them. UDP is not used.
+# their own: each service drops what reaches its WebSocket port from outside the host before it starts, so that
+# only a TLS front on the host itself can use it. UDP is not used.
 set -euo pipefail
 
 VERSION="${1:?usage: server/deploy/install.sh <tag> <user@host> [ssh port]}"
@@ -72,7 +73,7 @@ ENV
     $S chmod 640 /etc/superremote/superremote.env
     $S chown root:superremote /etc/superremote/superremote.env
 fi
-unit() { # name, description, command
+unit() { # name, description, command, WebSocket port
     $S tee "/etc/systemd/system/$1.service" >/dev/null <<UNIT
 [Unit]
 Description=$2
@@ -83,6 +84,7 @@ Wants=network-online.target
 User=superremote
 WorkingDirectory=/var/lib/superremote
 EnvironmentFile=/etc/superremote/superremote.env
+ExecStartPre=+/bin/sh -c "for t in iptables ip6tables; do command -v \$t >/dev/null || continue; \$t -C INPUT ! -i lo -p tcp --dport $4 -j DROP 2>/dev/null || \$t -I INPUT ! -i lo -p tcp --dport $4 -j DROP; done"
 ExecStart=$3
 Restart=always
 RestartSec=2
@@ -93,8 +95,8 @@ WantedBy=multi-user.target
 UNIT
 }
 # "-k _": only clients that name this server by its own public key are served.
-unit superremote-hbbr "SuperRemote relay server" "/opt/superremote/hbbr -k _"
-unit superremote-hbbs "SuperRemote rendezvous server" "/opt/superremote/hbbs -r \${SUPERREMOTE_HOST}:21117 -k _"
+unit superremote-hbbr "SuperRemote relay server" "/opt/superremote/hbbr -k _" 21119
+unit superremote-hbbs "SuperRemote rendezvous server" "/opt/superremote/hbbs -r \${SUPERREMOTE_HOST}:21117 -k _" 21118
 $S systemctl daemon-reload
 $S systemctl enable superremote-hbbr superremote-hbbs >/dev/null 2>&1
 # The rendezvous server first: it makes the key pair the relay reads.
