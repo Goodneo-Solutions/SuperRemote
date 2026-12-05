@@ -43,6 +43,11 @@ permissions from Superroute, audit, post-quantum security, device operations and
   machines of their own client, and an employee can be given access machine by machine; a customer reaches the
   machines of that customer. Superroute decides and lists them; the app shows the list it is given (§4.2).
 
+- **SRM20 — Using one app of a remote machine (settled 2026-12-04: both forms wanted).** Besides the whole
+  desktop, a person can use a single app of a machine, Claude for example. Two forms (§3.1): a terminal session
+  that starts a named command (Claude Code), and a single-app session that shows and controls one application's
+  windows only (the Claude desktop app).
+
 ## 2. What RustDesk gives us (the base)
 
 - Rendezvous (device ID, NAT traversal) and relay servers, self-hostable.
@@ -69,6 +74,19 @@ our changes (a monthly merge of upstream releases, reviewed).
 | SRM13 | Shared sessions: one operator, others watching (a supervisor, the device maker) | Support escalations |
 | SRM14 | Assisted support (later): an assistant reads the screen and the device logs and proposes steps; any action it takes is confirmed by the person first | Faster first-line support |
 | SRM15 | White label: a client may offer SuperRemote under its own brand for its own devices and customers | As Superroute's other white-label apps |
+
+### 3.1 One app of a remote machine (SRM20, proposal for the build)
+
+- **Terminal shortcut.** RustDesk already has terminal sessions. A machine's entry in the device list gets shortcuts,
+  each a name and a command (for example "Claude Code" → `claude`): opening one starts a terminal session and runs
+  the command. No screen is sent. Built with the sign-in and session grants.
+- **Single-app session.** New: only the chosen application's windows are captured (per window or per application:
+  Windows and macOS first, then Linux X11; on Wayland the person at the machine picks the window; not on Android
+  unattended), input is injected only while one of its windows has the focus and the pointer stays inside them, and
+  the device lists the apps it offers and starts the chosen one if it is not running. Built after session grants.
+- **Rights.** A session grant names what it is for: the desktop, a terminal shortcut, or one app. An employee can
+  then be given one app of a machine and nothing else of it. The device enforces it: a grant for an app opens no
+  desktop session.
 
 ## 4. Access: without an account, or through a sign-in provider
 
