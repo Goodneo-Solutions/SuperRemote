@@ -1317,6 +1317,8 @@ impl RendezvousMediator {
             uuid: uuid.into(),
             pk: pk.into(),
             no_register_device: Config::no_register_device(),
+            // SuperRemote: the provider's statement that this device has an owner.
+            provider_binding: crate::provider::state().binding,
             ..Default::default()
         });
         socket.send(&msg_out).await?;

@@ -963,6 +963,8 @@ impl Client {
             force_relay: interface.is_force_relay(),
             socket_addr_v6: ipv6.1.unwrap_or_default(),
             switch_code,
+            // SuperRemote: the server finds a bound device only for whoever holds a grant.
+            provider_grant: crate::provider::peek_grant(&peer),
             // The offer's envelope itself declares its ICE policy (`ice_policy: "all"` under
             // pure ws), telling the controlled side its answer may gather every candidate
             // type despite force_relay instead of requiring TURN.
@@ -1852,6 +1854,7 @@ impl Client {
                 relay_server: relay_server.clone(),
                 secure,
                 switch_code: switch_code.to_owned(),
+                provider_grant: crate::provider::peek_grant(peer),
                 ..Default::default()
             });
             socket.send(&msg_out).await?;
@@ -6248,8 +6251,18 @@ mod live_login {
         lc.initialize(id.clone(), conn_type, None, false, None, None, None, "");
         let ui = Ui { lc: Arc::new(RwLock::new(lc)) };
 
+        // The rendezvous server is shown the grant before the device is.
+        if !grant.is_empty() {
+            crate::provider::set_grant(&id, grant.clone());
+        }
         let ((mut conn, direct, _pk, _kcp, transport), _) =
-            Client::start(&id, &key, "", conn_type, ui.clone()).await.expect("connect");
+            match Client::start(&id, &key, "", conn_type, ui.clone()).await {
+                Ok(started) => started,
+                Err(err) => {
+                    println!("LIVE not connected: {err}");
+                    return;
+                }
+            };
         println!(
             "LIVE connected: transport={transport} direct={direct} secured={} post_quantum={}",
             conn.is_secured(),
@@ -6264,9 +6277,6 @@ mod live_login {
                 let Ok(msg) = Message::parse_from_bytes(&bytes) else { continue };
                 match msg.union {
                     Some(message::Union::Hash(_)) => {
-                        if !grant.is_empty() {
-                            crate::provider::set_grant(&id, grant.clone());
-                        }
                         let login = ui.lc.read().unwrap().create_login_msg(String::new(), String::new(), vec![]);
                         conn.send(&login).await.expect("send login");
                     }

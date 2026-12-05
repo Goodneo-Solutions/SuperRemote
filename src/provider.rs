@@ -55,6 +55,10 @@ pub struct State {
     /// The provider's ML-DSA-65 key for session grants, base64. Empty: no grant is accepted.
     #[serde(default)]
     pub grant_key: String,
+    /// The provider's statement that the device is bound, which it shows the rendezvous server.
+    /// Renewed with every poll.
+    #[serde(default)]
+    pub binding: String,
     /// The code to show while nobody has claimed the device. Not kept across restarts.
     #[serde(skip)]
     pub pairing_code: String,
@@ -93,6 +97,11 @@ fn show(new: &State) {
 fn store(new: State) {
     show(&new);
     let mut state = STATE.write().unwrap();
+    // A device that became bound, or stopped being, shows the rendezvous server so at once: it
+    // registers its key again. A renewed binding goes with the next registration by itself.
+    if state.binding.is_empty() != new.binding.is_empty() {
+        Config::set_key_confirmed(false);
+    }
     if *state != new {
         let pairing_only = State { pairing_code: state.pairing_code.clone(), ..new.clone() } == *state;
         *state = new;
@@ -183,6 +192,15 @@ pub fn set_grant(remote_id: &str, grant: String) {
     GRANTS.lock().unwrap().insert(remote_id.to_owned(), grant);
 }
 
+/// The grant for a device, left where it is: the rendezvous server is shown it before the
+/// device is.
+pub fn peek_grant(remote_id: &str) -> String {
+    if let Some(grant) = GRANTS.lock().unwrap().get(remote_id) {
+        return grant.clone();
+    }
+    config::LocalConfig::get_option(&format!("{LOCAL_OPTION_GRANT_PREFIX}{remote_id}"))
+}
+
 /// The grant for a device, once: a grant opens one session. The interface leaves it in a local
 /// option (it runs in another window, at times another process, than the session).
 pub fn take_grant(remote_id: &str) -> String {
@@ -237,6 +255,7 @@ pub fn apply_answer(old: &State, answer: &str) -> Option<State> {
             new.bound = false;
             new.password_access = false;
             new.device_token.clear();
+            new.binding.clear();
             new.pairing_code = v.get("pairing_code")?.as_str()?.to_owned();
         }
         "active" => {
@@ -246,6 +265,7 @@ pub fn apply_answer(old: &State, answer: &str) -> Option<State> {
             if let Some(token) = v.get("device_token").and_then(|x| x.as_str()) {
                 new.device_token = token.to_owned();
             }
+            new.binding = v.get("binding").and_then(|x| x.as_str()).unwrap_or_default().to_owned();
             // A provider without a grant key says null: grants stop being accepted.
             new.grant_key = v
                 .get("grant_key")
@@ -401,9 +421,10 @@ mod tests {
         let unclaimed = apply_answer(&fresh, r#"{"result":true,"status":"unclaimed","pairing_code":"K7M2QX9D","expires_in":900}"#).unwrap();
         assert_eq!((unclaimed.bound, unclaimed.pairing_code.as_str()), (false, "K7M2QX9D"));
 
-        let active = apply_answer(&unclaimed, r#"{"result":true,"status":"active","device_id":15,"device_token":"tok","password_access_allowed":false,"grant_key":{"alg":"ML-DSA-65","key_id":"k","public_key":"cHVi"}}"#).unwrap();
+        let active = apply_answer(&unclaimed, r#"{"result":true,"status":"active","device_id":15,"device_token":"tok","password_access_allowed":false,"binding":"srb1.a.b","grant_key":{"alg":"ML-DSA-65","key_id":"k","public_key":"cHVi"}}"#).unwrap();
         assert!(active.bound && !active.password_access);
         assert_eq!((active.device_token.as_str(), active.grant_key.as_str(), active.pairing_code.as_str()), ("tok", "cHVi", ""));
+        assert_eq!(active.binding, "srb1.a.b");
 
         // Later answers carry no token: it is kept. The owner turned password access on; the key is gone.
         let later = apply_answer(&active, r#"{"result":true,"status":"active","device_token":null,"password_access_allowed":true,"grant_key":null}"#).unwrap();
@@ -412,7 +433,7 @@ mod tests {
 
         // Unbound by its owner: a new code, the token worth nothing, and a password is taken again.
         let again = apply_answer(&later, r#"{"result":true,"status":"unclaimed","pairing_code":"NEWCODE2"}"#).unwrap();
-        assert!(!again.bound && again.device_token.is_empty());
+        assert!(!again.bound && again.device_token.is_empty() && again.binding.is_empty());
         assert_eq!(ask(&again, "", grant::PURPOSE_DESKTOP), Admission::Password);
 
         // Told nothing: nothing changes.
@@ -447,6 +468,8 @@ mod tests {
     #[test]
     fn a_grant_is_handed_to_one_login() {
         set_grant("987", "srg1.a.b".to_owned());
+        // The rendezvous server is shown it first, without using it up.
+        assert_eq!(peek_grant("987"), "srg1.a.b");
         assert_eq!(take_grant("987"), "srg1.a.b");
         assert_eq!(take_grant("987"), "");
     }
