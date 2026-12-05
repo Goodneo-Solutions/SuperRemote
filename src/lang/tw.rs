@@ -858,5 +858,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Connect by ID", "按 ID 連線"),
         ("Device", "本機"),
         ("rustdesk_network_tip", "在 RustDesk 的公共伺服器上尋找裝置。與 RustDesk 裝置的工作階段不是後量子加密的。"),
+        ("password_encrypted_tip", "密碼經加密後只傳送給這台裝置。"),
     ].iter().cloned().collect();
 }

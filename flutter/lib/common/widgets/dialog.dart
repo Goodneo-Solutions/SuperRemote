@@ -1034,11 +1034,13 @@ _connectDialog(
               maxLines: 3,
               softWrap: true,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 16),
+              style: TextStyle(
+                  fontSize: 13,
+                  color: Theme.of(context).textTheme.bodySmall?.color),
             ),
           ),
           Container(
-            height: 8,
+            height: 10,
           ),
         ],
       );
@@ -1118,10 +1120,23 @@ _connectDialog(
 
     return CustomAlertDialog(
       title: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.password_rounded, color: MyTheme.accent),
-          Text(translate('Password Required')).paddingOnly(left: 10),
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: MyTheme.accent.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(Icons.lock_person_rounded,
+                color: Theme.of(context).colorScheme.primary, size: 24),
+          ),
+          Expanded(
+            child: Text(
+              translate('Password Required'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ).paddingOnly(left: 14),
+          ),
         ],
       ),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -1130,18 +1145,36 @@ _connectDialog(
             ? Offstage()
             : Container(height: 12),
         passwdWidget(),
+        Container(
+          margin: const EdgeInsets.only(top: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFF3DD68C).withOpacity(0.10),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(children: [
+            const Icon(Icons.shield_rounded,
+                size: 16, color: Color(0xFF1FA86A)),
+            Expanded(
+              child: Text(
+                translate('password_encrypted_tip'),
+                style: const TextStyle(fontSize: 12),
+              ).paddingOnly(left: 8),
+            ),
+          ]),
+        ),
       ]),
       actions: [
+        dialogButton(
+          'OK',
+          icon: Icon(Icons.arrow_forward_rounded),
+          onPressed: submit,
+        ),
         dialogButton(
           'Cancel',
           icon: Icon(Icons.close_rounded),
           onPressed: cancel,
           isOutline: true,
-        ),
-        dialogButton(
-          'OK',
-          icon: Icon(Icons.done_rounded),
-          onPressed: submit,
         ),
       ],
       onSubmit: submit,

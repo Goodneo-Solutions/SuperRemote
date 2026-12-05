@@ -336,9 +336,12 @@ class _ToolbarTheme {
   static const double height = 20.0;
   static const double dividerHeight = 12.0;
 
-  static const double buttonSize = 32;
-  static const double buttonHMargin = 2;
-  static const double buttonVMargin = 6;
+  static const double buttonSize = 34;
+  static const double buttonHMargin = 0;
+  static const double buttonVMargin = 3;
+  static const double railWidth = 50;
+  static const Color railColor = Color(0xF0161A22);
+  static const Color railBorder = Color(0x26FFFFFF);
   static const double iconRadius = 10;
   static const double elevation = 3;
 
@@ -388,6 +391,85 @@ class _ToolbarTheme {
 }
 
 typedef DismissFunc = void Function();
+
+/// SuperRemote: the rail's icons, one set (Material rounded), by what a button stood for.
+const Map<String, IconData> _railIcons = {
+  'assets/pinned.svg': Icons.push_pin_rounded,
+  'assets/unpinned.svg': Icons.push_pin_outlined,
+  'assets/actions_mobile.svg': Icons.smartphone_rounded,
+  'assets/actions.svg': Icons.bolt_rounded,
+  'assets/display.svg': Icons.tune_rounded,
+  'assets/keyboard_mouse.svg': Icons.keyboard_alt_outlined,
+  'assets/chat.svg': Icons.forum_outlined,
+  'assets/message_24dp_5F6368.svg': Icons.chat_bubble_outline_rounded,
+  'assets/voice_call.svg': Icons.call_rounded,
+  'assets/call_wait.svg': Icons.phone_in_talk_rounded,
+  'assets/call_end.svg': Icons.call_end_rounded,
+  'assets/rec.svg': Icons.radio_button_checked_rounded,
+  'assets/close.svg': Icons.power_settings_new_rounded,
+  'assets/display_switcher.svg': Icons.desktop_windows_outlined,
+};
+
+/// One button's face on the rail. The colour a caller gives says what state it is in.
+Widget _railFace(
+    {String? asset, Widget? icon, required Color color, required bool hover}) {
+  final red = color == _ToolbarTheme.redColor;
+  final inactive = color == _ToolbarTheme.inactiveColor;
+  final fg = red
+      ? const Color(0xFFFF6B6B)
+      : inactive
+          ? const Color(0x80FFFFFF)
+          : Colors.white;
+  final bg = red
+      ? Color(hover ? 0x55FF5252 : 0x2EFF5252)
+      : Color(hover ? 0x2EFFFFFF : 0x00FFFFFF);
+  return Container(
+    width: _ToolbarTheme.buttonSize,
+    height: _ToolbarTheme.buttonSize,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(_ToolbarTheme.iconRadius),
+      color: bg,
+    ),
+    child: IconTheme(
+      data: IconThemeData(color: fg, size: 20),
+      child: icon ??
+          Icon(_railIcons[asset] ?? Icons.more_horiz_rounded),
+    ),
+  );
+}
+
+/// Whether the session is encrypted, post-quantum, and direct or relayed.
+class _RailSecurity extends StatelessWidget {
+  final String id;
+  const _RailSecurity({Key? key, required this.id}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final t = ConnectionTypeState.find(id);
+      final secure = t.secure.value == ConnectionType.strSecure;
+      final direct = t.direct.value == ConnectionType.strDirect;
+      final lines = [
+        translate(secure ? 'Secure Connection' : 'Insecure Connection'),
+        if (t.postQuantum.isTrue) translate('Post-quantum key exchange'),
+        translate(direct ? 'Direct Connection' : 'Relayed Connection'),
+      ];
+      return Tooltip(
+        message: lines.join('\n'),
+        child: SizedBox(
+          width: _ToolbarTheme.buttonSize,
+          height: _ToolbarTheme.buttonSize,
+          child: Icon(
+            secure ? Icons.lock_rounded : Icons.lock_open_rounded,
+            size: 18,
+            color: secure ? const Color(0xFF3DD68C) : MyTheme.attention,
+          ),
+        ),
+      );
+    });
+  }
+}
 
 class RemoteMenuEntry {
   static MenuEntryButton<String> insertLock(
@@ -694,8 +776,9 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       if (hide.value) {
         return const SizedBox.shrink();
       }
-      final edge = _edge.value;
-      final isHorizontal = _isHorizontalEdge(edge);
+      // SuperRemote: the session menu is a rail on the left of the picture.
+      const edge = _ToolbarEdge.left;
+      const isHorizontal = false;
 
       // Measure the live toolbar after every layout so the preview ghost can
       // match its actual footprint (collapsed handle vs expanded toolbar).
@@ -709,12 +792,12 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       });
 
       final toolbar = Align(
-        alignment: _alignmentForEdge(edge, _fraction.value),
+        alignment: Alignment.centerLeft,
         child: KeyedSubtree(
           key: _toolbarKey,
           child: collapse.isFalse
               ? _buildToolbar(context, edge, isHorizontal)
-              : _buildDraggableCollapse(context, edge, isHorizontal),
+              : _buildRailTab(context),
         ),
       );
 
@@ -800,11 +883,33 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     });
   }
 
+  /// The rail collapsed: a tab on the left edge that brings it back.
+  Widget _buildRailTab(BuildContext context) {
+    return Tooltip(
+      message: translate('Show Toolbar'),
+      child: InkWell(
+        onTap: () => widget.state.switchCollapse(widget.ffi.sessionId),
+        child: Container(
+          width: 16,
+          height: 64,
+          decoration: BoxDecoration(
+            color: _ToolbarTheme.railColor,
+            borderRadius:
+                const BorderRadius.horizontal(right: Radius.circular(10)),
+            border: Border.all(color: _ToolbarTheme.railBorder),
+          ),
+          child: const Icon(Icons.chevron_right_rounded,
+              size: 16, color: Colors.white),
+        ),
+      ),
+    );
+  }
+
   Widget _buildToolbar(
       BuildContext context, _ToolbarEdge edge, bool isHorizontal) {
-    final List<Widget> toolbarItems = [];
-    toolbarItems.add(_PinMenu(state: widget.state));
-    toolbarItems.add(Obx(() {
+    if (_dragging.isFalse) triggerAutoHide();
+    final List<Widget> sessionItems = [];
+    sessionItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
       if ((privacyModeState.isEmpty ||
               allowDisplaySwitchInPrivacyMode(pi, privacyModeState.value)) &&
@@ -815,11 +920,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         return const Offstage();
       }
     }));
-    if (!isWebDesktop) {
-      toolbarItems.add(_MobileActionMenu(ffi: widget.ffi));
-    }
-
-    toolbarItems.add(Obx(() {
+    sessionItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
       if ((privacyModeState.isEmpty ||
               allowDisplaySwitchInPrivacyMode(pi, privacyModeState.value)) &&
@@ -827,16 +928,13 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         return _MonitorMenu(
             id: widget.id,
             ffi: widget.ffi,
-            edge: edge,
+            edge: _ToolbarEdge.top,
             setRemoteState: widget.setRemoteState);
       } else {
         return Offstage();
       }
     }));
-
-    toolbarItems
-        .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
-    toolbarItems.add(_DisplayMenu(
+    sessionItems.add(_DisplayMenu(
       id: widget.id,
       ffi: widget.ffi,
       state: widget.state,
@@ -844,62 +942,89 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     ));
     // Do not show keyboard for camera connection type.
     if (widget.ffi.connType == ConnType.defaultConn) {
-      toolbarItems.add(_KeyboardMenu(id: widget.id, ffi: widget.ffi));
+      sessionItems.add(_KeyboardMenu(id: widget.id, ffi: widget.ffi));
     }
-    toolbarItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));
+    sessionItems
+        .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
+    if (!isWebDesktop) {
+      sessionItems.add(_MobileActionMenu(ffi: widget.ffi));
+    }
+    sessionItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));
     if (!isWeb) {
-      toolbarItems.add(_VoiceCallMenu(id: widget.id, ffi: widget.ffi));
+      sessionItems.add(_VoiceCallMenu(id: widget.id, ffi: widget.ffi));
     }
-    if (!isWeb) toolbarItems.add(_RecordMenu());
-    toolbarItems.add(_CloseMenu(id: widget.id, ffi: widget.ffi));
-    final toolbarBorderRadius = BorderRadius.all(Radius.circular(4.0));
-    // innerAxis: how the toolbar icons themselves flow.
-    // outerAxis: how the toolbar block and the handle stack against each other
-    // (perpendicular to the dock edge, so the handle hangs off the interior face).
-    final innerAxis = isHorizontal ? Axis.horizontal : Axis.vertical;
-    final outerAxis = isHorizontal ? Axis.vertical : Axis.horizontal;
-    final spacer = isHorizontal
-        ? SizedBox(width: _ToolbarTheme.buttonHMargin * 2)
-        : SizedBox(height: _ToolbarTheme.buttonHMargin * 2);
-    final toolbarMaterial = Material(
-      elevation: _ToolbarTheme.elevation,
-      shadowColor: MyTheme.color(context).shadow,
-      borderRadius: toolbarBorderRadius,
-      color: Theme.of(context)
-          .menuBarTheme
-          .style
-          ?.backgroundColor
-          ?.resolve(MaterialState.values.toSet()),
-      child: SingleChildScrollView(
-        scrollDirection: innerAxis,
-        child: Theme(
-          data: themeData(),
-          child: _ToolbarTheme.borderWrapper(
-              context,
-              Flex(
-                direction: innerAxis,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  spacer,
-                  ...toolbarItems,
-                  spacer,
-                ],
+    if (!isWeb) sessionItems.add(_RecordMenu());
+
+    final isFullscreen = stateGlobal.fullscreen;
+    final windowItems = <Widget>[
+      Obx(() => _IconMenuButton(
+            icon: Icon(isFullscreen.isTrue
+                ? Icons.fullscreen_exit_rounded
+                : Icons.fullscreen_rounded),
+            tooltip: isFullscreen.isTrue ? 'Exit Fullscreen' : 'Fullscreen',
+            color: _ToolbarTheme.blueColor,
+            hoverColor: _ToolbarTheme.hoverBlueColor,
+            onPressed: () => _setFullscreen(!isFullscreen.value),
+          )),
+      if (!isMacOS && !isWebDesktop)
+        Obx(() => Offstage(
+              offstage: isFullscreen.isFalse,
+              child: _IconMenuButton(
+                icon: const Icon(Icons.minimize_rounded),
+                tooltip: 'Minimize',
+                color: _ToolbarTheme.blueColor,
+                hoverColor: _ToolbarTheme.hoverBlueColor,
+                onPressed: _minimize,
               ),
-              toolbarBorderRadius),
+            )),
+      _PinMenu(state: widget.state),
+      _IconMenuButton(
+        icon: const Icon(Icons.chevron_left_rounded),
+        tooltip: 'Hide Toolbar',
+        color: _ToolbarTheme.blueColor,
+        hoverColor: _ToolbarTheme.hoverBlueColor,
+        onPressed: () => widget.state.switchCollapse(widget.ffi.sessionId),
+      ),
+    ];
+
+    Widget divider() => Container(
+          width: 22,
+          height: 1,
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          color: _ToolbarTheme.railBorder,
+        );
+
+    return Container(
+      width: _ToolbarTheme.railWidth,
+      margin: const EdgeInsets.only(left: 8, top: 8, bottom: 8),
+      decoration: BoxDecoration(
+        color: _ToolbarTheme.railColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _ToolbarTheme.railBorder),
+        boxShadow: const [
+          BoxShadow(color: Color(0x55000000), blurRadius: 16, offset: Offset(0, 4))
+        ],
+      ),
+      child: Theme(
+        data: themeData(),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _RailSecurity(id: widget.id),
+                divider(),
+                ...sessionItems,
+                divider(),
+                ...windowItems,
+                divider(),
+                _CloseMenu(id: widget.id, ffi: widget.ffi),
+              ],
+            ),
+          ),
         ),
       ),
-    );
-    final handle = _buildDraggableCollapse(context, edge, isHorizontal);
-    // The handle hangs off the interior face of the toolbar (away from the
-    // docked edge), centered along that face by the Flex's default cross-axis
-    // alignment, so the icons themselves sit flush against the docked edge.
-    final children = (edge == _ToolbarEdge.top || edge == _ToolbarEdge.left)
-        ? [toolbarMaterial, handle]
-        : [handle, toolbarMaterial];
-    return Flex(
-      direction: outerAxis,
-      mainAxisSize: MainAxisSize.min,
-      children: children,
     );
   }
 
@@ -927,7 +1052,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         shape: MaterialStatePropertyAll(BeveledRectangleBorder()),
       ).copyWith(
               backgroundColor:
-                  Theme.of(context).menuBarTheme.style?.backgroundColor)),
+                  const MaterialStatePropertyAll(Colors.transparent))),
     );
   }
 }
@@ -1026,31 +1151,21 @@ class _MainMonitorSwitchButton extends StatelessWidget {
         color: _ToolbarTheme.blueColor,
         hoverColor: _ToolbarTheme.hoverBlueColor,
         onPressed: cycle.next,
-        icon: SizedBox(
-          width: _ToolbarTheme.buttonSize,
-          height: _ToolbarTheme.buttonSize,
-          child: Stack(
-            alignment: const Alignment(0, -0.125),
-            children: [
-              SvgPicture.asset(
-                'assets/display_switcher.svg',
-                colorFilter:
-                    const ColorFilter.mode(Colors.white, BlendMode.srcIn),
-                width: _ToolbarTheme.buttonSize,
-                height: _ToolbarTheme.buttonSize,
+        icon: Stack(
+          alignment: const Alignment(0, -0.2),
+          children: [
+            const Icon(Icons.desktop_windows_outlined, size: 22),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 9,
+                height: 1,
+                fontWeight: FontWeight.bold,
               ),
-              Text(
-                label,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.black,
-                  fontSize: 11,
-                  height: 1,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
     });
@@ -1090,14 +1205,10 @@ class _MonitorMenu extends StatelessWidget {
   }
 
   Widget buildMonitorMenu(BuildContext context) {
-    final width = SimpleWrapper<double>(0);
-    final monitorsIcon =
-        globalMonitorsWidget(width, Colors.white, Colors.black38);
     return _IconSubmenuButton(
         tooltip: 'Select Monitor',
-        icon: monitorsIcon,
+        icon: const Icon(Icons.monitor_rounded),
         ffi: ffi,
-        width: width.value,
         color: _ToolbarTheme.blueColor,
         hoverColor: _ToolbarTheme.hoverBlueColor,
         menuStyle: MenuStyle(
@@ -1107,7 +1218,9 @@ class _MonitorMenu extends StatelessWidget {
   }
 
   Widget buildMultiMonitorMenu(BuildContext context) {
-    return Row(children: buildMonitorList(context, true));
+    return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: buildMonitorList(context, true));
   }
 
   Widget buildMonitorSubmenuWidget(BuildContext context) {
@@ -3057,13 +3170,6 @@ class _IconMenuButtonState extends State<_IconMenuButton> {
   @override
   Widget build(BuildContext context) {
     assert(widget.assetName != null || widget.icon != null);
-    final icon = widget.icon ??
-        SvgPicture.asset(
-          widget.assetName!,
-          colorFilter: ColorFilter.mode(Colors.white, BlendMode.srcIn),
-          width: _ToolbarTheme.buttonSize,
-          height: _ToolbarTheme.buttonSize,
-        );
     var button = SizedBox(
       width: widget.width ?? _ToolbarTheme.buttonSize,
       height: _ToolbarTheme.buttonSize,
@@ -3078,15 +3184,11 @@ class _IconMenuButtonState extends State<_IconMenuButton> {
           onPressed: widget.onPressed,
           child: Tooltip(
             message: translate(widget.tooltip),
-            child: Material(
-                type: MaterialType.transparency,
-                child: Ink(
-                    decoration: BoxDecoration(
-                      borderRadius:
-                          BorderRadius.circular(_ToolbarTheme.iconRadius),
-                      color: hover ? widget.hoverColor : widget.color,
-                    ),
-                    child: icon)),
+            child: _railFace(
+                asset: widget.assetName,
+                icon: widget.icon,
+                color: widget.color,
+                hover: hover),
           )),
     ).marginSymmetric(
         horizontal: widget.hMargin ?? _ToolbarTheme.buttonHMargin,
@@ -3142,13 +3244,6 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
   @override
   Widget build(BuildContext context) {
     assert(widget.svg != null || widget.icon != null);
-    final icon = widget.icon ??
-        SvgPicture.asset(
-          widget.svg!,
-          colorFilter: ColorFilter.mode(Colors.white, BlendMode.srcIn),
-          width: _ToolbarTheme.buttonSize,
-          height: _ToolbarTheme.buttonSize,
-        );
     final button = SizedBox(
         width: widget.width ?? _ToolbarTheme.buttonSize,
         height: _ToolbarTheme.buttonSize,
@@ -3156,20 +3251,19 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
             menuStyle:
                 widget.menuStyle ?? _ToolbarTheme.defaultMenuStyle(context),
             style: _ToolbarTheme.defaultMenuButtonStyle,
+            // The panel opens beside the rail, level with its button.
+            alignmentOffset: const Offset(
+                _ToolbarTheme.buttonSize + 12, -_ToolbarTheme.buttonSize),
             onHover: (value) => setState(() {
                   hover = value;
                 }),
             child: Tooltip(
                 message: translate(widget.tooltip),
-                child: Material(
-                    type: MaterialType.transparency,
-                    child: Ink(
-                        decoration: BoxDecoration(
-                          borderRadius:
-                              BorderRadius.circular(_ToolbarTheme.iconRadius),
-                          color: hover ? widget.hoverColor : widget.color,
-                        ),
-                        child: icon))),
+                child: _railFace(
+                    asset: widget.svg,
+                    icon: widget.icon,
+                    color: widget.color,
+                    hover: hover)),
             menuChildren: widget
                 .menuChildrenGetter(this)
                 .map((e) => _buildPointerTrackWidget(e, widget.ffi))
