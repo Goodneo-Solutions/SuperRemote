@@ -1184,6 +1184,11 @@ impl Config {
         }
     }
 
+    /// An ID made from a hardware address has at least seven digits on a real network card.
+    fn is_usable_auto_id(id: u32) -> bool {
+        id >= 1_000_000
+    }
+
     fn get_auto_id() -> Option<String> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
@@ -1202,6 +1207,12 @@ impl Config {
                     id = (id << 8) | (*x as u32);
                 }
                 id &= 0x1FFFFFFF;
+                // SuperRemote: the first interface is not always a network card. A virtual one
+                // gives an address whose last bytes are zero, and with it the ID 0 (or a few
+                // digits) on every such machine. Such an ID is not used: a random one is.
+                if !Self::is_usable_auto_id(id) {
+                    id = rand::thread_rng().gen_range(100_000_000..1_000_000_000);
+                }
                 log::info!("Generated id {}", id);
                 Some(id.to_string())
             } else {
@@ -1340,7 +1351,9 @@ impl Config {
 
     pub fn get_id() -> String {
         let mut id = CONFIG.read().unwrap().id.clone();
-        if id.is_empty() {
+        // SuperRemote: an ID kept from before `is_usable_auto_id` is made again.
+        let unusable = id.parse::<u32>().map_or(false, |n| !Self::is_usable_auto_id(n));
+        if id.is_empty() || unusable {
             if let Some(tmp) = Config::gen_id() {
                 id = tmp;
                 Config::set_id(&id);
@@ -3777,5 +3790,21 @@ mod tests {
         let non_service_root = Config::ipc_path_for_uid(ROOT_UID, "");
         let non_service_user = Config::ipc_path_for_uid(USER_UID, "");
         assert_ne!(non_service_root, non_service_user);
+    }
+}
+
+#[cfg(test)]
+mod superremote_id_tests {
+    use super::Config;
+
+    #[test]
+    fn an_id_from_a_hardware_address_without_digits_is_not_used() {
+        // What a virtual interface gives: zero, or a handful of digits shared by every such machine.
+        for id in [0u32, 1, 4660, 999_999] {
+            assert!(!Config::is_usable_auto_id(id), "{id}");
+        }
+        for id in [1_000_000u32, 123_456_789, 0x1FFF_FFFF] {
+            assert!(Config::is_usable_auto_id(id), "{id}");
+        }
     }
 }
