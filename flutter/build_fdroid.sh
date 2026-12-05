@@ -38,12 +38,6 @@ prepare_flutter() {
 	git restore .
 	git checkout "${VERSION}"
 
-	# Patch flutter
-
-	if dpkg --compare-versions "${VERSION}" ge "3.24.4" && dpkg --compare-versions "${VERSION}" lt "3.44.0"; then
-		git apply "${ROOTDIR}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
-	fi
-
 	flutter config --no-analytics
 
 	popd # ${FLUTTER_DIR}

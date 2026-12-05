@@ -1,7 +1,8 @@
 @TestOn('browser')
 
 import 'dart:async';
-import 'dart:js' as js;
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/remote_input.dart';
@@ -38,15 +39,14 @@ class _Cursor extends CursorModel {
 void main() {
   setUp(() {
     isSpecialHoldDragActive = false;
-    js.context['isMobile'] = js.allowInterop(() => true);
-    js.context['getByName'] =
-        js.allowInterop((String name, [String? key]) => '');
-    js.context['setByName'] = js.allowInterop((String name, dynamic value) {});
+    globalContext['isMobile'] = (() => true).toJS;
+    globalContext['getByName'] = ((String name, [String? key]) => '').toJS;
+    globalContext['setByName'] = ((String name, JSAny? value) {}).toJS;
   });
   tearDown(() {
     isSpecialHoldDragActive = false;
     for (final name in ['isMobile', 'getByName', 'setByName']) {
-      js.context.deleteProperty(name);
+      globalContext.delete(name.toJS);
     }
   });
 
