@@ -388,8 +388,18 @@ programs:
   (`flutter/lib/common/about_info.dart`). The app's bundle version is 0.1.0.
 - 2026-12-04 — The server's base: RustDesk's open-source rendezvous and relay server vendored with its history
   under `server/` and built against this repository's `libs/hbb_common`. Unchanged in what it does so far.
-- Next: the SuperRemote server (§7.1); until it exists a build still names RustDesk's public server as its default,
-  which must be gone before any release. ML-DSA-65 identities (SRM7).
+- 2026-12-04 — The SuperRemote server (§7.1), first part: `server/src/provider.rs`. Told one provider's key
+  (`SUPERREMOTE_PROVIDER_KEY`), it takes the binding a device shows when it registers (`srb1`, checked for that ID
+  and key, kept in memory until it expires), tells nobody where a bound device is without a grant for it (the
+  answer is the one for an ID that does not exist), relays to a bound device only with a grant, and names no
+  relay for — and passes no relay answer of — a device that belongs to nobody. Without the key it is RustDesk's
+  server. The device shows its binding (`RegisterPk.provider_binding`), the controller its grant
+  (`PunchHoleRequest.provider_grant`, `RequestRelay.provider_grant`). Run for real on one Mac with the built app:
+  asked without a grant the server answered "ID does not exist", asked with one the session opened. Not built: the
+  server reporting sessions to the provider, WebSocket and sQRTC paths through it checked, the relay rule tried
+  between two networks, any deployment.
+- Next: the default server of a build is still RustDesk's public one and must be ours before any release; the
+  server's session reports; ML-DSA-65 identities (SRM7); the session window, settings and dialogs laid out anew.
 
 Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.
 
