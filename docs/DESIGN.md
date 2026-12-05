@@ -446,7 +446,10 @@ programs:
   kept by name, and "connect by ID" has the choice SuperRemote | RustDesk: with RustDesk the device is looked for
   as `<id>@rustdesk` on RustDesk's server, as RustDesk's own client would, without the key exchange and the grant
   that SuperRemote's server has. The choice is the connection's: this machine stays registered on its own server.
-- Next: the server deployed and its key in `RS_PUB_KEY`; ML-DSA-65 identities (SRM7); the session window, settings
+- 2026-12-04 — The server is deployed (tag `0.1.0`, `remote.srsr.ca`, TCP 21115–21117) and its public key is in
+  `RS_PUB_KEY`. Asked from outside with a clean profile: an unknown ID is answered "ID does not exist" under the
+  key exchange, and a client naming the server by another key is refused at the exchange.
+- Next: ML-DSA-65 identities (SRM7); the session window, settings
   and dialogs laid out anew.
 
 Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.

@@ -118,9 +118,8 @@ const CHARS: &[char] = &[
 // SuperRemote: the app's own public server. A device registers here and is found here unless
 // its settings name another server.
 pub const RENDEZVOUS_SERVERS: &[&str] = &["remote.srsr.ca"];
-// The public key of that server. Empty until the server is deployed: a build with an empty key
-// reaches nothing through the default server, and never falls back to going without a key.
-pub const RS_PUB_KEY: &str = "";
+// The public key of that server. The server serves only clients that name it by this key.
+pub const RS_PUB_KEY: &str = "BR8cziRvK8TczxdGZPQiotZp8hF4ESzLUlMo0wO7X7o=";
 
 // RustDesk's public server and its key. Not where SuperRemote registers: where a person looks
 // for a RustDesk device (SRM16: a SuperRemote controller may connect to RustDesk devices).
