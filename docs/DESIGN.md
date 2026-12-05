@@ -179,6 +179,29 @@ sign-in finished by a person, a session with a real RustDesk device (the token a
 password taken), two-factor codes on the device (the session ends with the device's words), and no page of
 Superroute's offers any of it yet.
 
+### 3.2b A device opened with its ID and password from the browser (built 2026-12-05 on branch `ml-dsa-identity`)
+
+Product owner, 2026-12-05: the browser opens devices with ID and password on both networks ("我希望浏览器也可以用
+id和密码连接superremote和rustdesk"), and took the two changes of the server's rules proposed for it. A browser
+reaches a device through the relay only, and until now the hosted server relayed only with a grant.
+
+- **A device whose owner lets the password in.** The provider's binding may say so (`pw: true`). For such a
+  device the server finds and relays as a server without a provider does: no grant is asked for. The owner's
+  switch is the provider's (off until the owner turns it on); a binding that says nothing keeps the grant rule.
+- **A device that belongs to nobody.** It is still found by anyone and connects directly. The relay carries a
+  session to it for a controller that shows the provider's **relay ticket** for that ID (`srt1.…`, signed as a
+  grant is under the line "superremote-relay-ticket-v1", valid a few minutes): the provider gives one to
+  someone signed in with it. The ticket opens nothing on the device, which admits by its password or the person
+  at it; it keeps the relay from carrying the sessions of people nobody knows. The device's relay answer is
+  passed on for 30 seconds after a ticket was shown.
+- **The browser.** `{ byPassword: true, ticket, password }` on a session (`WebController.byPassword`): the
+  exchanges with the servers and the device are the post-quantum ones, as with a grant; the password is sent
+  hashed with the device's challenge and asked for again when wrong; with none, the person at the device is
+  asked. A session that holds a grant never turns to a password.
+
+Tested in the server's and the browser core's own tests. Not run: a server deployed with these rules, and a
+session with a real device.
+
 ## 4. Access: without an account, or through a sign-in provider
 
 ### 4.1 Without signing in (SRM4)

@@ -241,6 +241,42 @@ impl WebController {
         .map_err(|e| JsValue::from_str(&e))
     }
 
+    /// A controller for a device on SuperRemote's network opened with its password, not a
+    /// grant: `ticket` is the provider's relay ticket for a device that belongs to nobody, or
+    /// empty; `password` the device's (empty asks the person at the device). The exchanges with
+    /// the servers and the device are the post-quantum ones, as with a grant.
+    #[wasm_bindgen(js_name = byPassword)]
+    pub fn by_password(
+        server_key: String,
+        device_id: String,
+        ticket: String,
+        password: String,
+        my_name: String,
+        desktop: bool,
+        decoding: u32,
+    ) -> Result<WebController, JsValue> {
+        if ticket.starts_with("srg1.") {
+            return Err(JsValue::from_str("a grant opens a session by itself"));
+        }
+        Controller::new(Config {
+            server_key,
+            device_id,
+            grant: ticket,
+            my_name,
+            kind: if desktop { Kind::Desktop } else { Kind::Terminal },
+            decoding: Decoding {
+                vp9: decoding & 1 != 0,
+                av1: decoding & 2 != 0,
+                vp8: decoding & 4 != 0,
+                h264: decoding & 8 != 0,
+            },
+            password,
+            ..Default::default()
+        })
+        .map(WebController)
+        .map_err(|e| JsValue::from_str(&e))
+    }
+
     /// The rendezvous socket opened: what to say first, if this network's server waits for it.
     #[wasm_bindgen(js_name = rendezvousOpen)]
     pub fn rendezvous_open(&mut self) -> Vec<u8> {

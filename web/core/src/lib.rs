@@ -211,7 +211,10 @@ pub struct Config {
     /// The server's public key, base64, as the application has it built in.
     pub server_key: String,
     pub device_id: String,
-    /// The provider's grant for this person and device.
+    /// SuperRemote's network: the provider's grant for this person and device (`srg1.…`), which
+    /// admits the controller; or, for a session by the device's password, the provider's relay
+    /// ticket (`srt1.…`) for a device that belongs to nobody, or nothing. The server reads it;
+    /// the device is shown it only if it is a grant.
     pub grant: String,
     /// Shown on the device as who is connected.
     pub my_name: String,
@@ -221,7 +224,8 @@ pub struct Config {
     pub network: Network,
     /// RustDesk's network: the token of the signed-in RustDesk account.
     pub token: String,
-    /// RustDesk's network: the device's password. Empty asks the person at the device.
+    /// A session by the device's password (RustDesk's network, or SuperRemote's without a
+    /// grant): the password. Empty asks the person at the device.
     pub password: String,
 }
 
@@ -350,6 +354,12 @@ impl Controller {
     }
 
     /// The version told to servers and devices.
+    /// Whether the device admits by its password or the person at it: on RustDesk's network
+    /// always, on SuperRemote's when the page holds no grant.
+    fn by_password(&self) -> bool {
+        self.rustdesk() || !self.config.grant.starts_with("srg1.")
+    }
+
     fn version(&self) -> String {
         if self.rustdesk() {
             RUSTDESK_PROTOCOL_VERSION.to_owned()
@@ -625,9 +635,9 @@ impl Controller {
     }
 
 
-    /// The login, after the device's challenge. On SuperRemote's network the grant is what
-    /// admits this controller and no password is sent; on RustDesk's the device's password is,
-    /// hashed with the challenge, or none, which asks the person at the device.
+    /// The login, after the device's challenge. With a grant, on SuperRemote's network, the grant
+    /// is what admits this controller and no password is sent; otherwise the device's password
+    /// is, hashed with the challenge, or none, which asks the person at the device.
     fn login_request(&mut self) -> Vec<Action> {
         let mut lr = LoginRequest {
             username: self.config.device_id.clone(),
@@ -638,7 +648,7 @@ impl Controller {
             version: self.version(),
             ..Default::default()
         };
-        if self.rustdesk() {
+        if self.by_password() {
             if let (Some((salt, challenge)), false) =
                 (self.challenge.as_ref(), self.config.password.is_empty())
             {
@@ -681,7 +691,7 @@ impl Controller {
 
     /// Another try at the device's password, after [`Action::PasswordWanted`].
     pub fn login(&mut self, password: &str) -> Vec<Action> {
-        if !self.rustdesk() || !matches!(self.stage, Stage::LoggingIn) || self.challenge.is_none()
+        if !self.by_password() || !matches!(self.stage, Stage::LoggingIn) || self.challenge.is_none()
         {
             return Vec::new();
         }
@@ -718,7 +728,7 @@ impl Controller {
                 self.login_request()
             }
             message::Union::LoginResponse(lr)
-                if self.rustdesk() && lr.has_error() && wants_password(lr.error()) =>
+                if self.by_password() && lr.has_error() && wants_password(lr.error()) =>
             {
                 // The device keeps the connection for another try.
                 vec![Action::PasswordWanted(lr.error().to_owned())]

@@ -5,9 +5,11 @@
 //!
 //! * a device shows the provider's **binding** when it registers: it is bound to an owner;
 //! * nobody finds a bound device, or is relayed to it, without a **grant** of the provider for
-//!   that device and its key;
+//!   that device and its key — unless the binding says the owner lets the device be opened
+//!   with its ID and password: then it is found and relayed as a device of RustDesk's is;
 //! * a device that shows no binding belongs to nobody: it is found as RustDesk's devices are,
-//!   and connects directly only — the relay is for devices with an owner (SRP15).
+//!   and connects directly — the relay carries a session to it only for a controller that
+//!   shows the provider's **relay ticket** for it (someone signed in with the provider).
 //!
 //! The device checks the grant again itself. Without a provider key the server is RustDesk's.
 
@@ -56,23 +58,28 @@ fn now() -> i64 {
 /// Until when a registering device is bound: the expiry of a valid binding for this ID and
 /// this public key, or 0.
 pub fn bound_until(provider_key: Option<&[u8]>, binding: &str, id: &str, pk: &[u8], now: i64) -> i64 {
+    bound(provider_key, binding, id, pk, now).0
+}
+
+/// As [`bound_until`], with whether the binding lets the device be opened with ID and password.
+pub fn bound(provider_key: Option<&[u8]>, binding: &str, id: &str, pk: &[u8], now: i64) -> (i64, bool) {
     let Some(provider_key) = provider_key else {
-        return 0;
+        return (0, false);
     };
     if binding.is_empty() {
-        return 0;
+        return (0, false);
     }
     match grant::verify_binding(binding, provider_key, now) {
         Ok(b) if b.remote_id == id && b.device_key == base64::encode(pk, Variant::Original) => {
-            b.expires_at
+            (b.expires_at, b.password_access)
         }
         Ok(_) => {
             log::warn!("binding shown by {} is for another device or key", id);
-            0
+            (0, false)
         }
         Err(err) => {
             log::warn!("binding shown by {}: {}", id, err);
-            0
+            (0, false)
         }
     }
 }
@@ -100,8 +107,8 @@ pub fn may_reach(
     )
 }
 
-/// Whether the relay carries a session to a device: only to a bound device, and then only
-/// with a grant.
+/// Whether the relay carries a session to a device: to a bound device with a grant, to a
+/// device that belongs to nobody with a relay ticket for it.
 pub fn may_relay(
     provider_key: Option<&[u8]>,
     bound_until: i64,
@@ -112,14 +119,34 @@ pub fn may_relay(
 ) -> bool {
     match provider_key {
         None => true,
-        Some(_) if bound_until <= now => false,
+        Some(key) if bound_until <= now => ticketed(key, grant, id, now),
         Some(_) => may_reach(provider_key, bound_until, grant, id, pk, now),
     }
 }
 
-/// Whether a bound-or-not device may answer a relay at all (its own side of the pairing).
-pub fn relays_at_all(provider_key: Option<&[u8]>, bound_until: i64, now: i64) -> bool {
-    provider_key.is_none() || bound_until > now
+/// Whether the text is the provider's relay ticket for this device.
+fn ticketed(provider_key: &[u8], ticket: &str, id: &str, now: i64) -> bool {
+    matches!(grant::verify_ticket(ticket, provider_key, now), Ok(t) if t.remote_id == id)
+}
+
+/// A device the owner lets be opened with ID and password is, for finding and relaying, a
+/// device of a server without a provider: the rules above are asked without a provider key.
+pub fn key_for<'a>(provider_key: Option<&'a [u8]>, bound_until: i64, password_access: bool, now: i64) -> Option<&'a [u8]> {
+    if bound_until > now && password_access {
+        None
+    } else {
+        provider_key
+    }
+}
+
+/// For how long the relay answer of a device that belongs to nobody is passed on after a
+/// controller showed a ticket for it.
+pub const TICKETED_SECS: i64 = 30;
+
+/// Whether a device may answer a relay at all (its own side of the pairing): a bound one, or
+/// one a ticket was just shown for.
+pub fn relays_at_all(provider_key: Option<&[u8]>, bound_until: i64, ticketed_until: i64, now: i64) -> bool {
+    provider_key.is_none() || bound_until > now || ticketed_until >= now
 }
 
 // --- what the server tells the provider ---
@@ -202,20 +229,32 @@ pub fn report(bound_until: i64, grant_text: &str, remote_id: &str, path: Path) {
     });
 }
 
-pub fn reach_now(bound_until: i64, grant: &str, id: &str, pk: &[u8]) -> bool {
-    may_reach(key().as_deref(), bound_until, grant, id, pk, now())
+pub fn reach_now(bound_until: i64, password_access: bool, grant: &str, id: &str, pk: &[u8]) -> bool {
+    let key = key();
+    may_reach(key_for(key.as_deref(), bound_until, password_access, now()), bound_until, grant, id, pk, now())
 }
 
-pub fn relay_now(bound_until: i64, grant: &str, id: &str, pk: &[u8]) -> bool {
-    may_relay(key().as_deref(), bound_until, grant, id, pk, now())
+pub fn relay_now(bound_until: i64, password_access: bool, grant: &str, id: &str, pk: &[u8]) -> bool {
+    let key = key();
+    may_relay(key_for(key.as_deref(), bound_until, password_access, now()), bound_until, grant, id, pk, now())
 }
 
-pub fn relays_at_all_now(bound_until: i64) -> bool {
-    relays_at_all(key().as_deref(), bound_until, now())
+/// Until when the relay answer of a device that belongs to nobody is passed on: set when a
+/// controller is let through to it with a ticket. 0 for any other device.
+pub fn ticketed_until_now(bound_until: i64) -> i64 {
+    if key().is_some() && bound_until <= now() {
+        now() + TICKETED_SECS
+    } else {
+        0
+    }
 }
 
-pub fn bound_until_now(binding: &str, id: &str, pk: &[u8]) -> i64 {
-    bound_until(key().as_deref(), binding, id, pk, now())
+pub fn relays_at_all_now(bound_until: i64, ticketed_until: i64) -> bool {
+    relays_at_all(key().as_deref(), bound_until, ticketed_until, now())
+}
+
+pub fn bound_now(binding: &str, id: &str, pk: &[u8]) -> (i64, bool) {
+    bound(key().as_deref(), binding, id, pk, now())
 }
 
 #[cfg(test)]
@@ -278,7 +317,10 @@ mod tests {
             assert!(may_reach(Some(&key), unbound, "", ID, &pk(), NOW));
             assert!(!may_relay(Some(&key), unbound, "", ID, &pk(), NOW));
             assert!(!may_relay(Some(&key), unbound, &text(VECTOR, "grant"), ID, &pk(), NOW));
-            assert!(!relays_at_all(Some(&key), unbound, NOW));
+            assert!(!relays_at_all(Some(&key), unbound, 0, NOW));
+            // Its relay answer is passed on only shortly after a ticket was shown for it.
+            assert!(relays_at_all(Some(&key), unbound, NOW + TICKETED_SECS, NOW));
+            assert!(!relays_at_all(Some(&key), unbound, NOW - 1, NOW));
         }
     }
 
@@ -288,7 +330,7 @@ mod tests {
         let bound = NOW + 1000;
         assert!(may_relay(Some(&key), bound, &grant, ID, &pk(), NOW));
         assert!(!may_relay(Some(&key), bound, "", ID, &pk(), NOW));
-        assert!(relays_at_all(Some(&key), bound, NOW));
+        assert!(relays_at_all(Some(&key), bound, 0, NOW));
     }
 
     #[test]
@@ -311,7 +353,47 @@ mod tests {
         for bound in [0, NOW + 1000] {
             assert!(may_reach(None, bound, "", ID, &pk(), NOW));
             assert!(may_relay(None, bound, "", ID, &pk(), NOW));
-            assert!(relays_at_all(None, bound, NOW));
+            assert!(relays_at_all(None, bound, 0, NOW));
         }
+    }
+
+    const SEED: [u8; 32] = [7u8; 32];
+
+    fn ticket_for(id: &str) -> String {
+        grant::testing::ticket(&SEED, &serde_json::json!({"v": 1, "id": "t-1", "remote_id": id, "iat": NOW - 5, "exp": NOW + 115}))
+    }
+
+    #[test]
+    fn a_device_that_belongs_to_nobody_is_relayed_with_a_ticket_for_it() {
+        let key = provider();
+        assert_eq!(grant::testing::public_key(&SEED), key);
+        assert!(may_relay(Some(&key), 0, &ticket_for(ID), ID, &pk(), NOW));
+        assert!(!may_relay(Some(&key), 0, &ticket_for("555000112"), ID, &pk(), NOW));
+        assert!(!may_relay(Some(&key), 0, &ticket_for(ID), ID, &pk(), NOW + 3600), "an expired ticket");
+        // A ticket opens nothing of a bound device: not where it is, not the relay.
+        let bound = NOW + 1000;
+        assert!(!may_reach(Some(&key), bound, &ticket_for(ID), ID, &pk(), NOW));
+        assert!(!may_relay(Some(&key), bound, &ticket_for(ID), ID, &pk(), NOW));
+    }
+
+    #[test]
+    fn a_bound_device_whose_owner_lets_the_password_in_is_found_and_relayed_without_a_grant() {
+        let key = provider();
+        let binding = |pw: bool| grant::testing::binding(&SEED, &serde_json::json!({
+            "v": 1, "remote_id": ID, "device_key": base64::encode(pk(), Variant::Original), "iat": NOW - 5, "exp": NOW + 86400, "pw": pw}));
+        let (until, password) = bound(Some(&key), &binding(true), ID, &pk(), NOW);
+        assert!(until > NOW && password);
+        let rules = key_for(Some(&key), until, password, NOW);
+        assert!(may_reach(rules, until, "", ID, &pk(), NOW));
+        assert!(may_relay(rules, until, "", ID, &pk(), NOW));
+        // The owner's switch off, as every binding was before: a grant only.
+        let (until, password) = bound(Some(&key), &binding(false), ID, &pk(), NOW);
+        assert!(until > NOW && !password);
+        let rules = key_for(Some(&key), until, password, NOW);
+        assert!(!may_reach(rules, until, "", ID, &pk(), NOW));
+        assert!(!may_relay(rules, until, "", ID, &pk(), NOW));
+        // The switch says nothing once the binding has run out: the device is nobody's again.
+        assert!(key_for(Some(&key), NOW - 1, true, NOW).is_some());
+        assert_eq!(bound(None, &binding(true), ID, &pk(), NOW), (0, false));
     }
 }

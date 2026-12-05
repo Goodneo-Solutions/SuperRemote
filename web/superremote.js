@@ -83,6 +83,13 @@ class Session {
       o.name || '', desktop, decoding);
   }
 
+  /** The arguments of a controller that opens a SuperRemote device with its password. */
+  _byPassword(desktop, decoding) {
+    const o = this.o;
+    return WebController.byPassword(o.serverKey, String(o.deviceId), o.ticket || '', o.password || '',
+      o.name || '', desktop, decoding);
+  }
+
   /** The device's password, after onPassword asked for it. */
   password(value) {
     if (this.over || !this.core) return;
@@ -187,6 +194,9 @@ class Session {
  *
  * options: { rendezvous, relay, serverKey, deviceId, grant, name, rows, cols,
  *            onState(state, detail), onOutput(bytes), WebSocket }
+ * By the device's password on SuperRemote's network, without a grant: { byPassword: true, ticket,
+ * password, onPassword(reason), … }; ticket is the provider's relay ticket for a device that
+ * belongs to nobody. The exchanges stay the post-quantum ones.
  * RustDesk's network: { network: 'rustdesk', deviceId, token, password, onPassword(reason), … };
  * onPassword is answered with session.password(value).
  * States: 'connecting' → 'relay' → 'secured' → 'connected' → 'terminal' → 'closed' | 'failed'.
@@ -200,6 +210,7 @@ export class TerminalSession extends Session {
   _core() {
     const o = this.o;
     if (o.network === 'rustdesk') return this._rustdesk(false, 0);
+    if (o.byPassword) return this._byPassword(false, 0);
     return new WebController(o.serverKey, String(o.deviceId), o.grant || '', o.name || '');
   }
 
@@ -331,6 +342,7 @@ export class DesktopSession extends Session {
     const decoding = (await DesktopSession.decoding()) & (o.decoding === undefined ? 15 : o.decoding);
     if (!decoding) throw new Error('This browser cannot show a remote desktop.');
     if (o.network === 'rustdesk') return this._rustdesk(true, decoding);
+    if (o.byPassword) return this._byPassword(true, decoding);
     return WebController.desktop(o.serverKey, String(o.deviceId), o.grant || '', o.name || '', decoding);
   }
 

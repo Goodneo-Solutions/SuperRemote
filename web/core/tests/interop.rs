@@ -57,13 +57,24 @@ fn open(keys: &mut Encrypt, sealed: &[u8]) -> Vec<u8> {
 /// Everything up to the login: the two servers and the device's key, as the application's code
 /// does them. Answers with the controller, the device's keys and the login it was sent.
 fn up_to_the_login(kind: Kind, decoding: Decoding) -> (Controller, Encrypt, web_msg::LoginRequest) {
+    up_to_the_login_with(kind, decoding, "srg1.test", "")
+}
+
+/// As [`up_to_the_login`], with what the page holds for the server and the device's password.
+fn up_to_the_login_with(
+    kind: Kind,
+    decoding: Decoding,
+    shown: &str,
+    password: &str,
+) -> (Controller, Encrypt, web_msg::LoginRequest) {
     let (server_pk, server_sk) = sign::gen_keypair();
     let (device_pk, device_sk) = sign::gen_keypair();
     let id = "123456789".to_owned();
     let mut controller = Controller::new(Config {
         server_key: b64(&server_pk.0),
         device_id: id.clone(),
-        grant: "srg1.test".to_owned(),
+        grant: shown.to_owned(),
+        password: password.to_owned(),
         my_name: "Tester".to_owned(),
         kind,
         decoding,
@@ -80,7 +91,7 @@ fn up_to_the_login(kind: Kind, decoding: Decoding) -> (Controller, Encrypt, web_
         panic!("no request for the device");
     };
     assert_eq!(ph.id, id);
-    assert_eq!(ph.provider_grant, "srg1.test");
+    assert_eq!(ph.provider_grant, shown);
     assert_eq!(ph.licence_key, b64(&server_pk.0));
     assert_eq!(ph.nat_type.enum_value(), Ok(app::NatType::SYMMETRIC));
     let conn_type = match kind {
@@ -178,9 +189,14 @@ fn up_to_the_login(kind: Kind, decoding: Decoding) -> (Controller, Encrypt, web_
     let login =
         web_msg::Message::parse_from_bytes(&open(&mut device, &frame(&actions[0]))).unwrap();
     let lr = login.login_request().clone();
-    assert_eq!(lr.provider_grant, "srg1.test");
     assert_eq!(lr.username, id);
-    assert!(lr.password.is_empty());
+    if shown.starts_with("srg1.") {
+        assert_eq!(lr.provider_grant, shown);
+        assert!(lr.password.is_empty());
+    } else {
+        // A ticket is the server's to read: the device is shown none of it.
+        assert!(lr.provider_grant.is_empty());
+    }
     (controller, device, lr)
 }
 
@@ -858,11 +874,57 @@ fn on_superremote_s_network_nothing_of_rustdesk_s_applies() {
     // The server speaks first there, and a frame that is not its offer ends the session.
     assert!(controller.rendezvous_open().is_empty());
     assert!(controller.relay_open().is_empty());
-    assert!(controller.login("p").is_empty());
     let mut out = app::RendezvousMessage::new();
     out.set_punch_hole_response(app::PunchHoleResponse::default());
     assert!(matches!(
         controller.rendezvous_in(&out.write_to_bytes().unwrap())[..],
         [Action::Failed(_)]
     ));
+}
+
+fn password_proof(password: &str) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let first = Sha256::new().chain_update(password).chain_update("s").finalize();
+    Sha256::new().chain_update(first).chain_update("c").finalize().to_vec()
+}
+
+#[test]
+fn a_superremote_device_is_opened_with_its_password_and_the_post_quantum_exchange() {
+    for shown in ["srt1.ticket", ""] {
+        let (mut controller, mut device, lr) =
+            up_to_the_login_with(Kind::Terminal, Decoding::default(), shown, "secret");
+        assert_eq!(lr.password.to_vec(), password_proof("secret"));
+
+        // A wrong password is asked for again on the same connection, and then taken.
+        let mut refused = web_msg::Message::new();
+        let mut lresp = web_msg::LoginResponse::new();
+        lresp.set_error("Wrong Password".into());
+        refused.set_login_response(lresp);
+        let actions = controller.relay_in(&device.enc(&refused.write_to_bytes().unwrap()));
+        assert_eq!(actions, vec![Action::PasswordWanted("Wrong Password".into())]);
+        let again = sent(&mut device, &controller.login("better"));
+        assert_eq!(again.login_request().password.to_vec(), password_proof("better"));
+        assert!(again.login_request().provider_grant.is_empty());
+
+        let actions = admit(&mut controller, &mut device, web_msg::PeerInfo::default());
+        assert!(matches!(actions[0], Action::Connected { post_quantum: true, .. }));
+    }
+}
+
+#[test]
+fn without_a_password_the_person_at_the_superremote_device_is_asked() {
+    let (_, _, lr) = up_to_the_login_with(Kind::Desktop, Decoding::default(), "", "");
+    assert!(lr.password.is_empty() && lr.provider_grant.is_empty());
+}
+
+#[test]
+fn a_grant_s_session_never_turns_to_a_password() {
+    let (mut controller, mut device, _) = up_to_the_login(Kind::Terminal, Decoding::default());
+    assert!(controller.login("p").is_empty());
+    let mut refused = web_msg::Message::new();
+    let mut lresp = web_msg::LoginResponse::new();
+    lresp.set_error("Wrong Password".into());
+    refused.set_login_response(lresp);
+    let actions = controller.relay_in(&device.enc(&refused.write_to_bytes().unwrap()));
+    assert!(matches!(actions[..], [Action::Failed(_)]));
 }

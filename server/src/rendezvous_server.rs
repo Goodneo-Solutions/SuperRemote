@@ -555,13 +555,19 @@ impl RendezvousServer {
                     }
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                         // SuperRemote: the relay is for bound devices, and then only with a grant.
-                        let (bound_until, pk) = {
+                        let (bound_until, bound_password, pk) = {
                             let r = peer.read().await;
-                            (r.bound_until, r.pk.clone())
+                            (r.bound_until, r.bound_password, r.pk.clone())
                         };
-                        if !crate::provider::relay_now(bound_until, &rf.provider_grant, &rf.id, &pk) {
+                        if !crate::provider::relay_now(bound_until, bound_password, &rf.provider_grant, &rf.id, &pk) {
                             log::info!("relay to {} refused for {}", rf.id, addr);
                             return true;
+                        }
+                        // A device that belongs to nobody: let through by a ticket, its answer
+                        // is passed on for a short while.
+                        let ticketed = crate::provider::ticketed_until_now(bound_until);
+                        if ticketed > 0 {
+                            peer.write().await.ticketed_until = ticketed;
                         }
                         crate::provider::report(
                             bound_until,
@@ -590,7 +596,11 @@ impl RendezvousServer {
                     if !id.is_empty() {
                         // SuperRemote: a device that belongs to nobody is not relayed to.
                         if let Some(peer) = self.pm.get_in_memory(id).await {
-                            if !crate::provider::relays_at_all_now(peer.read().await.bound_until) {
+                            let (bound_until, ticketed_until) = {
+                                let r = peer.read().await;
+                                (r.bound_until, r.ticketed_until)
+                            };
+                            if !crate::provider::relays_at_all_now(bound_until, ticketed_until) {
                                 log::info!("relay answer of unbound device {} dropped", id);
                                 return true;
                             }
@@ -658,8 +668,8 @@ impl RendezvousServer {
         }
         let id = rk.id;
         // SuperRemote: the provider's binding the device shows, checked for this ID and key.
-        let bound_until =
-            crate::provider::bound_until_now(&rk.provider_binding, &id, &rk.pk);
+        let (bound_until, bound_password) =
+            crate::provider::bound_now(&rk.provider_binding, &id, &rk.pk);
         // SuperRemote (SRM7): the device's ML-DSA-65 identity key, kept as told and handed to
         // controllers with the device's key. Anything that is not such a key counts as none.
         let pq_pk = if hbb_common::pq_sign::is_public_key(&rk.pq_sign_pk) {
@@ -741,7 +751,11 @@ impl RendezvousServer {
             }
         }
         // After the checks above: only the device that holds this ID sets its binding.
-        peer.write().await.bound_until = bound_until;
+        {
+            let mut w = peer.write().await;
+            w.bound_until = bound_until;
+            w.bound_password = bound_password;
+        }
         if changed {
             self.pm
                 .update_pk(id, peer, addr, rk.uuid, rk.pk, ip, pq_pk)
@@ -887,18 +901,19 @@ impl RendezvousServer {
         // because punch hole won't work if in the same intranet,
         // all routers will drop such self-connections.
         if let Some(peer) = self.pm.get(&id).await {
-            let (elapsed, peer_addr, bound_until, peer_pk) = {
+            let (elapsed, peer_addr, bound_until, bound_password, peer_pk) = {
                 let r = peer.read().await;
                 (
                     r.last_reg_time.elapsed().as_millis() as i64,
                     r.socket_addr,
                     r.bound_until,
+                    r.bound_password,
                     r.pk.clone(),
                 )
             };
             // SuperRemote: a bound device is found only with a grant of its provider. Without one
             // the answer is the one for an ID that does not exist: nothing is told of the device.
-            if !crate::provider::reach_now(bound_until, &provider_grant, &id, &peer_pk) {
+            if !crate::provider::reach_now(bound_until, bound_password, &provider_grant, &id, &peer_pk) {
                 log::info!("{} asked for bound device {} without a valid grant", addr, id);
                 let mut msg_out = RendezvousMessage::new();
                 msg_out.set_punch_hole_response(PunchHoleResponse {
@@ -936,7 +951,13 @@ impl RendezvousServer {
             let mut relay_server = self.get_relay_server(addr.ip(), peer_addr.ip());
             // SuperRemote: no relay is named for a device that belongs to nobody.
             let relayed =
-                crate::provider::relay_now(bound_until, &provider_grant, &id, &peer_pk);
+                crate::provider::relay_now(bound_until, bound_password, &provider_grant, &id, &peer_pk);
+            if relayed {
+                let ticketed = crate::provider::ticketed_until_now(bound_until);
+                if ticketed > 0 {
+                    peer.write().await.ticketed_until = ticketed;
+                }
+            }
             if ALWAYS_USE_RELAY.load(Ordering::SeqCst) || (peer_is_lan ^ is_lan) {
                 if peer_is_lan {
                     // https://github.com/rustdesk/rustdesk-server/issues/24

@@ -50,6 +50,11 @@ pub(crate) struct Peer {
     // provider's binding it showed when it registered. 0: it belongs to nobody. Kept in memory:
     // a device shows its binding again whenever it registers.
     pub(crate) bound_until: i64,
+    // SuperRemote: the binding says the owner lets the device be opened with ID and password.
+    pub(crate) bound_password: bool,
+    // SuperRemote: until when the relay answer of a device that belongs to nobody is passed
+    // on, because a controller showed a relay ticket for it.
+    pub(crate) ticketed_until: i64,
 }
 
 impl Default for Peer {
@@ -65,6 +70,8 @@ impl Default for Peer {
             // disabled: false,
             reg_pk: (0, get_expired_time()),
             bound_until: 0,
+            bound_password: false,
+            ticketed_until: 0,
         }
     }
 }

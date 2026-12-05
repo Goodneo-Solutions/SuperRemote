@@ -171,6 +171,9 @@ pub struct Binding {
     /// The device's public key, base64.
     pub device_key: String,
     pub expires_at: i64,
+    /// The owner lets the device be opened with its ID and password (`pw` in the payload):
+    /// the server then finds and relays the device without a grant too.
+    pub password_access: bool,
 }
 
 pub fn verify_binding(binding: &str, provider_public_key: &[u8], now: i64) -> ResultType<Binding> {
@@ -192,7 +195,79 @@ pub fn verify_binding(binding: &str, provider_public_key: &[u8], now: i64) -> Re
     if issued_at > now + CLOCK_SKEW_SECS || now > expires_at + CLOCK_SKEW_SECS {
         bail!("binding refused: not in its time");
     }
-    Ok(Binding { remote_id, device_key, expires_at })
+    let password_access = v.get("pw").and_then(|x| x.as_bool()).unwrap_or(false);
+    Ok(Binding { remote_id, device_key, expires_at, password_access })
+}
+
+// --- a relay ticket, for a device that belongs to nobody ---
+
+pub const TICKET_PREFIX: &str = "srt1";
+const TICKET_DOMAIN: &[u8] = b"superremote-relay-ticket-v1\n";
+
+/// The provider's statement that someone signed in with it may be relayed to a device that
+/// belongs to nobody. It opens nothing on the device, which admits by its password or the
+/// person at it: it only keeps the relay from carrying sessions of people nobody knows.
+/// Wire form as a grant's, with the prefix `srt1` and the line "superremote-relay-ticket-v1".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ticket {
+    pub id: String,
+    pub remote_id: String,
+    pub expires_at: i64,
+}
+
+pub fn verify_ticket(ticket: &str, provider_public_key: &[u8], now: i64) -> ResultType<Ticket> {
+    let v = open(ticket, TICKET_PREFIX, TICKET_DOMAIN, provider_public_key)?;
+    let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
+    let number = |k: &str| v.get(k).and_then(|x| x.as_i64());
+    let (Some(1), Some(id), Some(remote_id), Some(issued_at), Some(expires_at)) =
+        (number("v"), text("id"), text("remote_id"), number("iat"), number("exp"))
+    else {
+        bail!("ticket refused: incomplete");
+    };
+    if id.is_empty()
+        || remote_id.is_empty()
+        || expires_at <= issued_at
+        || expires_at - issued_at > MAX_LIFETIME_SECS
+    {
+        bail!("ticket refused: invalid");
+    }
+    if issued_at > now + CLOCK_SKEW_SECS || now > expires_at + CLOCK_SKEW_SECS {
+        bail!("ticket refused: not in its time");
+    }
+    Ok(Ticket { id, remote_id, expires_at })
+}
+
+/// Statements signed with a key made from a seed, for the tests of this crate and of the
+/// server: a provider signs with its own code, nothing of the app or the server signs any.
+#[doc(hidden)]
+pub mod testing {
+    use super::*;
+    use ml_dsa::{Seed, SigningKey};
+
+    fn key(seed: &[u8; 32]) -> SigningKey<MlDsa65> {
+        SigningKey::<MlDsa65>::from_seed(&Seed::try_from(&seed[..]).unwrap())
+    }
+
+    pub fn public_key(seed: &[u8; 32]) -> Vec<u8> {
+        key(seed).expanded_key().verifying_key().encode().to_vec()
+    }
+
+    fn statement(seed: &[u8; 32], prefix: &str, domain: &[u8], payload: &serde_json::Value) -> String {
+        let payload = payload.to_string().into_bytes();
+        let mut signed = domain.to_vec();
+        signed.extend_from_slice(&payload);
+        let signature = key(seed).expanded_key().sign_deterministic(&signed, &[]).unwrap().encode();
+        let encode = |bytes: &[u8]| base64::encode(bytes, base64::Variant::UrlSafeNoPadding);
+        format!("{}.{}.{}", prefix, encode(&payload), encode(&signature[..]))
+    }
+
+    pub fn binding(seed: &[u8; 32], payload: &serde_json::Value) -> String {
+        statement(seed, BINDING_PREFIX, BINDING_DOMAIN, payload)
+    }
+
+    pub fn ticket(seed: &[u8; 32], payload: &serde_json::Value) -> String {
+        statement(seed, TICKET_PREFIX, TICKET_DOMAIN, payload)
+    }
 }
 
 /// What a device asks of a grant before it opens a session: a valid grant, for this device and
@@ -353,5 +428,47 @@ mod tests {
         let other = Claims { id: "another".to_owned(), expires_at: ISSUED + 900, ..claims.clone() };
         assert!(used.first_use(&other, ISSUED + 120 + CLOCK_SKEW_SECS + 1));
         assert_eq!(used.until.len(), 1);
+    }
+
+    const SEED: [u8; 32] = [7u8; 32];
+
+    #[test]
+    fn a_binding_says_whether_the_owner_lets_the_password_in() {
+        let (key, _) = vector();
+        assert_eq!(testing::public_key(&SEED), key, "the test key is the vector's");
+        let payload = |pw: Option<bool>| {
+            let mut v = serde_json::json!({"v": 1, "remote_id": "555000111", "device_key": "a2V5", "iat": 1000, "exp": 2000});
+            if let Some(pw) = pw {
+                v["pw"] = pw.into();
+            }
+            testing::binding(&SEED, &v)
+        };
+        assert!(verify_binding(&payload(Some(true)), &key, 1500).unwrap().password_access);
+        assert!(!verify_binding(&payload(Some(false)), &key, 1500).unwrap().password_access);
+        // A binding of a provider that says nothing of it: the password is not let in.
+        assert!(!verify_binding(&payload(None), &key, 1500).unwrap().password_access);
+    }
+
+    #[test]
+    fn a_relay_ticket_is_read_in_its_time_and_is_nothing_else() {
+        let (key, grant) = vector();
+        let payload = serde_json::json!({"v": 1, "id": "t-1", "remote_id": "555000111", "iat": 1000, "exp": 1120});
+        let ticket = testing::ticket(&SEED, &payload);
+        let read = verify_ticket(&ticket, &key, 1060).unwrap();
+        assert_eq!((read.id.as_str(), read.remote_id.as_str(), read.expires_at), ("t-1", "555000111", 1120));
+        assert!(verify_ticket(&ticket, &key, 1120 + CLOCK_SKEW_SECS + 1).is_err());
+        assert!(verify_ticket(&ticket, &key, 1000 - CLOCK_SKEW_SECS - 1).is_err());
+        // A ticket is not a grant or a binding, and neither is a ticket.
+        assert!(verify(&ticket, &key, 1060).is_err());
+        assert!(verify_binding(&ticket, &key, 1060).is_err());
+        assert!(verify_ticket(&grant, &key, 1796414400 + 5).is_err());
+        assert!(verify_ticket(&testing::binding(&SEED, &payload), &key, 1060).is_err());
+        // One that lives longer than a grant may, one without a device, a changed one.
+        let long = serde_json::json!({"v": 1, "id": "t-1", "remote_id": "555000111", "iat": 1000, "exp": 1000 + MAX_LIFETIME_SECS + 1});
+        assert!(verify_ticket(&testing::ticket(&SEED, &long), &key, 1060).is_err());
+        let nobody = serde_json::json!({"v": 1, "id": "t-1", "remote_id": "", "iat": 1000, "exp": 1120});
+        assert!(verify_ticket(&testing::ticket(&SEED, &nobody), &key, 1060).is_err());
+        assert!(verify_ticket(&ticket.replace("srt1.", "srt1.x"), &key, 1060).is_err());
+        assert!(verify_ticket(&ticket, &testing::public_key(&[8u8; 32]), 1060).is_err());
     }
 }
