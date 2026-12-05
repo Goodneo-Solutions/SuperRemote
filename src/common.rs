@@ -3819,3 +3819,31 @@ mod tests {
         assert_eq!(decode_id_pk(&signed, &pk).unwrap(), (id, their_pk));
     }
 }
+
+/// SuperRemote's own version: what the interface shows and what installers and tags are named
+/// by. The app and the browser library share it (`flutter/pubspec.yaml`, `web/core/Cargo.toml`).
+/// It is not `VERSION`: that one is the level of the protocol, which devices, controllers and
+/// RustDesk peers compare to decide what the other side can do, and it stays RustDesk's.
+pub const PRODUCT_VERSION: &str = "0.1.5";
+
+#[cfg(test)]
+mod product_version_tests {
+    use super::PRODUCT_VERSION;
+
+    fn version_in(file: &str, key: &str) -> String {
+        let text = std::fs::read_to_string(format!("{}/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let line = text.lines().find(|line| line.starts_with(key)).expect(key);
+        line[key.len()..].trim().trim_matches('"').split('+').next().unwrap().to_owned()
+    }
+
+    #[test]
+    fn the_app_and_the_browser_library_carry_the_product_version() {
+        assert_eq!(version_in("flutter/pubspec.yaml", "version:"), PRODUCT_VERSION);
+        assert_eq!(version_in("web/core/Cargo.toml", "version ="), PRODUCT_VERSION);
+    }
+
+    #[test]
+    fn the_product_version_has_no_digit_that_is_skipped() {
+        assert!(!PRODUCT_VERSION.contains('3') && !PRODUCT_VERSION.contains('4'));
+    }
+}
