@@ -353,18 +353,16 @@ pub(crate) async fn identity_handshake_as(
                                     advertised
                                 );
                             }
-                            stream.set_negotiated_key(
-                                key,
-                                false,
-                                &tcp::KxTranscript {
-                                    initiator_pk: &pk.asymmetric_value,
-                                    responder_pk: &our_pk_b.0,
-                                    advertised,
-                                    picked: pk.kx_version,
-                                },
-                            )?;
+                            let transcript = tcp::KxTranscript {
+                                initiator_pk: &pk.asymmetric_value,
+                                responder_pk: &our_pk_b.0,
+                                advertised,
+                                picked: pk.kx_version,
+                            };
                             if post_quantum {
-                                stream.mark_post_quantum();
+                                stream.set_post_quantum_key(key, false, &transcript)?;
+                            } else {
+                                stream.set_negotiated_key(key, false, &transcript)?;
                             }
                         } else if pk.asymmetric_value.is_empty() {
                             Config::set_key_confirmed(false);

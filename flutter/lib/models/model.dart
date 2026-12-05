@@ -3926,7 +3926,10 @@ class QualityMonitorModel with ChangeNotifier {
     final ffiModel = parent.target?.ffiModel;
     if (ffiModel == null) return null;
     final streamType = ffiModel.cachedPeerData.streamType;
-    if (!streamType.startsWith('WebRTC')) return null;
+    // SuperRTC: WebRTC with SuperRemote's post-quantum layer.
+    if (!streamType.startsWith('WebRTC') && !streamType.startsWith('SuperRTC')) {
+      return null;
+    }
     return ffiModel.direct == false ? '$streamType (TURN)' : streamType;
   }
 

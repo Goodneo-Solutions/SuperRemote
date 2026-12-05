@@ -416,6 +416,21 @@ impl Encrypt {
         }
     }
 
+    /// As `dec`, for a stream where every message is sealed: `dec` leaves a message of one byte
+    /// or none as it is, which a TCP stream's framing relies on and a sealed message never is.
+    pub fn dec_any(&mut self, bytes: &mut BytesMut) -> Result<(), Error> {
+        self.2 += 1;
+        let nonce = FramedStream::get_nonce(self.2);
+        match secretbox::open(bytes, &nonce, self.3.as_ref().unwrap_or(&self.0)) {
+            Ok(res) => {
+                bytes.clear();
+                bytes.put_slice(&res);
+                Ok(())
+            }
+            Err(()) => Err(Error::new(ErrorKind::Other, "decryption error")),
+        }
+    }
+
     pub fn enc(&mut self, data: &[u8]) -> Vec<u8> {
         self.1 += 1;
         let nonce = FramedStream::get_nonce(self.1);

@@ -1732,11 +1732,8 @@ impl Client {
                                 // SuperRemote (SRM16): a device that signed an ML-KEM-768 key
                                 // gets the post-quantum exchange. A RustDesk device signed none
                                 // and gets RustDesk's exchange: controlling it is allowed.
-                                let pq_kem_pk = if is_webrtc {
-                                    Vec::new()
-                                } else {
-                                    crate::common::decode_id_pk_pq(&si.id, &sign_pk)?
-                                };
+                                // Also over WebRTC: the key then seals a layer inside DTLS.
+                                let pq_kem_pk = crate::common::decode_id_pk_pq(&si.id, &sign_pk)?;
                                 let post_quantum = hbb_common::pq_kx::offered(&pq_kem_pk);
                                 let (pq_ciphertext, key) =
                                     if post_quantum {
@@ -1760,20 +1757,18 @@ impl Client {
                                     ..Default::default()
                                 });
                                 timeout(CONNECT_TIMEOUT, conn.send(&msg_out)).await??;
-                                conn.set_negotiated_key(
-                                    key,
-                                    true,
-                                    &hbb_common::tcp::KxTranscript {
-                                        initiator_pk: &asymmetric_value,
-                                        responder_pk: &their_pk_b,
-                                        advertised: kx_version,
-                                        picked,
-                                    },
-                                )?;
+                                let transcript = hbb_common::tcp::KxTranscript {
+                                    initiator_pk: &asymmetric_value,
+                                    responder_pk: &their_pk_b,
+                                    advertised: kx_version,
+                                    picked,
+                                };
                                 if post_quantum {
-                                    // Read by the interface: it says whether a session is
-                                    // post-quantum (a session to a RustDesk device is not).
-                                    conn.mark_post_quantum();
+                                    // The interface reads this off the stream: it says whether
+                                    // a session is post-quantum (one to a RustDesk device is not).
+                                    conn.set_post_quantum_key(key, true, &transcript)?;
+                                } else {
+                                    conn.set_negotiated_key(key, true, &transcript)?;
                                 }
                             } else {
                                 if is_webrtc {
@@ -6048,6 +6043,113 @@ mod kx_tests {
         let _conn = connect_tcp(host, 3000).await.unwrap();
         let err = device.await.unwrap().unwrap_err().to_string();
         assert!(err.contains("no post-quantum key exchange"), "{err}");
+    }
+
+    // --- SuperRTC: the same two handshakes over WebRTC ---
+
+    /// A connected WebRTC pair on loopback: (the controller's, the device's).
+    async fn webrtc_pair() -> (hbb_common::webrtc::WebRTCStream, hbb_common::webrtc::WebRTCStream) {
+        use hbb_common::webrtc::WebRTCStream;
+        let mut offerer = WebRTCStream::new("", false, 20000).await.unwrap();
+        let offer = offerer.local_endpoint().to_owned();
+        let mut answerer = WebRTCStream::new(&offer, false, 20000).await.unwrap();
+        offerer.set_remote_endpoint(answerer.local_endpoint()).await.unwrap();
+        let (mut off_ice, mut ans_ice) =
+            (offerer.take_local_ice_rx().unwrap(), answerer.take_local_ice_rx().unwrap());
+        let (to_answerer, to_offerer) = (answerer.clone(), offerer.clone());
+        tokio::spawn(async move {
+            while let Some(c) = off_ice.recv().await {
+                let _ = to_answerer.add_remote_ice_candidate(&c).await;
+            }
+        });
+        tokio::spawn(async move {
+            while let Some(c) = ans_ice.recv().await {
+                let _ = to_offerer.add_remote_ice_candidate(&c).await;
+            }
+        });
+        (offerer, answerer)
+    }
+
+    fn signed_identity(sign_pk: &sign::PublicKey, rs_sk: &sign::SecretKey) -> Vec<u8> {
+        sign::sign(
+            &IdPk { id: PEER_ID.to_owned(), pk: sign_pk.0.to_vec().into(), ..Default::default() }
+                .write_to_bytes()
+                .unwrap(),
+            rs_sk,
+        )
+    }
+
+    #[tokio::test]
+    async fn test_superremote_peers_over_webrtc_run_superrtc() {
+        let body = async {
+            let (rs_pk, rs_sk) = sign::gen_keypair();
+            let (sign_pk, sign_sk) = sign::gen_keypair();
+            let signed_id_pk = signed_identity(&sign_pk, &rs_sk);
+            let (controller, device) = webrtc_pair().await;
+
+            let device_side = tokio::spawn(async move {
+                let mut s = Stream::WebRTC(device);
+                let post_quantum = crate::server::identity_handshake_as(
+                    &mut s,
+                    true,
+                    (sign_sk.0.to_vec(), sign_pk.0.to_vec()),
+                    || PEER_ID.to_owned(),
+                )
+                .await
+                .unwrap();
+                s.send(&test_delay(2)).await.unwrap();
+                let decrypted = matches!(s.next().await, Some(Ok(b)) if delay_in(&b) == Some(1));
+                // The stream is handed back, not dropped: dropping it closes the connection, and
+                // with it whatever of this side's message the controller has not read yet.
+                (post_quantum, s.is_post_quantum(), decrypted, s)
+            });
+
+            let mut conn = Stream::WebRTC(controller);
+            Client::secure_connection(PEER_ID, signed_id_pk, &crate::encode64(rs_pk.0), &mut conn)
+                .await
+                .unwrap();
+            assert!(conn.is_secured());
+            assert!(conn.is_post_quantum(), "WebRTC between SuperRemote peers is SuperRTC");
+            conn.send(&test_delay(1)).await.unwrap();
+            let decrypted = matches!(conn.next().await, Some(Ok(b)) if delay_in(&b) == Some(2));
+            let (handshake_pq, stream_pq, device_decrypted, _device) = device_side.await.unwrap();
+            assert!(handshake_pq && stream_pq);
+            assert!(decrypted && device_decrypted);
+        };
+        hbb_common::timeout(60_000, body).await.expect("WebRTC loopback did not complete in time");
+    }
+
+    #[tokio::test]
+    async fn test_a_rustdesk_controller_over_webrtc_is_refused() {
+        let body = async {
+            let (_rs_pk, rs_sk) = sign::gen_keypair();
+            let (sign_pk, sign_sk) = sign::gen_keypair();
+            let _ = signed_identity(&sign_pk, &rs_sk);
+            let (controller, device) = webrtc_pair().await;
+            let device_side = tokio::spawn(async move {
+                let mut s = Stream::WebRTC(device);
+                crate::server::identity_handshake_as(&mut s, true, (sign_sk.0.to_vec(), sign_pk.0.to_vec()), || {
+                    PEER_ID.to_owned()
+                })
+                .await
+            });
+            // What RustDesk's controller does over WebRTC: a sealed key and nothing else.
+            let mut conn = Stream::WebRTC(controller);
+            let bytes = conn.next().await.unwrap().unwrap();
+            let Some(message::Union::SignedId(si)) = Message::parse_from_bytes(&bytes).unwrap().union else {
+                panic!("expected the device's signed identity");
+            };
+            let id_pk = IdPk::parse_from_bytes(&si.id[sign::SIGNATUREBYTES..]).unwrap();
+            assert_eq!(id_pk.pq_kem_pk.len(), hbb_common::pq_kx::ENCAPSULATION_KEY_LEN, "offered over WebRTC too");
+            let (asymmetric_value, symmetric_value, _key) =
+                create_symmetric_key_msg(<[u8; 32]>::try_from(&id_pk.pk[..]).unwrap());
+            let mut msg_out = Message::new();
+            msg_out.set_public_key(PublicKey { asymmetric_value, symmetric_value, ..Default::default() });
+            conn.send(&msg_out).await.unwrap();
+            let err = device_side.await.unwrap().unwrap_err().to_string();
+            assert!(err.contains("no post-quantum key exchange"), "{err}");
+        };
+        hbb_common::timeout(60_000, body).await.expect("WebRTC loopback did not complete in time");
     }
 
     #[tokio::test]

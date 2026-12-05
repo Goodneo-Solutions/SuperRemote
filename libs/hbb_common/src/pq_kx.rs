@@ -120,14 +120,9 @@ pub fn admit_inbound(ciphertext: &[u8], is_webrtc: bool) -> ResultType<bool> {
     admit_inbound_with(INBOUND_REQUIRES_PQ, ciphertext, is_webrtc)
 }
 
-fn admit_inbound_with(required: bool, ciphertext: &[u8], is_webrtc: bool) -> ResultType<bool> {
-    if is_webrtc {
-        // A WebRTC channel is keyed by DTLS alone, which has no post-quantum exchange here.
-        if required {
-            bail!("refused: a WebRTC session has no post-quantum key exchange");
-        }
-        return Ok(false);
-    }
+fn admit_inbound_with(required: bool, ciphertext: &[u8], _is_webrtc: bool) -> ResultType<bool> {
+    // WebRTC is judged as any transport: DTLS keys the channel without a post-quantum exchange,
+    // and the exchange made here keys a layer of our own inside it (`Stream::set_post_quantum_key`).
     if ciphertext.is_empty() {
         if required {
             bail!(
@@ -218,9 +213,9 @@ mod tests {
     fn a_controller_without_post_quantum_exchange_is_refused() {
         // What a RustDesk controller sends: no ciphertext.
         assert!(admit_inbound(&[], false).is_err());
-        // WebRTC has no post-quantum exchange, with or without a ciphertext.
+        // The same over WebRTC: a controller with the exchange is taken, one without is refused.
         assert!(admit_inbound(&[], true).is_err());
-        assert!(admit_inbound(&[0u8; CIPHERTEXT_LEN], true).is_err());
+        assert!(admit_inbound(&[0u8; CIPHERTEXT_LEN], true).unwrap());
         // A SuperRemote controller.
         assert!(admit_inbound(&[0u8; CIPHERTEXT_LEN], false).unwrap());
         assert!(INBOUND_REQUIRES_PQ);

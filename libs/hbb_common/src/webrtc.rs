@@ -103,6 +103,10 @@ pub struct WebRTCStream {
     // Shared by every clone, the `SESSIONS` entry included, because the receive path runs off a
     // clone and the bound is about the pc, not about one handle.
     max_recv_message: Arc<AtomicUsize>,
+    // SuperRemote: the keys of the post-quantum exchange, applied to every message inside DTLS.
+    // `None`: DTLS alone (a session with a RustDesk peer). Shared by every clone: the counters are
+    // the stream's. Never held across an await.
+    pq_layer: Arc<StdMutex<Option<crate::tcp::Encrypt>>>,
 }
 
 /// Whether a pc `new_inner` built is still wanted, shared by every `NewStreamHandoff` handed out
@@ -254,6 +258,7 @@ impl Clone for WebRTCStream {
             rx_probe: self.rx_probe.clone(),
             disconnected: self.disconnected.clone(),
             max_recv_message: self.max_recv_message.clone(),
+            pq_layer: self.pq_layer.clone(),
         }
     }
 }
@@ -906,6 +911,7 @@ impl WebRTCStream {
             rx_probe: RxProbe::new(),
             disconnected,
             max_recv_message: Arc::new(AtomicUsize::new(MAX_RECV_MESSAGE)),
+            pq_layer: Default::default(),
         };
         // Insert into the session cache, but never `await pc.close()` while holding this lock:
         // `close()` fires the peer-connection-state handler inline, which itself locks SESSIONS,
@@ -1255,6 +1261,26 @@ impl WebRTCStream {
         self.peer_verified.load(Ordering::Acquire)
     }
 
+    /// SuperRemote: from the next message on, every message is sealed with the keys of the
+    /// post-quantum exchange, inside DTLS. WebRTC's own key exchange (DTLS) is not post-quantum
+    /// here, so this layer is what makes a WebRTC session one. Call on both sides at the same
+    /// point of the handshake, as for a TCP stream's key.
+    pub fn set_post_quantum_key(
+        &mut self,
+        key: Key,
+        is_initiator: bool,
+        t: &crate::tcp::KxTranscript,
+    ) -> ResultType<()> {
+        let layer = crate::tcp::Encrypt::new_split(key, is_initiator, t)?;
+        *self.pq_layer.lock().unwrap() = Some(layer);
+        self.peer_verified.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn is_post_quantum(&self) -> bool {
+        self.pq_layer.lock().unwrap().is_some()
+    }
+
     #[inline]
     pub async fn send(&mut self, msg: &impl Message) -> ResultType<()> {
         self.send_raw(msg.write_to_bytes()?).await
@@ -1386,6 +1412,28 @@ impl WebRTCStream {
     /// `desynced` is set when the failure left a partial fragment sequence on the wire, i.e. when
     /// the stream can no longer be made consistent and the caller must close it.
     async fn send_bytes_inner(&mut self, bytes: Bytes, desynced: &mut bool) -> ResultType<()> {
+        // SuperRemote: sealed here, under the send gate, so the counters follow the order on the
+        // wire. Once sealed, a message that does not reach the peer whole leaves the two sides'
+        // counters apart, so any failure from here on ends the stream.
+        if bytes.len() + crate::sodiumoxide::crypto::secretbox::MACBYTES > MAX_RECV_MESSAGE {
+            return Err(Error::new(ErrorKind::InvalidInput, "Overflow").into());
+        }
+        let sealed = self
+            .pq_layer
+            .lock()
+            .unwrap()
+            .as_mut()
+            .map(|layer| Bytes::from(layer.enc(&bytes)));
+        let layered = sealed.is_some();
+        let bytes = sealed.unwrap_or(bytes);
+        let res = self.send_fragments(bytes, desynced).await;
+        if layered && res.is_err() {
+            *desynced = true;
+        }
+        res
+    }
+
+    async fn send_fragments(&mut self, bytes: Bytes, desynced: &mut bool) -> ResultType<()> {
         // Same bound the receiver enforces, so we never emit a message a same-version peer
         // would have to kill the connection over.
         if bytes.len() > MAX_RECV_MESSAGE {
@@ -1424,6 +1472,24 @@ impl WebRTCStream {
 
     #[inline]
     pub async fn next(&mut self) -> Option<Result<BytesMut, Error>> {
+        let mut msg = match self.next_reassembled().await? {
+            Ok(msg) => msg,
+            Err(err) => return Some(Err(err)),
+        };
+        // SuperRemote: opened with the keys of the post-quantum exchange. A message that does not
+        // open was changed, replayed or reordered inside DTLS: the stream ends.
+        let opened = match self.pq_layer.lock().unwrap().as_mut() {
+            Some(layer) => layer.dec_any(&mut msg),
+            None => Ok(()),
+        };
+        if let Err(err) = opened {
+            self.close_detached();
+            return Some(Err(err));
+        }
+        Some(Ok(msg))
+    }
+
+    async fn next_reassembled(&mut self) -> Option<Result<BytesMut, Error>> {
         if let Err(err) = self.wait_for_connect_result().await {
             self.close_detached();
             return Some(Err(Error::new(ErrorKind::Other, err.to_string())));
@@ -2840,5 +2906,104 @@ IHR5cCBzcmZseCByYWRkciAwLjAuMC4wIHJwb3J0IDY0MDA4XHJcbmE9ZW5kLW9mLWNhbmRpZGF0ZXNc
         timeout(Duration::from_secs(40), connect)
             .await
             .expect("concurrent WebRTC sends did not complete in time");
+    }
+
+    // --- SuperRemote: the post-quantum layer inside DTLS ---
+
+    use super::MAX_FRAGMENT_PAYLOAD;
+    use crate::sodiumoxide::crypto::secretbox;
+
+    fn pq_transcript<'a>(a: &'a [u8], b: &'a [u8]) -> crate::tcp::KxTranscript<'a> {
+        crate::tcp::KxTranscript { initiator_pk: a, responder_pk: b, advertised: 0, picked: 0 }
+    }
+
+    #[tokio::test]
+    async fn test_webrtc_post_quantum_layer_carries_messages_both_ways() {
+        let body = async {
+            let (mut offerer, mut answerer) = connect_loopback().await;
+            assert!(!offerer.is_post_quantum() && !answerer.is_post_quantum());
+            // Before the keys: DTLS alone, as a session with a RustDesk peer.
+            offerer.send_raw(b"hello".to_vec()).await.unwrap();
+            assert_eq!(&answerer.next().await.unwrap().unwrap()[..], b"hello");
+
+            let key = secretbox::gen_key();
+            let (a, b) = ([1u8; 32], [2u8; 32]);
+            offerer.set_post_quantum_key(key.clone(), true, &pq_transcript(&a, &b)).unwrap();
+            answerer.set_post_quantum_key(key, false, &pq_transcript(&a, &b)).unwrap();
+            assert!(offerer.is_post_quantum() && answerer.is_post_quantum());
+            assert!(offerer.is_secured() && answerer.is_secured());
+
+            // Small, empty, and larger than one fragment; then the other way.
+            let big: Vec<u8> = (0..(3 * MAX_FRAGMENT_PAYLOAD + 17)).map(|i| (i % 251) as u8).collect();
+            for msg in [b"input".to_vec(), Vec::new(), vec![7u8], big.clone()] {
+                offerer.send_raw(msg.clone()).await.unwrap();
+                assert_eq!(&answerer.next().await.unwrap().unwrap()[..], &msg[..]);
+            }
+            for msg in [b"frame".to_vec(), big] {
+                answerer.send_raw(msg.clone()).await.unwrap();
+                assert_eq!(&offerer.next().await.unwrap().unwrap()[..], &msg[..]);
+            }
+            // A clone shares the layer and its counters: its message opens in order.
+            let mut clone = offerer.clone();
+            clone.send_raw(b"from a clone".to_vec()).await.unwrap();
+            offerer.send_raw(b"and the original".to_vec()).await.unwrap();
+            assert_eq!(&answerer.next().await.unwrap().unwrap()[..], b"from a clone");
+            assert_eq!(&answerer.next().await.unwrap().unwrap()[..], b"and the original");
+
+            offerer.close().await;
+            answerer.close().await;
+        };
+        timeout(Duration::from_secs(60), body)
+            .await
+            .expect("WebRTC loopback did not complete in time");
+    }
+
+    #[tokio::test]
+    async fn test_webrtc_post_quantum_layer_seals_what_goes_through_dtls() {
+        let body = async {
+            let (mut offerer, mut answerer) = connect_loopback().await;
+            let (a, b) = ([1u8; 32], [2u8; 32]);
+            // Only the sender has the layer: what arrives is not the message.
+            offerer.set_post_quantum_key(secretbox::gen_key(), true, &pq_transcript(&a, &b)).unwrap();
+            offerer.send_raw(b"the session's first message".to_vec()).await.unwrap();
+            let seen = answerer.next().await.unwrap().unwrap();
+            assert_eq!(seen.len(), b"the session's first message".len() + secretbox::MACBYTES);
+            assert!(!seen.windows(7).any(|w| w == b"session"));
+            offerer.close().await;
+            answerer.close().await;
+        };
+        timeout(Duration::from_secs(60), body)
+            .await
+            .expect("WebRTC loopback did not complete in time");
+    }
+
+    #[tokio::test]
+    async fn test_webrtc_post_quantum_layer_ends_the_stream_on_a_message_that_does_not_open() {
+        let body = async {
+            let (a, b) = ([1u8; 32], [2u8; 32]);
+            // Another key, the same key with another transcript, and the same side on both ends.
+            let key = secretbox::gen_key();
+            for (other_key, other_a, responder_is_initiator) in [
+                (secretbox::gen_key(), a, false),
+                (key.clone(), [9u8; 32], false),
+                (key.clone(), a, true),
+            ] {
+                let (mut offerer, mut answerer) = connect_loopback().await;
+                offerer.set_post_quantum_key(key.clone(), true, &pq_transcript(&a, &b)).unwrap();
+                answerer
+                    .set_post_quantum_key(other_key, responder_is_initiator, &pq_transcript(&other_a, &b))
+                    .unwrap();
+                offerer.send_raw(b"x".to_vec()).await.unwrap();
+                let got = answerer.next().await.unwrap();
+                assert_eq!(got.unwrap_err().to_string(), "decryption error");
+                // The stream is closed, not left to hand out the next message.
+                assert!(!matches!(answerer.next().await, Some(Ok(_))));
+                offerer.close().await;
+                answerer.close().await;
+            }
+        };
+        timeout(Duration::from_secs(90), body)
+            .await
+            .expect("WebRTC loopback did not complete in time");
     }
 }

@@ -105,23 +105,38 @@ impl Stream {
         }
     }
 
-    /// SuperRemote: the stream key just set came out of the post-quantum exchange (SRM16).
-    /// Call after `set_negotiated_key`. A WebRTC stream never is: DTLS keys it.
-    pub fn mark_post_quantum(&mut self) {
+    /// SuperRemote: keys the stream with the key of the post-quantum exchange (SRM16), in place
+    /// of `set_negotiated_key`. A TCP or WebSocket stream is keyed as the picked version says and
+    /// marked. A WebRTC stream, which DTLS alone keys otherwise, gets a layer of its own inside
+    /// DTLS: one key per direction from the same derivation.
+    pub fn set_post_quantum_key(
+        &mut self,
+        key: Key,
+        is_initiator: bool,
+        t: &tcp::KxTranscript,
+    ) -> ResultType<()> {
         match self {
             #[cfg(feature = "webrtc")]
-            Stream::WebRTC(_) => {}
-            Stream::WebSocket(s) => s.mark_post_quantum(),
-            Stream::Tcp(s) => s.mark_post_quantum(),
+            Stream::WebRTC(s) => s.set_post_quantum_key(key, is_initiator, t),
+            _ => {
+                self.set_negotiated_key(key, is_initiator, t)?;
+                match self {
+                    #[cfg(feature = "webrtc")]
+                    Stream::WebRTC(_) => {}
+                    Stream::WebSocket(s) => s.mark_post_quantum(),
+                    Stream::Tcp(s) => s.mark_post_quantum(),
+                }
+                Ok(())
+            }
         }
     }
 
     /// Whether this stream is keyed by the post-quantum exchange. False for a session with a
-    /// RustDesk device, and for a stream that is not encrypted.
+    /// RustDesk device (WebRTC included: DTLS alone), and for a stream that is not encrypted.
     pub fn is_post_quantum(&self) -> bool {
         match self {
             #[cfg(feature = "webrtc")]
-            Stream::WebRTC(_) => false,
+            Stream::WebRTC(s) => s.is_post_quantum(),
             Stream::WebSocket(s) => s.is_post_quantum(),
             Stream::Tcp(s) => s.is_post_quantum(),
         }
