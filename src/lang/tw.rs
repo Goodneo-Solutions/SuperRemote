@@ -855,5 +855,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Based on RustDesk", "基於 RustDesk 開發"),
         ("Privacy Policy", "隱私權政策"),
         ("Source code", "原始碼"),
+        ("Connect by ID", "按 ID 連線"),
     ].iter().cloned().collect();
 }

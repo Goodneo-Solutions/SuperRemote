@@ -1086,7 +1086,7 @@ class DottedCirclePainter extends CustomPainter {
       ..color = Colors.grey.shade400
       ..style = PaintingStyle.fill;
     final pointerPaint = Paint()
-      ..color = Colors.blue
+      ..color = MyTheme.accent
       ..style = PaintingStyle.fill;
 
     const dotRadius = 2.5;

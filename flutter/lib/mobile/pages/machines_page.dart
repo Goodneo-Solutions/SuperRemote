@@ -1,0 +1,306 @@
+// SuperRemote: the account's machines on a phone — the first page of the app
+// (docs/DESIGN.md §3.3).
+
+import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/superroute.dart';
+import 'package:get/get.dart';
+
+import 'home_page.dart';
+
+class MachinesPage extends StatefulWidget implements PageShape {
+  MachinesPage({Key? key}) : super(key: key);
+
+  @override
+  final icon = const Icon(Icons.devices_other_rounded);
+
+  @override
+  final title = translate('Machines');
+
+  @override
+  final List<Widget> appBarActions = [];
+
+  @override
+  State<MachinesPage> createState() => _MachinesPageState();
+}
+
+class _MachinesPageState extends State<MachinesPage> {
+  final _account = SuperrouteAccount.instance;
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _code = TextEditingController();
+  String _message = '';
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _account.restore();
+    _email.text = _account.email.value;
+    if (_account.signedIn.value) _run(_account.loadDevices);
+  }
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run(Future<String?> Function() action) async {
+    setState(() {
+      _busy = true;
+      _message = '';
+    });
+    final error = await action();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _message = error ?? '';
+    });
+  }
+
+  Color get _muted =>
+      (Theme.of(context).textTheme.bodyMedium?.color ?? Colors.black)
+          .withOpacity(0.55);
+
+  BoxDecoration get _card => BoxDecoration(
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Theme.of(context).dividerColor),
+      );
+
+  IconData _platformIcon(String platform) {
+    final p = platform.toLowerCase();
+    if (p.contains('android')) return Icons.phone_android_rounded;
+    if (p.contains('mac') || p.contains('darwin')) {
+      return Icons.laptop_mac_rounded;
+    }
+    if (p.contains('linux')) return Icons.dns_rounded;
+    return Icons.desktop_windows_rounded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final signedIn = _account.signedIn.value;
+      return Column(
+        children: [
+          if (_busy) const LinearProgressIndicator(minHeight: 2),
+          if (_message.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              child: Text(_message,
+                  style: const TextStyle(color: MyTheme.attention)),
+            ),
+          Expanded(child: signedIn ? _machines() : _signIn()),
+        ],
+      );
+    });
+  }
+
+  Widget _signIn() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Container(
+        padding: const EdgeInsets.all(20),
+        decoration: _card,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(translate('Sign in with Superroute'),
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            Text(translate('sign_in_superroute_tip'),
+                style: TextStyle(fontSize: 13, color: _muted)),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _email,
+              keyboardType: TextInputType.emailAddress,
+              decoration: InputDecoration(labelText: translate('Email')),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _password,
+              obscureText: true,
+              decoration: InputDecoration(labelText: translate('Password')),
+            ),
+            const SizedBox(height: 18),
+            ElevatedButton(
+              onPressed: _busy
+                  ? null
+                  : () => _run(() async {
+                        final error =
+                            await _account.signIn(_email.text, _password.text);
+                        if (error != null) return error;
+                        _password.clear();
+                        return _account.loadDevices();
+                      }),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(translate('Sign in')),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _machines() {
+    final devices = _account.devices;
+    return RefreshIndicator(
+      onRefresh: () => _run(_account.loadDevices),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 20),
+        children: [
+          if (devices.isEmpty && !_busy)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 40),
+              child: Center(
+                  child: Text(translate('No machines'),
+                      style: TextStyle(color: _muted))),
+            ),
+          ...devices.map(_machine),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+            decoration: _card,
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _code,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: InputDecoration(
+                      border: InputBorder.none,
+                      hintText: translate('Pairing code'),
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() async {
+                            final error = await _account.claim(_code.text);
+                            if (error == null) _code.clear();
+                            return error;
+                          }),
+                  child: Text(translate('Register')),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  [_account.name.value, _account.email.value]
+                      .where((s) => s.isNotEmpty)
+                      .join(' · '),
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5, color: _muted),
+                ),
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => _account.signOut(),
+                child: Text(translate('Sign out')),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _machine(SuperrouteDevice device) {
+    final online = device.status == 'online';
+    final enabled = device.reachable && !_busy;
+    void open({TerminalShortcut? shortcut, bool terminal = false}) =>
+        _run(() => _account.open(context, device,
+            shortcut: shortcut, terminal: terminal));
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
+      decoration: _card,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: MyTheme.accentLight.withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(_platformIcon(device.platform),
+                    size: 21, color: MyTheme.accent),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(device.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 15.5, fontWeight: FontWeight.w600)),
+                    Text(
+                      device.reachable
+                          ? device.remoteId
+                          : translate('Not announced yet'),
+                      style: TextStyle(fontSize: 12.5, color: _muted),
+                    ),
+                  ],
+                ),
+              ),
+              if (device.status != null)
+                Container(
+                  width: 9,
+                  height: 9,
+                  margin: const EdgeInsets.only(right: 8),
+                  decoration: BoxDecoration(
+                    color: online ? const Color(0xFF22B573) : Colors.grey,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: enabled ? () => open() : null,
+                  child: Text(translate('Desktop')),
+                ),
+              ),
+              const SizedBox(width: 8),
+              PopupMenuButton<TerminalShortcut?>(
+                enabled: enabled,
+                icon: Icon(Icons.terminal_rounded,
+                    color: enabled
+                        ? MyTheme.accent
+                        : Theme.of(context).disabledColor),
+                itemBuilder: (_) => [
+                  PopupMenuItem<TerminalShortcut?>(
+                      value: null, child: Text(translate('Terminal'))),
+                  ...TerminalShortcut.load().map((s) =>
+                      PopupMenuItem<TerminalShortcut?>(
+                          value: s, child: Text(s.name))),
+                ],
+                onSelected: (shortcut) =>
+                    open(shortcut: shortcut, terminal: true),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

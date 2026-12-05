@@ -8,6 +8,7 @@ import '../../common/widgets/chat_page.dart';
 import '../../models/platform_model.dart';
 import '../../models/state_model.dart';
 import 'connection_page.dart';
+import 'machines_page.dart';
 
 abstract class PageShape extends Widget {
   final String title = "";
@@ -48,6 +49,8 @@ class HomePageState extends State<HomePage> {
   void initPages() {
     _pages.clear();
     if (!bind.isIncomingOnly()) {
+      // SuperRemote: the account's machines come first.
+      _pages.add(MachinesPage());
       _pages.add(ConnectionPage(
         appBarActions: [],
       ));
