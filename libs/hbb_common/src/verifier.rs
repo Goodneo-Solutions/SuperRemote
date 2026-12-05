@@ -201,6 +201,8 @@ fn webpki_server_verifier(
 }
 
 pub fn client_config(danger_accept_invalid_cert: bool) -> ResultType<ClientConfig> {
+    // ClientConfig::builder() takes the process default provider.
+    crate::tls::install_default_provider();
     if danger_accept_invalid_cert {
         client_config_danger()
     } else {
@@ -209,6 +211,7 @@ pub fn client_config(danger_accept_invalid_cert: bool) -> ResultType<ClientConfi
 }
 
 pub fn client_config_safe() -> ResultType<ClientConfig> {
+    crate::tls::install_default_provider();
     // Use the default builder which uses the default protocol versions and crypto provider.
     // The with_protocol_versions API has been removed in rustls master branch:
     // https://github.com/rustls/rustls/pull/2599
@@ -249,6 +252,7 @@ pub fn client_config_safe() -> ResultType<ClientConfig> {
 }
 
 pub fn client_config_danger() -> ResultType<ClientConfig> {
+    crate::tls::install_default_provider();
     let config = ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoVerifier))

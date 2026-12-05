@@ -88,7 +88,9 @@ shutdown_hooks = "0.1"
 totp-rs = { version = "5.4", default-features = false, features = ["gen_secret", "otpauth"] }
 stunclient = "0.4"
 kcp-sys= { git = "https://github.com/rustdesk-org/kcp-sys", branch = "rustdesk-patches" }
-reqwest = { version = "0.12", features = ["blocking", "socks", "json", "native-tls", "rustls-tls", "rustls-tls-native-roots", "gzip", "zstd"], default-features=false }
+# rustls without a provider of reqwest's own (ring left the TLS path): the process default installed by
+# hbb_common::tls::install_default_provider() is used, with post-quantum hybrid key exchange preferred.
+reqwest = { version = "0.12", features = ["blocking", "socks", "json", "native-tls", "rustls-tls-webpki-roots-no-provider", "rustls-tls-native-roots-no-provider", "gzip", "zstd"], default-features=false }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 # https://github.com/rustdesk/rustdesk/discussions/10197, not use cpal on linux

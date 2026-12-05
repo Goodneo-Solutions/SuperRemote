@@ -51,11 +51,15 @@ percent-encoding = "2"
 sha2 = "0.10"
 whoami = "1.5"
 
+# TLS: rustls with the aws-lc-rs provider and post-quantum hybrid key exchange preferred (X25519MLKEM768 offered
+# first; X25519, P-256 and P-384 stay, so a server without ML-KEM goes on as before). No crate here brings a provider
+# of its own: hbb_common::tls::install_default_provider() makes this one the process default.
 tokio-rustls = { version = "0.26", features = [
     "logging",
     "tls12",
-    "ring",
+    "aws_lc_rs",
 ], default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 tokio-native-tls = "0.3"
 # Fork of v0.26.2: upstream's WebSocketStream exposes get_config but no set_config, so a
 # message cap lowered before authorization could never be lifted again. One commit on top of
