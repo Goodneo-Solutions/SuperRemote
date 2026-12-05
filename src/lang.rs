@@ -270,6 +270,8 @@ pub fn translate_locale(name: String, locale: &str) -> String {
             if s.contains("RustDesk")
                 && !name.starts_with("upgrade_rustdesk_server_pro")
                 && name != "powered_by_me"
+                // SuperRemote: the About page names RustDesk as what the app is based on.
+                && name != "Based on RustDesk"
             {
                 let app_name = crate::get_app_name();
                 if !app_name.contains("RustDesk") {
@@ -425,5 +427,17 @@ mod test {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod superremote_about_tests {
+    #[test]
+    fn the_about_page_names_rustdesk_as_the_base_and_superremote_as_the_app() {
+        // Everywhere else "RustDesk" in a text is the app's own name.
+        assert_eq!(super::translate_locale("About RustDesk".to_owned(), "en"), "About SuperRemote");
+        assert_eq!(super::translate_locale("About RustDesk".to_owned(), "zh-cn"), "关于 SuperRemote");
+        assert_eq!(super::translate_locale("Based on RustDesk".to_owned(), "en"), "Based on RustDesk");
+        assert_eq!(super::translate_locale("Based on RustDesk".to_owned(), "zh-cn"), "基于 RustDesk 开发");
     }
 }

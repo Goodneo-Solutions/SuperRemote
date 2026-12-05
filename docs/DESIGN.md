@@ -381,6 +381,12 @@ programs:
   terminal is refused. Not seen: the same through the interface's buttons, a desktop session (it needs the screen
   permission of macOS), SuperRTC winning the race (TCP did, both ends being one machine), two machines, a network
   between them, and Superroute itself in place of the stand-in.
+- 2026-12-04 — The About pages: SuperRemote 0.1.0 (the product's version; the core keeps the RustDesk version it
+  speaks to peers with), superroute.ca, the privacy policy at superroute.ca/privacy, © SuperRoute Inc., "Based on
+  RustDesk" with RustDesk's own copyright notice and the licence kept, and a link to this source
+  (`flutter/lib/common/about_info.dart`). The app's bundle version is 0.1.0.
+- 2026-12-04 — The server's base: RustDesk's open-source rendezvous and relay server vendored with its history
+  under `server/` and built against this repository's `libs/hbb_common`. Unchanged in what it does so far.
 - Next: the SuperRemote server (§7.1); until it exists a build still names RustDesk's public server as its default,
   which must be gone before any release. ML-DSA-65 identities (SRM7).
 

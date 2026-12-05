@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/about_info.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:get/get.dart';
@@ -1208,20 +1209,27 @@ void showAbout(OverlayDialogManager dialogManager) {
   dialogManager.show((setState, close, context) {
     return CustomAlertDialog(
       title: Text(translate('About RustDesk')),
-      content: Wrap(direction: Axis.vertical, spacing: 12, children: [
-        Text('Version: $version'),
-        InkWell(
-            onTap: () async {
-              const url = 'https://rustdesk.com/';
-              await launchUrl(Uri.parse(url));
-            },
-            child: Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text('rustdesk.com',
-                  style: TextStyle(
-                    decoration: TextDecoration.underline,
-                  )),
-            )),
+      content: Wrap(direction: Axis.vertical, spacing: 10, children: [
+        Text('${translate('Version')}: $kSuperRemoteVersion'),
+        Text('${translate('Based on RustDesk')} $version'),
+        for (final link in [
+          ('${translate('Website')}: $kSuperRemoteWebsiteLabel', kSuperRemoteWebsite),
+          (translate('Privacy Policy'), kSuperRemotePrivacyUrl),
+          (translate('Source code'), kSuperRemoteSourceUrl),
+        ])
+          InkWell(
+              onTap: () => launchUrl(Uri.parse(link.$2)),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(link.$1,
+                    style: const TextStyle(
+                      decoration: TextDecoration.underline,
+                    )),
+              )),
+        Text(
+            'Copyright © ${DateTime.now().year} $kSuperRemoteCopyrightHolder'),
+        Text('Copyright © $kRustDeskCopyrightHolder (RustDesk, AGPL-3.0)',
+            style: const TextStyle(fontSize: 12)),
       ]),
       actions: [],
     );
