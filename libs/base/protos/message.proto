@@ -86,6 +86,9 @@ message LoginRequest {
   string avatar = 17;
   bytes trusted_device_v2_token = 18;
   bool trusted_device_v2_supported = 19;
+  // SuperRemote: a session grant from the device's sign-in provider (docs/DESIGN.md §4.2), under a field
+  // number RustDesk does not use.
+  string provider_grant = 100;
 }
 
 message Terminal {

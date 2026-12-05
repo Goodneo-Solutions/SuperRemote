@@ -3898,6 +3898,8 @@ impl LoginConfigHandler {
             avatar,
             ..Default::default()
         };
+        // SuperRemote: the grant the provider gave this signed-in account for the device, if any.
+        lr.provider_grant = crate::provider::take_grant(&lr.username);
         if self.skips_saved_password() {
             lr.password.clear();
         }

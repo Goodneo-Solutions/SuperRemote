@@ -46,6 +46,8 @@ mod auth_2fa;
 mod trusted_devices;
 // SuperRemote: the link to SuperEdge on the same device (SRM18).
 mod superedge;
+// SuperRemote: registration with the sign-in provider and session grants (SRM19).
+mod provider;
 #[cfg(not(target_os = "ios"))]
 mod clipboard;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

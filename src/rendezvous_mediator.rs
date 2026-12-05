@@ -320,6 +320,8 @@ impl RendezvousMediator {
         // SuperRemote: a device that can be controlled tells the SuperEdge beside it who it is
         // (SRM18). Not for an outgoing-only install, which returned above.
         tokio::spawn(crate::superedge::run());
+        // SuperRemote: the registration with the sign-in provider, which tells the device what it enforces.
+        tokio::spawn(crate::provider::run());
         #[cfg(target_os = "windows")]
         if crate::platform::is_installed() && crate::is_server() {
             crate::updater::start_auto_update();

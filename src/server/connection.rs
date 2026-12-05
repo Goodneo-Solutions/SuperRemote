@@ -3040,7 +3040,46 @@ impl Connection {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
-            if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
+            // SuperRemote (SRM19): a session grant from the device's provider opens the session for that
+            // account without a password; a grant that does not fit is refused and never falls back to the
+            // password; and a bound device takes a password only where its owner allows it.
+            let admission = if self.is_recent_session(false) {
+                // The same session reconnecting was admitted before.
+                crate::provider::Admission::Password
+            } else {
+                crate::provider::admit_login(&self.lr)
+            };
+            let granted = match admission {
+                crate::provider::Admission::Granted(claims) => {
+                    log::info!(
+                        "session grant {} of account {} ({}) for a {} session",
+                        claims.id,
+                        claims.account_id,
+                        claims.account_name,
+                        claims.purpose
+                    );
+                    Some(claims)
+                }
+                crate::provider::Admission::Refused(reason) => {
+                    log::warn!("login from {} refused: {}", lr.my_id, reason);
+                    self.send_login_error(reason).await;
+                    return false;
+                }
+                crate::provider::Admission::Password => None,
+            };
+
+            if let Some(claims) = granted {
+                if !self.send_logon_response_and_keep_alive().await {
+                    return false;
+                }
+                // The account's name as the provider knows it, not what the controller calls itself.
+                let name = if claims.account_name.is_empty() {
+                    lr.my_name.clone()
+                } else {
+                    claims.account_name.clone()
+                };
+                self.try_start_cm(lr.my_id.clone(), name, self.authorized);
+            } else if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
                 || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
             {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -48,6 +48,11 @@ permissions from Superroute, audit, post-quantum security, device operations and
   that starts a named command (Claude Code), and a single-app session that shows and controls one application's
   windows only (the Claude desktop app).
 
+- **SRM21 — A web client in Superroute (settled 2026-12-04).** Superroute's own pages offer a client in the
+  browser: a signed-in person opens a machine from its page without installing anything (§3.2).
+- **SRM22 — The iOS client on the App Store (settled 2026-12-04).** The iOS app (a controller only, SRM1) is
+  published through Apple (§3.2).
+
 ## 2. What RustDesk gives us (the base)
 
 - Rendezvous (device ID, NAT traversal) and relay servers, self-hostable.
@@ -87,6 +92,22 @@ our changes (a monthly merge of upstream releases, reviewed).
 - **Rights.** A session grant names what it is for: the desktop, a terminal shortcut, or one app. An employee can
   then be given one app of a machine and nothing else of it. The device enforces it: a grant for an app opens no
   desktop session.
+
+### 3.2 The web client and the iOS client (SRM21, SRM22; proposals for the build)
+
+- **Web client.** A browser speaks only WebSocket and WebRTC. A SuperRemote device refuses WebRTC (no post-quantum
+  exchange, §5.1), so a browser session goes over WebSocket through the SuperRemote server: the web client needs
+  that server (§7.1) with WebSocket endpoints, and its sessions are always relayed. The exchange and the grant
+  check are this repository's Rust (`pq_kx`, `grant`) built for WebAssembly, under RustDesk's Flutter web interface.
+  The page is Superroute's: the person is already signed in there, the page asks for the grant and starts the
+  session. Built after the server. Not for RustDesk devices at first: reaching those needs a RustDesk server with
+  WebSocket.
+- **iOS.** A controller: the same Flutter app, identifier `ca.superroute.superremote`, with signing in, the device
+  list and sessions by grant. To settle before submitting: this code is AGPL-3.0 and its copyright is RustDesk's
+  authors', not ours; the App Store's terms and (A)GPL software by other authors are a known friction (the
+  licence forbids added restrictions, the store adds some). RustDesk publishes its own app there as the copyright
+  holder, which we are not. Options: ask RustDesk's authors for an exception or a licence for the iOS build, or
+  accept the risk as other forks do. Not legal advice; it needs a decision.
 
 ## 4. Access: without an account, or through a sign-in provider
 
@@ -281,8 +302,17 @@ programs:
 - 2026-12-04 — Session grants, the device's side: `libs/hbb_common/src/grant.rs` checks a provider's grant (form
   `srg1.<payload>.<signature>`, ML-DSA-65 over `"superremote-grant-v1\n"` + payload): the signature, the device
   and its key, the purpose (`desktop` or `terminal`), the times, and that a grant opens one session. Tested
-  against a grant made by Superroute's own signer (`testdata/superroute_grant.json`, a test key). Not wired into
-  a connection yet: a device does not ask for a grant and still accepts a password.
+  against a grant made by Superroute's own signer (`testdata/superroute_grant.json`, a test key).
+- 2026-12-04 — Grants in a connection, and the device's registration (`src/provider.rs`). The login request
+  carries a grant (`LoginRequest.provider_grant`, field 100). The device: a valid grant opens the session for that
+  account without a password; a grant that does not fit is refused and never falls back to the password; a bound
+  device takes a password only where its owner allows it; an unbound device is as RustDesk's. Every device runs
+  the registration poll (uid minted once, a proof that it holds its key, the pairing code while unclaimed) and
+  keeps what it is told — bound, password access, the provider's grant key — in `SuperRemote_provider.toml`
+  beside the settings, not among the options a person at the machine can set. Provider API: option
+  `provider-api`, by default Superroute's. Not built: the controller asking the provider for a grant (it needs
+  the sign-in), the interface (sign-in, device list, the pairing code on screen), a grant for a reconnecting
+  session, and any test of this on two real machines.
 - Next: the SuperRemote server (§7.1); until it exists a build still names RustDesk's public server as its default,
   which must be gone before any release. ML-DSA-65 identities (SRM7).
 
