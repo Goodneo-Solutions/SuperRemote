@@ -38,6 +38,11 @@ permissions from Superroute, audit, post-quantum security, device operations and
   device then belongs, without anyone signing in at it, to the client and the customer that own that device id
   (§7.2).
 
+- **SRM19 — Signing in with a Superroute account, and whose machines a person reaches (settled 2026-12-04).**
+  SuperRemote can be signed in to with a Superroute account. After signing in: a client and its employees reach the
+  machines of their own client, and an employee can be given access machine by machine; a customer reaches the
+  machines of that customer. Superroute decides and lists them; the app shows the list it is given (§4.2).
+
 ## 2. What RustDesk gives us (the base)
 
 - Rendezvous (device ID, NAT traversal) and relay servers, self-hostable.
