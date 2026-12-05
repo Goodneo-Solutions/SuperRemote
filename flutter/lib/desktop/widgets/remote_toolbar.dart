@@ -340,18 +340,16 @@ class _ToolbarTheme {
   static const double buttonHMargin = 0;
   static const double buttonVMargin = 3;
   static const double railWidth = 50;
-  static const Color railColor = Color(0xF0161A22);
+  static const Color railColor = Color(0xF21A1D26);
   static const Color railBorder = Color(0x26FFFFFF);
   static const double iconRadius = 10;
   static const double elevation = 3;
 
   static double dividerSpaceToAction = isWindows ? 8 : 14;
 
-  static double menuBorderRadius = 14.0;
-  static EdgeInsets menuPadding = isWindows
-      ? EdgeInsets.fromLTRB(4, 12, 4, 12)
-      : EdgeInsets.fromLTRB(6, 14, 6, 14);
-  static const double menuButtonBorderRadius = 6.0;
+  static double menuBorderRadius = 16.0;
+  static EdgeInsets menuPadding = const EdgeInsets.all(6);
+  static const double menuButtonBorderRadius = 9.0;
 
   static Color borderColor(BuildContext context) =>
       MyTheme.color(context).border3 ?? MyTheme.border;
@@ -520,20 +518,47 @@ IconData? _osdIconFor(Widget? child) {
   return _osdIconsByText![text];
 }
 
-Widget? _osdLeading(Widget? child) {
+const Color _osdAccent = Color(0xFF5B9BFF);
+
+/// An entry's icon in its tile; a plain tile keeps the texts in one column.
+Widget _osdTile(Widget? child, {bool on = false}) {
   final icon = _osdIconFor(child);
-  return icon == null ? null : Icon(icon, size: 18);
+  return Container(
+    width: 26,
+    height: 26,
+    decoration: BoxDecoration(
+      color: on ? const Color(0x335B9BFF) : const Color(0x14FFFFFF),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Icon(icon ?? Icons.circle,
+        size: icon == null ? 5 : 16,
+        color: on ? _osdAccent : const Color(0xD9FFFFFF)),
+  );
 }
 
-/// The entry's child with its icon before it, for the entries that have no leading slot.
-Widget? _osdWithIcon(Widget? child) {
-  final icon = _osdIconFor(child);
-  if (icon == null || child == null) return child;
-  return Row(mainAxisSize: MainAxisSize.min, children: [
-    Icon(icon, size: 18, color: const Color(0xCCFFFFFF)),
-    const SizedBox(width: 10),
-    Flexible(child: child),
-  ]);
+Widget? _osdLeading(Widget? child) => _osdTile(child);
+
+/// A switch drawn small, for the entries that are on or off.
+Widget _osdSwitch(bool on, bool enabled) {
+  return AnimatedContainer(
+    duration: const Duration(milliseconds: 140),
+    width: 30,
+    height: 18,
+    padding: const EdgeInsets.all(2),
+    alignment: on ? Alignment.centerRight : Alignment.centerLeft,
+    decoration: BoxDecoration(
+      color: on
+          ? (enabled ? _osdAccent : const Color(0x665B9BFF))
+          : const Color(0x33FFFFFF),
+      borderRadius: BorderRadius.circular(9),
+    ),
+    child: Container(
+      width: 14,
+      height: 14,
+      decoration: const BoxDecoration(
+          color: Colors.white, shape: BoxShape.circle),
+    ),
+  );
 }
 
 /// One button's face on the rail. The colour a caller gives says what state it is in.
@@ -1167,7 +1192,9 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
                   : Colors.white),
           iconColor: const MaterialStatePropertyAll(Color(0xCCFFFFFF)),
           overlayColor: const MaterialStatePropertyAll(Color(0x24FFFFFF)),
-          minimumSize: MaterialStatePropertyAll(Size(64, 34)),
+          minimumSize: MaterialStatePropertyAll(Size(220, 38)),
+          padding: const MaterialStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: 8)),
           textStyle: MaterialStatePropertyAll(
             TextStyle(fontWeight: FontWeight.normal),
           ),
@@ -3481,16 +3508,18 @@ class CkbMenuButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CheckboxMenuButton(
+    final on = value == true;
+    return MenuItemButton(
       key: key,
-      value: value,
-      child: _osdWithIcon(child),
-      onChanged: onChanged != null
-          ? (bool? value) {
+      leadingIcon: _osdTile(child, on: on),
+      trailingIcon: _osdSwitch(on, onChanged != null).paddingOnly(left: 14),
+      child: child,
+      onPressed: onChanged != null
+          ? () {
               if (ffi != null) {
                 _menuDismissCallback(ffi!);
               }
-              onChanged?.call(value);
+              onChanged?.call(!on);
             }
           : null,
     );
@@ -3517,13 +3546,21 @@ class RdoMenuButton<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return RadioMenuButton(
-      value: value,
-      groupValue: groupValue,
-      child: _osdWithIcon(child),
+    final on = value == groupValue;
+    return MenuItemButton(
       closeOnActivate: closeOnActivate,
-      onChanged: onChanged != null
-          ? (T? value) {
+      leadingIcon: _osdTile(child, on: on),
+      trailingIcon: Icon(Icons.check_rounded,
+              size: 18, color: on ? _osdAccent : Colors.transparent)
+          .paddingOnly(left: 14),
+      child: on
+          ? DefaultTextStyle.merge(
+              style: const TextStyle(
+                  color: _osdAccent, fontWeight: FontWeight.w600),
+              child: child ?? const SizedBox.shrink())
+          : child,
+      onPressed: onChanged != null
+          ? () {
               if (ffi != null && closeOnActivate) {
                 _menuDismissCallback(ffi!);
               }
