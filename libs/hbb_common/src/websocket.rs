@@ -369,6 +369,17 @@ impl WsFramedStream {
         self.encrypt.is_some()
     }
 
+    /// SuperRemote: the key just set came out of the post-quantum exchange.
+    pub fn mark_post_quantum(&mut self) {
+        if let Some(e) = self.encrypt.as_mut() {
+            e.mark_post_quantum();
+        }
+    }
+
+    pub fn is_post_quantum(&self) -> bool {
+        self.encrypt.as_ref().map_or(false, |e| e.is_post_quantum())
+    }
+
     #[inline]
     pub async fn send(&mut self, msg: &impl Message) -> ResultType<()> {
         self.send_raw(msg.write_to_bytes()?).await

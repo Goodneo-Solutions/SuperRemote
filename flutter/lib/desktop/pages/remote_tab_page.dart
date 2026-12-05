@@ -161,8 +161,10 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
                 connectionType.secure.value == ConnectionType.strSecure;
             bool direct =
                 connectionType.direct.value == ConnectionType.strDirect;
+            final postQuantum = connectionType.postQuantum.value;
             String msgConn = getConnectionText(
-                secure, direct, connectionType.stream_type.value);
+                secure, direct, connectionType.stream_type.value,
+                postQuantum: postQuantum);
             var msgFingerprint = '${translate('Fingerprint')}:\n';
             var fingerprint = FingerprintState.find(key).value;
             if (fingerprint.isEmpty) {
@@ -188,6 +190,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
                     height: themeConf.iconSize,
                   ).paddingOnly(right: 5),
                 ),
+                buildPostQuantumBadge(postQuantum).paddingOnly(right: 5),
                 label,
                 unreadMessageCountBuilder(UnreadChatCountState.find(key))
                     .marginOnly(left: 4),

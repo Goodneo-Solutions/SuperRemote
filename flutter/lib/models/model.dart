@@ -67,6 +67,8 @@ class CachedPeerData {
   bool secure = false;
   bool direct = false;
   String streamType = '';
+  // SuperRemote: the session key came out of the post-quantum exchange.
+  bool postQuantum = false;
 
   CachedPeerData();
 
@@ -80,6 +82,7 @@ class CachedPeerData {
       'secure': secure,
       'direct': direct,
       'streamType': streamType,
+      'postQuantum': postQuantum,
     });
   }
 
@@ -96,6 +99,7 @@ class CachedPeerData {
       data.secure = map['secure'];
       data.direct = map['direct'];
       data.streamType = map['streamType'];
+      data.postQuantum = map['postQuantum'] == true;
       return data;
     } catch (e) {
       debugPrint('Failed to parse CachedPeerData: $e');
@@ -264,8 +268,9 @@ class FfiModel with ChangeNotifier {
     timerScreenshot?.cancel();
   }
 
-  setConnectionType(
-      String peerId, bool secure, bool direct, String streamType) {
+  setConnectionType(String peerId, bool secure, bool direct, String streamType,
+      bool postQuantum) {
+    cachedPeerData.postQuantum = postQuantum;
     cachedPeerData.secure = secure;
     cachedPeerData.direct = direct;
     cachedPeerData.streamType = streamType;
@@ -276,6 +281,7 @@ class FfiModel with ChangeNotifier {
       connectionType.setSecure(secure);
       connectionType.setDirect(direct);
       connectionType.setStreamType(streamType);
+      connectionType.setPostQuantum(postQuantum);
     } catch (e) {
       //
     }
@@ -290,7 +296,8 @@ class FfiModel with ChangeNotifier {
       final iconWidget =
           SvgPicture.asset('assets/$icon.svg', width: 48, height: 48);
       String connectionText =
-          getConnectionText(secure!, direct!, cachedPeerData.streamType);
+          getConnectionText(secure!, direct!, cachedPeerData.streamType,
+              postQuantum: cachedPeerData.postQuantum);
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -319,7 +326,8 @@ class FfiModel with ChangeNotifier {
       'link': '',
     }, sessionId, peerId);
     updatePrivacyMode(data.updatePrivacyMode, sessionId, peerId);
-    setConnectionType(peerId, data.secure, data.direct, data.streamType);
+    setConnectionType(peerId, data.secure, data.direct, data.streamType,
+        data.postQuantum);
     await handlePeerInfo(data.peerInfo, peerId, true);
     if (data.lastCursorId.isNotEmpty) {
       updateLastCursorId(data.lastCursorId);
@@ -345,7 +353,8 @@ class FfiModel with ChangeNotifier {
         handlePlatformAdditions(evt, sessionId, peerId);
       } else if (name == 'connection_ready') {
         setConnectionType(peerId, evt['secure'] == 'true',
-            evt['direct'] == 'true', evt['stream_type'] ?? '');
+            evt['direct'] == 'true', evt['stream_type'] ?? '',
+            evt['post_quantum'] == 'true');
         resetRestartReconnectState();
       } else if (name == 'switch_display') {
         // switch display is kept for backward compatibility

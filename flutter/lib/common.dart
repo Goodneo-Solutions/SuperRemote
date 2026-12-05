@@ -4232,7 +4232,42 @@ String get appName {
   return _appName;
 }
 
-String getConnectionText(bool secure, bool direct, String streamType) {
+/// SuperRemote: the line that says whether a session's key exchange is post-quantum.
+/// A session to a RustDesk device is not.
+String getPostQuantumText(bool postQuantum) => translate(postQuantum
+    ? 'Post-quantum key exchange'
+    : 'No post-quantum key exchange');
+
+/// SuperRemote: the mark beside a session's connection icon. Blue when the key exchange is
+/// post-quantum, orange with the letters struck through when it is not.
+Widget buildPostQuantumBadge(bool postQuantum, {double fontSize = 9}) {
+  return Tooltip(
+    message: getPostQuantumText(postQuantum),
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+      decoration: BoxDecoration(
+        color: postQuantum ? const Color(0xFF1A55C6) : const Color(0xFFFD7E14),
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(
+        'PQ',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: fontSize,
+          fontWeight: FontWeight.bold,
+          height: 1.1,
+          decoration:
+              postQuantum ? TextDecoration.none : TextDecoration.lineThrough,
+          decorationColor: Colors.white,
+          decorationThickness: 2,
+        ),
+      ),
+    ),
+  );
+}
+
+String getConnectionText(bool secure, bool direct, String streamType,
+    {bool? postQuantum}) {
   String connectionText;
   if (secure && direct) {
     connectionText = translate("Direct and encrypted connection");
@@ -4246,11 +4281,13 @@ String getConnectionText(bool secure, bool direct, String streamType) {
   if (streamType == 'Relay') {
     streamType = 'TCP';
   }
-  if (streamType.isEmpty) {
-    return connectionText;
-  } else {
-    return '$connectionText ($streamType)';
+  if (streamType.isNotEmpty) {
+    connectionText = '$connectionText ($streamType)';
   }
+  if (postQuantum != null) {
+    connectionText = '$connectionText\n${getPostQuantumText(postQuantum)}';
+  }
+  return connectionText;
 }
 
 String decode_http_response(http.Response resp) {

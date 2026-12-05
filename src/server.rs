@@ -363,6 +363,9 @@ pub(crate) async fn identity_handshake_as(
                                     picked: pk.kx_version,
                                 },
                             )?;
+                            if post_quantum {
+                                stream.mark_post_quantum();
+                            }
                         } else if pk.asymmetric_value.is_empty() {
                             Config::set_key_confirmed(false);
                             log::info!("Force to update pk");

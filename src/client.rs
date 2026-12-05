@@ -1737,8 +1737,9 @@ impl Client {
                                 } else {
                                     crate::common::decode_id_pk_pq(&si.id, &sign_pk)?
                                 };
+                                let post_quantum = hbb_common::pq_kx::offered(&pq_kem_pk);
                                 let (pq_ciphertext, key) =
-                                    if hbb_common::pq_kx::offered(&pq_kem_pk) {
+                                    if post_quantum {
                                         let (ciphertext, key) =
                                             hbb_common::pq_kx::initiate(&key, &pq_kem_pk)?;
                                         log::info!("post-quantum key exchange with {}", peer_id);
@@ -1769,6 +1770,11 @@ impl Client {
                                         picked,
                                     },
                                 )?;
+                                if post_quantum {
+                                    // Read by the interface: it says whether a session is
+                                    // post-quantum (a session to a RustDesk device is not).
+                                    conn.mark_post_quantum();
+                                }
                             } else {
                                 if is_webrtc {
                                     bail!("WebRTC handshake id mismatch (possible MITM)");
@@ -5931,6 +5937,8 @@ mod kx_tests {
                 .await
                 .unwrap();
         assert!(pk.is_some() && conn.is_secured());
+        // The stub is a RustDesk device: the interface is told the session is not post-quantum.
+        assert!(!conn.is_post_quantum());
         conn.send(&test_delay(1)).await.unwrap();
         let decrypted = matches!(conn.next().await, Some(Ok(b)) if delay_in(&b) == Some(2));
         (seen.await.unwrap(), decrypted)
@@ -5995,6 +6003,7 @@ mod kx_tests {
             .await
             .unwrap();
         assert!(conn.is_secured());
+        assert!(conn.is_post_quantum(), "the interface is told the session is post-quantum");
         conn.send(&test_delay(1)).await.unwrap();
         let decrypted = matches!(conn.next().await, Some(Ok(b)) if delay_in(&b) == Some(2));
         let (post_quantum, device_decrypted) = device.await.unwrap().unwrap();

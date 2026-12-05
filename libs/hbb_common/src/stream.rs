@@ -105,6 +105,28 @@ impl Stream {
         }
     }
 
+    /// SuperRemote: the stream key just set came out of the post-quantum exchange (SRM16).
+    /// Call after `set_negotiated_key`. A WebRTC stream never is: DTLS keys it.
+    pub fn mark_post_quantum(&mut self) {
+        match self {
+            #[cfg(feature = "webrtc")]
+            Stream::WebRTC(_) => {}
+            Stream::WebSocket(s) => s.mark_post_quantum(),
+            Stream::Tcp(s) => s.mark_post_quantum(),
+        }
+    }
+
+    /// Whether this stream is keyed by the post-quantum exchange. False for a session with a
+    /// RustDesk device, and for a stream that is not encrypted.
+    pub fn is_post_quantum(&self) -> bool {
+        match self {
+            #[cfg(feature = "webrtc")]
+            Stream::WebRTC(_) => false,
+            Stream::WebSocket(s) => s.is_post_quantum(),
+            Stream::Tcp(s) => s.is_post_quantum(),
+        }
+    }
+
     /// An opaque token that changes whenever bytes have arrived from the peer, a fragment of a
     /// message that is still incomplete included. Compare successive samples; the value itself
     /// means nothing. `None` where the transport reports no such thing.

@@ -58,9 +58,10 @@ pub struct KxTranscript<'a> {
     pub picked: u32,
 }
 
-/// The sending key, the send and receive counters, and the receiving key where it differs.
+/// The sending key, the send and receive counters, the receiving key where it differs, and
+/// (SuperRemote) whether the key came out of the post-quantum exchange (`pq_kx`).
 #[derive(Clone)]
-pub struct Encrypt(pub Key, pub u64, pub u64, Option<Key>);
+pub struct Encrypt(pub Key, pub u64, pub u64, Option<Key>, bool);
 
 pub struct FramedStream(
     pub Framed<DynTcpStream, BytesCodec>,
@@ -235,6 +236,17 @@ impl FramedStream {
         self.2 = Some(Encrypt::new(key));
     }
 
+    /// SuperRemote: the key just set came out of the post-quantum exchange.
+    pub fn mark_post_quantum(&mut self) {
+        if let Some(e) = self.2.as_mut() {
+            e.mark_post_quantum();
+        }
+    }
+
+    pub fn is_post_quantum(&self) -> bool {
+        self.2.as_ref().map_or(false, |e| e.is_post_quantum())
+    }
+
     pub fn set_key_split(
         &mut self,
         key: Key,
@@ -340,7 +352,7 @@ impl<R: AsyncRead + AsyncWrite + Unpin> TcpStreamTrait for R {}
 
 impl Encrypt {
     pub fn new(key: Key) -> Self {
-        Self(key, 0, 0, None)
+        Self(key, 0, 0, None, false)
     }
 
     /// Version 1: the initiator, the side that sent the sealed key, sends under one subkey and
@@ -349,10 +361,19 @@ impl Encrypt {
         let initiator = Self::derive_subkey(&key, KX_SPLIT_INITIATOR, t)?;
         let responder = Self::derive_subkey(&key, KX_SPLIT_RESPONDER, t)?;
         Ok(if is_initiator {
-            Self(initiator, 0, 0, Some(responder))
+            Self(initiator, 0, 0, Some(responder), false)
         } else {
-            Self(responder, 0, 0, Some(initiator))
+            Self(responder, 0, 0, Some(initiator), false)
         })
+    }
+
+    /// SuperRemote: records that the key came out of the post-quantum exchange.
+    pub fn mark_post_quantum(&mut self) {
+        self.4 = true;
+    }
+
+    pub fn is_post_quantum(&self) -> bool {
+        self.4
     }
 
     fn derive_subkey(key: &Key, direction: u8, t: &KxTranscript) -> ResultType<Key> {
@@ -473,7 +494,7 @@ mod tests {
             advertised: 1,
             picked: 1,
         };
-        let Encrypt(send, _, _, recv) = Encrypt::new_split(key.clone(), true, &t).unwrap();
+        let Encrypt(send, _, _, recv, _) = Encrypt::new_split(key.clone(), true, &t).unwrap();
         assert_eq!(
             hex(&send.0),
             "c189ec6e1935c0751cfc85a0f075405cae507d7925bb19687caf56cbb54e0ecf"
@@ -484,7 +505,7 @@ mod tests {
         );
         // With the two versions equal, swapping their order in the derivation would go unseen.
         t.advertised = 3;
-        let Encrypt(send, _, _, recv) = Encrypt::new_split(key, true, &t).unwrap();
+        let Encrypt(send, _, _, recv, _) = Encrypt::new_split(key, true, &t).unwrap();
         assert_eq!(
             hex(&send.0),
             "25b0778ae600f9731c7fa457d1cc5d40071b0aa3d34c90b53e1d5344b0e7123a"

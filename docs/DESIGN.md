@@ -28,6 +28,11 @@ permissions from Superroute, audit, post-quantum security, device operations and
   A RustDesk controller can never connect to a SuperRemote device: RustDesk has no post-quantum key exchange, and a
   SuperRemote device accepts a session only after one (§5.1). This is not a setting.
 
+- **SRM17 — A server joined to Superroute's clients (direction settled 2026-12-04; details in §7.1 are proposals).**
+  SuperRemote's own rendezvous and relay server works closely with Superroute's client system: a device enrolled
+  through Superroute belongs to a Superroute client, and the server lets a controller reach it only with that
+  client's permission.
+
 ## 2. What RustDesk gives us (the base)
 
 - Rendezvous (device ID, NAT traversal) and relay servers, self-hostable.
@@ -136,7 +141,7 @@ server (SRM7), direct access by IP address to a SuperRemote device does not work
 Not covered yet: the identity that signs the exchange is RustDesk's Ed25519
 key, so the session's *secrecy* is post-quantum and its *authentication* is not until ML-DSA-65 device identities
 (SRM7); the connection to a rendezvous server is RustDesk's until SuperRemote's servers exist. A session to a
-RustDesk device is not post-quantum at all, and the controller's interface has to say so (to do).
+RustDesk device is not post-quantum at all, and the controller's interface says so (the "PQ" mark, §10).
 
 Code: `libs/hbb_common/src/pq_kx.rs` (the exchange and the refusal rule), `src/server.rs` `identity_handshake_as`
 (device), `src/client.rs` `secure_connection` (controller); tests in `pq_kx` and `client::kx_tests`.
@@ -165,6 +170,44 @@ controller app (Flutter UI + Rust core)  ── sign-in / grants (optional) ─�
 - Servers: the forked rendezvous and relay servers, self-hosted; accounts and permissions come only from providers,
   never from these servers.
 
+### 7.1 The SuperRemote server and Superroute's clients (SRM17, proposal)
+
+One server program (rendezvous and relay, forked from RustDesk's server, AGPL-3.0, in the public repository). It
+knows nothing of accounts by itself; it is told which provider to trust (the provider's address and ML-DSA-65
+public key, in its configuration) and enforces what that provider signs. With Superroute as the provider:
+
+- **Enrolment.** A device joins with an enrolment token Superroute signed: the client, the device (for a device
+  Superroute already manages, its existing device record) and the device's public key. The server keeps
+  device → client. A device ID is given by the server and never changes owner without a new enrolment.
+- **Reaching a managed device.** A controller's request for a managed device carries the session grant of §4.2. The
+  server checks the signature, the device, the expiry and that the grant is from the device's own provider, with the
+  provider's public key and without a call to Superroute per session. Without a valid grant the server neither
+  answers where the device is nor relays to it. The device checks the same grant again itself (§4.2): the server is
+  a second lock, not the only one.
+- **Devices without an account (SRM4).** Served as RustDesk serves them: ID and password. Whether Superroute's hosted
+  server takes such devices, or only a self-hosted one does, is an open question (§11).
+- **Audit and usage.** The server reports each session's start, end, path (direct or relayed) and relayed volume to
+  the provider, per client. It never sees session contents (end to end, §5).
+- **RustDesk devices.** Not registered on this server. To reach a RustDesk device the controller uses the RustDesk
+  server chosen in its settings, apart from the SuperRemote server.
+- **In Superroute.** Device registry, grants, audit pages and the "connect" button on device pages are Superroute's
+  (its own design document, not in this repository). Only public keys and public addresses are configured here.
+
+### 7.2 SuperEdge as the controlled side (proposal)
+
+SuperEdge is the agent Superroute's field devices already run (Android; Windows, macOS, Linux and Raspberry Pi). It
+is not open source, so it does not contain SuperRemote's core: code linked with the core is AGPL-3.0. They stay two
+programs:
+
+- SuperEdge installs and updates the SuperRemote agent as it updates itself, enrols it with the device's existing
+  Superroute record (no second registration, no code typed at the device), and reports whether it runs.
+- A session is started over SuperEdge's existing command channel: Superroute tells the device a granted session is
+  coming, and the SuperRemote agent, otherwise idle, registers and accepts that one session. A locker is then not
+  reachable for remote control except while a granted session is being set up.
+- The screen and input are the SuperRemote agent's. On Android this needs the screen-capture consent and an
+  accessibility service; on devices where SuperEdge is device owner both are granted without a person at the
+  device (SRM10).
+
 ## 8. Open source boundary
 
 - Public (AGPL-3.0): the apps, the agents, the rendezvous and relay servers, the provider protocol (documented, so
@@ -186,15 +229,26 @@ controller app (Flutter UI + Rust core)  ── sign-in / grants (optional) ─�
 - 2026-12-04 — RustDesk 1.5.3 imported with its history (`upstream-1.5.3`), `hbb_common` vendored with its history
   under `libs/hbb_common` (no submodule). Peer key exchange with ML-KEM-768 and the one-way rule with RustDesk
   (SRM16, §5.1). App icons (`res/branding/generate.py` writes every icon the apps read).
-- Next: the app's own name, identifiers and data directory (today a build still calls itself RustDesk and would
-  share RustDesk's settings on the same computer); no RustDesk public server as the default for SuperRemote devices,
-  with a separate server choice for reaching RustDesk devices; the controller shows whether a session is
-  post-quantum; SuperRemote's rendezvous and relay servers.
+- 2026-12-04 — The app's own name and identifiers: SuperRemote, `ca.superroute.superremote` (macOS and iOS bundle,
+  Android application id, Linux application id), organisation `ca.superroute` for the settings directory and the
+  macOS service labels, URI scheme `superremote://`. Settings, logs, IPC channels and services are apart from a
+  RustDesk on the same computer. Kept as RustDesk's on purpose, to keep upstream merges small: the Rust crate and
+  library names (`rustdesk`, `librustdesk`), the Android code namespace, RustDesk's updater (off: SuperRemote is a
+  "custom client" in RustDesk's sense, so it never updates itself to a RustDesk release). Not done: Linux packages
+  (deb, rpm, the service and desktop files in `res/`), the Windows installer, `build.py`, the CI workflows, links
+  to rustdesk.com in the interface.
+- 2026-12-04 — The controller shows whether a session is post-quantum: a "PQ" mark on the session tab (blue; orange
+  and struck through for a session to a RustDesk device) and a line in the connection text on desktop and mobile.
+  The stream records it (`Stream::is_post_quantum`), the interface event `connection_ready` carries `post_quantum`.
+- Next: the SuperRemote server (§7.1); until it exists a build still names RustDesk's public server as its default,
+  which must be gone before any release. ML-DSA-65 identities (SRM7).
 
 Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.
 
 ## 11. Open questions
 
+- Does Superroute's hosted server take devices without an account (SRM4), or only enrolled devices, leaving
+  account-less use to self-hosted servers?
 - Phase 1 order: field devices (lockers, kiosks) first, or office computers first?
 - Hosting of the rendezvous and relay servers: Superroute's existing relay hosts, or new ones per region.
 - Store distribution: Google Play's rules on accessibility services and Apple's review of a remote-control app;
