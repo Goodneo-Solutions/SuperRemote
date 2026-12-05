@@ -658,6 +658,8 @@ impl WebRTCStream {
         webrtc::sctp::association::set_no_congestion_control(!Self::get_cc_enabled());
 
         // Create the API object
+        // DTLS builds its certificate verifiers on the process default rustls provider.
+        crate::tls::install_default_provider();
         let api = APIBuilder::new().with_setting_engine(s).build();
 
         // Prepare the configuration, get ICE servers from config

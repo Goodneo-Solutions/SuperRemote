@@ -2,6 +2,33 @@ use std::{collections::HashMap, sync::RwLock};
 
 use crate::config::allow_insecure_tls_fallback;
 
+static INSTALL_PROVIDER: std::sync::Once = std::sync::Once::new();
+
+/// Makes aws-lc-rs, with post-quantum hybrid key exchange preferred, the process-wide rustls provider.
+///
+/// X25519MLKEM768 is offered first and the classic groups (X25519, P-256, P-384) stay, so a server without ML-KEM
+/// goes on with X25519 as before. reqwest, tokio-tungstenite and tokio-rustls are built without a provider of their
+/// own, so this must have run before the first rustls client is built: every place here that builds one calls it.
+/// Safe to call any number of times; a provider installed earlier by another part of the program is left in place.
+pub fn install_default_provider() {
+    INSTALL_PROVIDER.call_once(|| {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    });
+}
+
+/// Names of the key exchange groups rustls offers, in the order offered.
+pub fn kx_group_names() -> Vec<String> {
+    install_default_provider();
+    match rustls::crypto::CryptoProvider::get_default() {
+        Some(provider) => provider
+            .kx_groups
+            .iter()
+            .map(|group| format!("{:?}", group.name()))
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum TlsType {
     Plain,

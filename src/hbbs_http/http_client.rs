@@ -27,6 +27,8 @@ macro_rules! configure_http_client {
                 }
             }
             TlsType::Rustls => {
+                // reqwest carries no rustls provider of its own.
+                hbb_common::tls::install_default_provider();
                 #[cfg(any(target_os = "android", target_os = "ios"))]
                 match hbb_common::verifier::client_config($danger_accept_invalid_cert) {
                     Ok(client_config) => {
