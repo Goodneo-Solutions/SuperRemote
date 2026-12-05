@@ -441,8 +441,11 @@ impl RendezvousServer {
             match msg_in.union {
                 Some(rendezvous_message::Union::RegisterPeer(rp)) => {
                     // B registered
-                    if crate::provider::key().is_some() {
-                        // SuperRemote: see RegisterPk below.
+                    // SuperRemote: see RegisterPk below. The server's own watchdog, which asks from
+                    // this machine under a name no device has, is still answered.
+                    if crate::provider::key().is_some()
+                        && !(rp.id == "(:test_hbbs:)" && addr.ip().to_canonical().is_loopback())
+                    {
                         return Ok(());
                     }
                     if !rp.id.is_empty() && rp.id.len() <= MAX_PEER_ID_LEN {
