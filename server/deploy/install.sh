@@ -16,9 +16,19 @@
 #   SUPERREMOTE_SERVER_TOKEN  the token the server reports sessions with; the provider holds the same value
 #   SUPERREMOTE_PROVIDER_API  where the provider takes the reports (default https://api.superroute.ca)
 #
-# Ports to open on the host: TCP 21115, 21116, 21117. The WebSocket ports (21118, 21119) have no key exchange of
-# their own: each service drops what reaches its WebSocket port from outside the host before it starts, so that
-# only a TLS front on the host itself can use it. UDP is not used.
+#
+# For browsers (web/), optional, kept in /etc/superremote/web.env once given:
+#   SUPERREMOTE_WEB_SOURCE       the address range the host's TLS front reaches the services from, when it is not
+#                                the loopback interface (a container network, e.g. 10.0.1.0/24)
+#   SUPERREMOTE_WEB_TRAEFIK_DIR  the directory of a Traefik file provider on the host: the script writes
+#                                superremote-web.yaml there, which serves wss://<SUPERREMOTE_HOST>/ws/id (rendezvous)
+#                                and /ws/relay (relay) with a certificate of the resolver SUPERREMOTE_WEB_RESOLVER
+#                                (default letsencrypt) on the entry point SUPERREMOTE_WEB_ENTRYPOINT (default https),
+#                                towards SUPERREMOTE_WEB_UPSTREAM (default host.docker.internal)
+#
+# Ports to open on the host: TCP 21115, 21116, 21117. The WebSocket ports (21118, 21119) are not for the outside:
+# each service drops what reaches its WebSocket port from outside the host before it starts, so that only a TLS
+# front on the host itself can use it (a browser speaks WebSocket over TLS only). UDP is not used.
 set -euo pipefail
 
 VERSION="${1:?usage: server/deploy/install.sh <tag> <user@host> [ssh port]}"
@@ -48,7 +58,9 @@ for name in hbbs hbbr; do
     "${SSH[@]}" "cat > /tmp/superremote-$name-$VERSION" < "$BIN/$name"
 done
 "${SSH[@]}" "VERSION=$VERSION SUPERREMOTE_HOST=${SUPERREMOTE_HOST:-} SUPERREMOTE_PROVIDER_KEY=${SUPERREMOTE_PROVIDER_KEY:-} \
-SUPERREMOTE_SERVER_TOKEN=${SUPERREMOTE_SERVER_TOKEN:-} SUPERREMOTE_PROVIDER_API=${SUPERREMOTE_PROVIDER_API:-https://api.superroute.ca} bash -s" <<'REMOTE'
+SUPERREMOTE_SERVER_TOKEN=${SUPERREMOTE_SERVER_TOKEN:-} SUPERREMOTE_PROVIDER_API=${SUPERREMOTE_PROVIDER_API:-https://api.superroute.ca} \
+WEB_SOURCE=${SUPERREMOTE_WEB_SOURCE:-} WEB_TRAEFIK_DIR=${SUPERREMOTE_WEB_TRAEFIK_DIR:-} WEB_RESOLVER=${SUPERREMOTE_WEB_RESOLVER:-letsencrypt} \
+WEB_ENTRYPOINT=${SUPERREMOTE_WEB_ENTRYPOINT:-https} WEB_UPSTREAM=${SUPERREMOTE_WEB_UPSTREAM:-host.docker.internal} bash -s" <<'REMOTE'
 set -euo pipefail
 S=""; [ "$(id -u)" -eq 0 ] || S="sudo -n"
 $S mkdir -p /opt/superremote /etc/superremote /var/lib/superremote
@@ -73,6 +85,21 @@ ENV
     $S chmod 640 /etc/superremote/superremote.env
     $S chown root:superremote /etc/superremote/superremote.env
 fi
+# The browsers' front: what was given now is kept; what was given before is used again.
+if [ -n "$WEB_SOURCE$WEB_TRAEFIK_DIR" ]; then
+    case "$WEB_SOURCE" in *[!0-9./]*) echo "SUPERREMOTE_WEB_SOURCE: an IPv4 range, e.g. 10.0.1.0/24" >&2; exit 1;; esac
+    $S tee /etc/superremote/web.env >/dev/null <<ENV
+WEB_SOURCE=$WEB_SOURCE
+WEB_TRAEFIK_DIR=$WEB_TRAEFIK_DIR
+WEB_RESOLVER=$WEB_RESOLVER
+WEB_ENTRYPOINT=$WEB_ENTRYPOINT
+WEB_UPSTREAM=$WEB_UPSTREAM
+ENV
+elif $S test -f /etc/superremote/web.env; then
+    eval "$($S cat /etc/superremote/web.env)"
+fi
+ALLOW=""
+[ -z "$WEB_SOURCE" ] || ALLOW="iptables -C INPUT -s $WEB_SOURCE -p tcp --dport %p -j ACCEPT 2>/dev/null || iptables -I INPUT -s $WEB_SOURCE -p tcp --dport %p -j ACCEPT;"
 unit() { # name, description, command, WebSocket port
     $S tee "/etc/systemd/system/$1.service" >/dev/null <<UNIT
 [Unit]
@@ -84,7 +111,7 @@ Wants=network-online.target
 User=superremote
 WorkingDirectory=/var/lib/superremote
 EnvironmentFile=/etc/superremote/superremote.env
-ExecStartPre=+/bin/sh -c "for t in iptables ip6tables; do command -v \$t >/dev/null || continue; \$t -C INPUT ! -i lo -p tcp --dport $4 -j DROP 2>/dev/null || \$t -I INPUT ! -i lo -p tcp --dport $4 -j DROP; done"
+ExecStartPre=+/bin/sh -c "for t in iptables ip6tables; do command -v \$t >/dev/null || continue; \$t -C INPUT ! -i lo -p tcp --dport $4 -j DROP 2>/dev/null || \$t -I INPUT ! -i lo -p tcp --dport $4 -j DROP; done; ${ALLOW//%p/$4}"
 ExecStart=$3
 Restart=always
 RestartSec=2
@@ -97,6 +124,37 @@ UNIT
 # "-k _": only clients that name this server by its own public key are served.
 unit superremote-hbbr "SuperRemote relay server" "/opt/superremote/hbbr -k _" 21119
 unit superremote-hbbs "SuperRemote rendezvous server" "/opt/superremote/hbbs -r \${SUPERREMOTE_HOST}:21117 -k _" 21118
+if [ -n "$WEB_TRAEFIK_DIR" ]; then
+    WEB_HOST="$($S sed -n 's/^SUPERREMOTE_HOST=//p' /etc/superremote/superremote.env)"
+    $S tee "$WEB_TRAEFIK_DIR/superremote-web.yaml" >/dev/null <<YAML
+# SuperRemote for browsers: the rendezvous and relay WebSockets behind TLS. Written by server/deploy/install.sh.
+http:
+  routers:
+    superremote-web-id:
+      entryPoints:
+        - $WEB_ENTRYPOINT
+      rule: Host(\`$WEB_HOST\`) && Path(\`/ws/id\`)
+      service: superremote-web-id
+      tls:
+        certresolver: $WEB_RESOLVER
+    superremote-web-relay:
+      entryPoints:
+        - $WEB_ENTRYPOINT
+      rule: Host(\`$WEB_HOST\`) && Path(\`/ws/relay\`)
+      service: superremote-web-relay
+      tls:
+        certresolver: $WEB_RESOLVER
+  services:
+    superremote-web-id:
+      loadBalancer:
+        servers:
+          - url: "http://$WEB_UPSTREAM:21118"
+    superremote-web-relay:
+      loadBalancer:
+        servers:
+          - url: "http://$WEB_UPSTREAM:21119"
+YAML
+fi
 $S systemctl daemon-reload
 $S systemctl enable superremote-hbbr superremote-hbbs >/dev/null 2>&1
 # The rendezvous server first: it makes the key pair the relay reads.
