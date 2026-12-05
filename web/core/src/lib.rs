@@ -1,0 +1,496 @@
+//! SuperRemote's controller for a browser.
+//!
+//! No I/O: the page owns the two WebSockets (to the rendezvous server and to the relay) and
+//! hands every frame it receives to a [`Controller`], which answers with what to do next. The
+//! order is the application's own: the key exchange with the server (post-quantum part
+//! included), asking for the device with the provider's grant, joining the relay the device
+//! named, the key exchange with the device, the login with the grant, the terminal.
+//!
+//! A browser reaches a device through the relay only.
+
+pub mod crypto;
+#[allow(clippy::all)]
+pub mod protos;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+
+use crypto::{Seal, Transcript};
+use protobuf::Message as _;
+use protos::message::{
+    login_request, message, terminal_action, terminal_response, CloseTerminal, LoginRequest,
+    Message, OpenTerminal, PublicKey, ResizeTerminal, Terminal, TerminalAction, TerminalData,
+};
+use protos::rendezvous::{
+    punch_hole_response, rendezvous_message, ConnType, IdPk, KeyExchange, KxParams, NatType,
+    PunchHoleRequest, RendezvousMessage, RequestRelay,
+};
+
+/// What the page does next.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// A frame for the rendezvous server's socket.
+    Rendezvous(Vec<u8>),
+    /// Open the relay's socket. The device named a relay; the page uses its own address for it.
+    OpenRelay(String),
+    /// A frame for the relay's socket.
+    Relay(Vec<u8>),
+    /// The rendezvous server's socket has done its part.
+    CloseRendezvous,
+    /// The session is up: the device's name, user and platform.
+    Connected {
+        hostname: String,
+        username: String,
+        platform: String,
+        post_quantum: bool,
+    },
+    /// A terminal opened (or did not).
+    TerminalOpened { id: i32, success: bool, message: String },
+    /// What the terminal printed.
+    TerminalOutput { id: i32, data: Vec<u8> },
+    TerminalClosed { id: i32, exit_code: i32 },
+    /// The session cannot go on. The text is for the person.
+    Failed(String),
+}
+
+enum Stage {
+    /// Waiting for the server's side of the key exchange.
+    ServerOffer,
+    /// Asked for the device; waiting for the relay it names.
+    Asked,
+    /// Waiting for the relay's side of the key exchange.
+    RelayOffer,
+    /// Paired through the relay; waiting for the device's signed key.
+    DeviceKey,
+    /// Keys set; waiting for the device's challenge.
+    Challenge,
+    LoggingIn,
+    Session,
+    Over,
+}
+
+pub struct Config {
+    /// The server's public key, base64, as the application has it built in.
+    pub server_key: String,
+    pub device_id: String,
+    /// The provider's grant for this person and device.
+    pub grant: String,
+    /// Shown on the device as who is connected.
+    pub my_name: String,
+}
+
+pub struct Controller {
+    config: Config,
+    server_pk: [u8; 32],
+    stage: Stage,
+    rendezvous: Option<Seal>,
+    relay: Option<Seal>,
+    session: Option<Seal>,
+    uuid: String,
+    signed_id_pk: Vec<u8>,
+    post_quantum: bool,
+    session_id: u64,
+}
+
+fn failed(text: impl Into<String>) -> Vec<Action> {
+    vec![Action::Failed(text.into())]
+}
+
+struct ServerAnswer {
+    answer: Vec<u8>,
+    seal: Seal,
+}
+
+/// The controller's answer to a server's signed key exchange offer, and the keys it gives.
+/// A SuperRemote server always signs an ML-KEM-768 key; one that does not is refused.
+fn answer_server(offer: &KeyExchange, server_pk: &[u8; 32]) -> Result<ServerAnswer, String> {
+    if offer.keys.len() != 1 {
+        return Err("invalid key exchange message".into());
+    }
+    let their_pk = crypto::sign_open(&offer.keys[0], server_pk)
+        .map_err(|_| "Signature mismatch in key exchange".to_string())?;
+    let their_pk: [u8; 32] = their_pk
+        .try_into()
+        .map_err(|_| "wrong public key length in key exchange".to_string())?;
+    let signed = crypto::sign_open(&offer.signed_params, server_pk)
+        .map_err(|_| "missing or invalid signed key exchange parameters".to_string())?;
+    let params = signed
+        .strip_prefix(crypto::KX_PARAMS_DOMAIN)
+        .and_then(|p| KxParams::parse_from_bytes(p).ok())
+        .ok_or("missing or invalid signed key exchange parameters")?;
+    if params.pk[..] != their_pk[..] || params.version != offer.version {
+        return Err("key exchange version or public key does not match its signature".into());
+    }
+    if params.pq_kem_pk.is_empty() {
+        return Err("the server offers no post-quantum key exchange".into());
+    }
+    let (asymmetric, symmetric, classic) = crypto::symmetric_key_msg(&their_pk);
+    let picked = offer.version.min(crypto::KX_VERSION_LATEST);
+    let (pq_ciphertext, key) = crypto::pq_initiate(&classic, &params.pq_kem_pk)?;
+    let seal = Seal::new(
+        key,
+        &Transcript {
+            initiator_pk: &asymmetric,
+            responder_pk: &their_pk,
+            advertised: offer.version,
+            picked,
+        },
+    )?;
+    let mut msg = RendezvousMessage::new();
+    msg.set_key_exchange(KeyExchange {
+        keys: vec![asymmetric, symmetric],
+        version: picked,
+        pq_ciphertext,
+        ..Default::default()
+    });
+    Ok(ServerAnswer {
+        answer: msg.write_to_bytes().map_err(|e| e.to_string())?,
+        seal,
+    })
+}
+
+impl Controller {
+    pub fn new(config: Config) -> Result<Self, String> {
+        use base64::Engine;
+        let server_pk: [u8; 32] = base64::engine::general_purpose::STANDARD
+            .decode(config.server_key.trim())
+            .ok()
+            .and_then(|k| k.try_into().ok())
+            .ok_or("invalid server key")?;
+        Ok(Self {
+            config,
+            server_pk,
+            stage: Stage::ServerOffer,
+            rendezvous: None,
+            relay: None,
+            session: None,
+            uuid: String::new(),
+            signed_id_pk: Vec::new(),
+            post_quantum: false,
+            session_id: u64::from_le_bytes(crypto::random::<8>()) >> 1,
+        })
+    }
+
+    fn fail(&mut self, text: impl Into<String>) -> Vec<Action> {
+        self.stage = Stage::Over;
+        failed(text)
+    }
+
+    /// A frame from the rendezvous server.
+    pub fn rendezvous_in(&mut self, frame: &[u8]) -> Vec<Action> {
+        match self.stage {
+            Stage::ServerOffer => {
+                let offer = match RendezvousMessage::parse_from_bytes(frame).ok().and_then(|m| m.union) {
+                    Some(rendezvous_message::Union::KeyExchange(offer)) => offer,
+                    _ => return self.fail("the server did not start the key exchange"),
+                };
+                let mut answered = match answer_server(&offer, &self.server_pk) {
+                    Ok(a) => a,
+                    Err(e) => return self.fail(e),
+                };
+                let mut msg = RendezvousMessage::new();
+                msg.set_punch_hole_request(PunchHoleRequest {
+                    id: self.config.device_id.clone(),
+                    // A server run with a key takes requests that name it.
+                    licence_key: self.config.server_key.trim().to_owned(),
+                    // A browser has no socket to punch with: this sends the device to the relay.
+                    nat_type: NatType::SYMMETRIC.into(),
+                    conn_type: ConnType::TERMINAL.into(),
+                    force_relay: true,
+                    version: env!("CARGO_PKG_VERSION").to_owned(),
+                    provider_grant: self.config.grant.clone(),
+                    ..Default::default()
+                });
+                let request = answered.seal.seal(&msg.write_to_bytes().unwrap_or_default());
+                self.rendezvous = Some(answered.seal);
+                self.stage = Stage::Asked;
+                vec![Action::Rendezvous(answered.answer), Action::Rendezvous(request)]
+            }
+            Stage::Asked => {
+                let Some(seal) = self.rendezvous.as_mut() else {
+                    return Vec::new();
+                };
+                let plain = match seal.open(frame) {
+                    Ok(p) => p,
+                    Err(e) => return self.fail(e),
+                };
+                if plain.len() <= 1 {
+                    return Vec::new();
+                }
+                match RendezvousMessage::parse_from_bytes(&plain).ok().and_then(|m| m.union) {
+                    Some(rendezvous_message::Union::PunchHoleResponse(ph)) => {
+                        if !ph.other_failure.is_empty() {
+                            return self.fail(ph.other_failure);
+                        }
+                        let text = match ph.failure.enum_value() {
+                            // Also the answer for a bound device asked for without a valid grant.
+                            Ok(punch_hole_response::Failure::ID_NOT_EXIST) => "ID does not exist",
+                            Ok(punch_hole_response::Failure::OFFLINE) => "Remote desktop is offline",
+                            Ok(punch_hole_response::Failure::LICENSE_MISMATCH) => "Key mismatch",
+                            Ok(punch_hole_response::Failure::LICENSE_OVERUSE) => "Key overuse",
+                            Err(_) => "Failed to connect",
+                        };
+                        self.fail(text)
+                    }
+                    Some(rendezvous_message::Union::RelayResponse(rr)) => {
+                        if !rr.refuse_reason.is_empty() {
+                            return self.fail(rr.refuse_reason);
+                        }
+                        if rr.uuid.is_empty() || rr.uuid.len() > 64 {
+                            return self.fail("the device named no relay session");
+                        }
+                        self.signed_id_pk = rr.pk().to_vec();
+                        if self.signed_id_pk.is_empty() {
+                            return self.fail("the server did not vouch for the device's key");
+                        }
+                        self.uuid = rr.uuid.clone();
+                        self.stage = Stage::RelayOffer;
+                        vec![Action::CloseRendezvous, Action::OpenRelay(rr.relay_server)]
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// A frame from the relay: its key exchange first, then the device's own frames.
+    pub fn relay_in(&mut self, frame: &[u8]) -> Vec<Action> {
+        match self.stage {
+            Stage::RelayOffer => {
+                let offer = match RendezvousMessage::parse_from_bytes(frame).ok().and_then(|m| m.union) {
+                    Some(rendezvous_message::Union::KeyExchange(offer)) => offer,
+                    _ => return self.fail("the relay did not start the key exchange"),
+                };
+                let mut answered = match answer_server(&offer, &self.server_pk) {
+                    Ok(a) => a,
+                    Err(e) => return self.fail(e),
+                };
+                let mut msg = RendezvousMessage::new();
+                msg.set_request_relay(RequestRelay {
+                    licence_key: self.config.server_key.trim().to_owned(),
+                    id: self.config.device_id.clone(),
+                    uuid: self.uuid.clone(),
+                    conn_type: ConnType::TERMINAL.into(),
+                    ..Default::default()
+                });
+                // Only the pairing request is under the relay's keys: what follows is the
+                // session, sealed between the two ends.
+                let request = answered.seal.seal(&msg.write_to_bytes().unwrap_or_default());
+                self.relay = Some(answered.seal);
+                self.stage = Stage::DeviceKey;
+                vec![Action::Relay(answered.answer), Action::Relay(request)]
+            }
+            Stage::DeviceKey => self.device_key(frame),
+            Stage::Challenge | Stage::LoggingIn | Stage::Session => self.session_in(frame),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The device's key, signed by the device with the key the server vouched for.
+    fn device_key(&mut self, frame: &[u8]) -> Vec<Action> {
+        let id_pk = match crypto::sign_open(&self.signed_id_pk, &self.server_pk)
+            .ok()
+            .and_then(|b| IdPk::parse_from_bytes(&b).ok())
+        {
+            Some(v) if v.id == self.config.device_id && v.pk.len() == 32 => v,
+            _ => return self.fail("the server's word for the device's key does not verify"),
+        };
+        let device_sign_pk: [u8; 32] = id_pk.pk[..].try_into().unwrap_or([0u8; 32]);
+        let signed = match Message::parse_from_bytes(frame).ok().and_then(|m| m.union) {
+            Some(message::Union::SignedId(si)) => si.id,
+            _ => return self.fail("the device did not send its key"),
+        };
+        let theirs = match crypto::sign_open(&signed, &device_sign_pk)
+            .ok()
+            .and_then(|b| IdPk::parse_from_bytes(&b).ok())
+        {
+            Some(v) if v.id == self.config.device_id && v.pk.len() == 32 => v,
+            _ => return self.fail("the device's key does not verify"),
+        };
+        // A SuperRemote device signs an ML-KEM-768 key. A browser controls no other.
+        if theirs.pq_kem_pk.is_empty() {
+            return self.fail("the device offers no post-quantum key exchange");
+        }
+        let their_pk: [u8; 32] = theirs.pk[..].try_into().unwrap_or([0u8; 32]);
+        let (asymmetric, symmetric, classic) = crypto::symmetric_key_msg(&their_pk);
+        let picked = theirs.kx_version.min(crypto::KX_VERSION_LATEST);
+        let (pq_ciphertext, key) = match crypto::pq_initiate(&classic, &theirs.pq_kem_pk) {
+            Ok(v) => v,
+            Err(e) => return self.fail(e),
+        };
+        let seal = match Seal::new(
+            key,
+            &Transcript {
+                initiator_pk: &asymmetric,
+                responder_pk: &their_pk,
+                advertised: theirs.kx_version,
+                picked,
+            },
+        ) {
+            Ok(s) => s,
+            Err(e) => return self.fail(e),
+        };
+        let mut msg = Message::new();
+        msg.set_public_key(PublicKey {
+            asymmetric_value: asymmetric,
+            symmetric_value: symmetric,
+            kx_version: picked,
+            pq_ciphertext,
+            ..Default::default()
+        });
+        self.session = Some(seal);
+        self.post_quantum = true;
+        self.stage = Stage::Challenge;
+        vec![Action::Relay(msg.write_to_bytes().unwrap_or_default())]
+    }
+
+    fn send(&mut self, msg: Message) -> Vec<Action> {
+        match self.session.as_mut() {
+            Some(seal) => vec![Action::Relay(seal.seal(&msg.write_to_bytes().unwrap_or_default()))],
+            None => Vec::new(),
+        }
+    }
+
+    fn session_in(&mut self, frame: &[u8]) -> Vec<Action> {
+        let Some(seal) = self.session.as_mut() else {
+            return Vec::new();
+        };
+        let plain = match seal.open(frame) {
+            Ok(p) => p,
+            Err(e) => return self.fail(e),
+        };
+        if plain.len() <= 1 {
+            return Vec::new();
+        }
+        let Some(union) = Message::parse_from_bytes(&plain).ok().and_then(|m| m.union) else {
+            return Vec::new();
+        };
+        match union {
+            message::Union::Hash(_) => {
+                // The grant is what admits this controller: no password is sent.
+                let mut lr = LoginRequest {
+                    username: self.config.device_id.clone(),
+                    my_id: "web".to_owned(),
+                    my_name: self.config.my_name.clone(),
+                    my_platform: "Web".to_owned(),
+                    session_id: self.session_id,
+                    version: env!("CARGO_PKG_VERSION").to_owned(),
+                    provider_grant: self.config.grant.clone(),
+                    ..Default::default()
+                };
+                lr.union = Some(login_request::Union::Terminal(Terminal::default()));
+                let mut msg = Message::new();
+                msg.set_login_request(lr);
+                self.stage = Stage::LoggingIn;
+                self.send(msg)
+            }
+            message::Union::LoginResponse(mut lr) => {
+                if lr.has_error() {
+                    let text = lr.take_error();
+                    return self.fail(text);
+                }
+                let pi = lr.take_peer_info();
+                self.stage = Stage::Session;
+                vec![Action::Connected {
+                    hostname: pi.hostname,
+                    username: pi.username,
+                    platform: pi.platform,
+                    post_quantum: self.post_quantum,
+                }]
+            }
+            message::Union::TestDelay(t) => {
+                // The device measures the round trip; its probe goes back as it came.
+                if t.from_client {
+                    return Vec::new();
+                }
+                let mut msg = Message::new();
+                msg.set_test_delay(t);
+                self.send(msg)
+            }
+            message::Union::TerminalResponse(tr) => match tr.union {
+                Some(terminal_response::Union::Opened(o)) => vec![Action::TerminalOpened {
+                    id: o.terminal_id,
+                    success: o.success,
+                    message: o.message,
+                }],
+                Some(terminal_response::Union::Data(d)) => {
+                    let data = if d.compressed {
+                        match decompress(&d.data) {
+                            Ok(v) => v,
+                            Err(e) => return failed(e),
+                        }
+                    } else {
+                        d.data
+                    };
+                    vec![Action::TerminalOutput { id: d.terminal_id, data }]
+                }
+                Some(terminal_response::Union::Closed(c)) => vec![Action::TerminalClosed {
+                    id: c.terminal_id,
+                    exit_code: c.exit_code,
+                }],
+                Some(terminal_response::Union::Error(e)) => vec![Action::TerminalOpened {
+                    id: e.terminal_id,
+                    success: false,
+                    message: e.message,
+                }],
+                None => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    fn terminal(&mut self, action: terminal_action::Union) -> Vec<Action> {
+        if !matches!(self.stage, Stage::Session) {
+            return Vec::new();
+        }
+        let mut msg = Message::new();
+        msg.set_terminal_action(TerminalAction {
+            union: Some(action),
+            ..Default::default()
+        });
+        self.send(msg)
+    }
+
+    pub fn open_terminal(&mut self, id: i32, rows: u32, cols: u32) -> Vec<Action> {
+        self.terminal(terminal_action::Union::Open(OpenTerminal {
+            terminal_id: id,
+            rows,
+            cols,
+            ..Default::default()
+        }))
+    }
+
+    pub fn terminal_input(&mut self, id: i32, data: &[u8]) -> Vec<Action> {
+        self.terminal(terminal_action::Union::Data(TerminalData {
+            terminal_id: id,
+            data: data.to_vec(),
+            ..Default::default()
+        }))
+    }
+
+    pub fn resize_terminal(&mut self, id: i32, rows: u32, cols: u32) -> Vec<Action> {
+        self.terminal(terminal_action::Union::Resize(ResizeTerminal {
+            terminal_id: id,
+            rows,
+            cols,
+            ..Default::default()
+        }))
+    }
+
+    pub fn close_terminal(&mut self, id: i32) -> Vec<Action> {
+        self.terminal(terminal_action::Union::Close(CloseTerminal {
+            terminal_id: id,
+            ..Default::default()
+        }))
+    }
+}
+
+fn decompress(data: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    ruzstd::StreamingDecoder::new(data)
+        .map_err(|e| format!("terminal output: {e}"))?
+        .read_to_end(&mut out)
+        .map_err(|e| format!("terminal output: {e}"))?;
+    Ok(out)
+}

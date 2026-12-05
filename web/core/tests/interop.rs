@@ -1,0 +1,242 @@
+//! The browser's controller against the application's own code (hbb_common, libsodium).
+
+use hbb_common::{
+    bytes::BytesMut,
+    pq_kx,
+    protobuf::Message as _,
+    rendezvous_proto as app,
+    sodiumoxide::crypto::{box_, secretbox, sign},
+    tcp::{Encrypt, KxTranscript, KX_VERSION_LATEST},
+};
+use protobuf::Message as _;
+use superremote_web_core::{
+    protos::{message as web_msg, rendezvous as web},
+    Action, Config, Controller,
+};
+
+fn b64(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn frame(action: &Action) -> Vec<u8> {
+    match action {
+        Action::Rendezvous(f) | Action::Relay(f) => f.clone(),
+        other => panic!("not a frame: {other:?}"),
+    }
+}
+
+/// The server's side of one exchange, as hbbs and hbbr run it.
+fn server_exchange(
+    sk: &sign::SecretKey,
+    feed: impl FnOnce(&[u8]) -> Vec<Action>,
+) -> (hbb_common::rendezvous_kx::Keys, Vec<Action>) {
+    let (offer_msg, offer) = hbb_common::rendezvous_kx::offer(sk);
+    let mut out = app::RendezvousMessage::new();
+    out.set_key_exchange(offer_msg);
+    let actions = feed(&out.write_to_bytes().unwrap());
+    let answer = app::RendezvousMessage::parse_from_bytes(&frame(&actions[0])).unwrap();
+    let Some(app::rendezvous_message::Union::KeyExchange(answer)) = answer.union else {
+        panic!("no answer to the key exchange");
+    };
+    assert!(!answer.pq_ciphertext.is_empty(), "the answer carries the post-quantum part");
+    let keys = offer.accept(&answer, true).unwrap();
+    assert!(keys.post_quantum);
+    (keys, actions)
+}
+
+fn open(keys: &mut Encrypt, sealed: &[u8]) -> Vec<u8> {
+    let mut bytes = BytesMut::from(sealed);
+    keys.dec(&mut bytes).unwrap();
+    bytes.to_vec()
+}
+
+#[test]
+fn a_whole_session_against_the_application_s_code() {
+    let (server_pk, server_sk) = sign::gen_keypair();
+    let (device_pk, device_sk) = sign::gen_keypair();
+    let id = "123456789".to_owned();
+    let mut controller = Controller::new(Config {
+        server_key: b64(&server_pk.0),
+        device_id: id.clone(),
+        grant: "srg1.test".to_owned(),
+        my_name: "Tester".to_owned(),
+    })
+    .unwrap();
+
+    // The rendezvous server: exchange, then the request for the device under its keys.
+    let (mut keys, actions) = server_exchange(&server_sk, |f| controller.rendezvous_in(f));
+    let request = app::RendezvousMessage::parse_from_bytes(&open(&mut keys.recv, &frame(&actions[1]))).unwrap();
+    let Some(app::rendezvous_message::Union::PunchHoleRequest(ph)) = request.union else {
+        panic!("no request for the device");
+    };
+    assert_eq!(ph.id, id);
+    assert_eq!(ph.provider_grant, "srg1.test");
+    assert_eq!(ph.licence_key, b64(&server_pk.0));
+    assert_eq!(ph.nat_type.enum_value(), Ok(app::NatType::SYMMETRIC));
+
+    // A heartbeat is not sealed and says nothing.
+    assert!(controller.rendezvous_in(&[]).is_empty());
+
+    // The device's answer through the server: the relay session and the vouched-for key.
+    let vouched = sign::sign(
+        &app::IdPk { id: id.clone(), pk: device_pk.0.to_vec().into(), ..Default::default() }
+            .write_to_bytes()
+            .unwrap(),
+        &server_sk,
+    );
+    let mut rr = app::RelayResponse {
+        uuid: "0b0f6a52-6f0b-4f43-9a55-6a2b8f3f8a11".to_owned(),
+        relay_server: "relay.example.test:21117".to_owned(),
+        ..Default::default()
+    };
+    rr.set_pk(vouched.into());
+    let mut out = app::RendezvousMessage::new();
+    out.set_relay_response(rr);
+    let actions = controller.rendezvous_in(&keys.send.enc(&out.write_to_bytes().unwrap()));
+    assert_eq!(actions[0], Action::CloseRendezvous);
+    assert_eq!(actions[1], Action::OpenRelay("relay.example.test:21117".to_owned()));
+
+    // The relay: exchange, then the pairing request under its keys.
+    let (mut relay_keys, actions) = server_exchange(&server_sk, |f| controller.relay_in(f));
+    let pairing = app::RendezvousMessage::parse_from_bytes(&open(&mut relay_keys.recv, &frame(&actions[1]))).unwrap();
+    let Some(app::rendezvous_message::Union::RequestRelay(rf)) = pairing.union else {
+        panic!("no pairing request");
+    };
+    assert_eq!(rf.uuid, "0b0f6a52-6f0b-4f43-9a55-6a2b8f3f8a11");
+    assert_eq!(rf.licence_key, b64(&server_pk.0));
+
+    // The device: its ephemeral key and ML-KEM-768 key, signed with its own key.
+    let (box_pk, box_sk) = box_::gen_keypair();
+    let responder = pq_kx::Responder::new();
+    let signed_id = sign::sign(
+        &app::IdPk {
+            id: id.clone(),
+            pk: box_pk.0.to_vec().into(),
+            kx_version: KX_VERSION_LATEST,
+            pq_kem_pk: responder.encapsulation_key().to_vec().into(),
+            ..Default::default()
+        }
+        .write_to_bytes()
+        .unwrap(),
+        &device_sk,
+    );
+    let mut hello = web_msg::Message::new();
+    hello.set_signed_id(web_msg::SignedId { id: signed_id, ..Default::default() });
+    let actions = controller.relay_in(&hello.write_to_bytes().unwrap());
+    let reply = web_msg::Message::parse_from_bytes(&frame(&actions[0])).unwrap();
+    let pk = reply.public_key();
+    assert_eq!(pk.kx_version, KX_VERSION_LATEST);
+    let classic = Encrypt::decode(&pk.symmetric_value, &pk.asymmetric_value, &box_sk).unwrap();
+    let key = responder.session_key(&classic, &pk.pq_ciphertext).unwrap();
+    let mut device = Encrypt::new_split(
+        key,
+        false,
+        &KxTranscript {
+            initiator_pk: &pk.asymmetric_value,
+            responder_pk: &box_pk.0,
+            advertised: KX_VERSION_LATEST,
+            picked: pk.kx_version,
+        },
+    )
+    .unwrap();
+
+    // The device's challenge, the controller's login with the grant and no password.
+    let mut challenge = web_msg::Message::new();
+    challenge.set_hash(web_msg::Hash { salt: "s".into(), challenge: "c".into(), ..Default::default() });
+    let actions = controller.relay_in(&device.enc(&challenge.write_to_bytes().unwrap()));
+    let login = web_msg::Message::parse_from_bytes(&open(&mut device, &frame(&actions[0]))).unwrap();
+    let lr = login.login_request();
+    assert_eq!(lr.provider_grant, "srg1.test");
+    assert_eq!(lr.username, id);
+    assert!(lr.password.is_empty());
+    assert!(lr.has_terminal());
+
+    // Nothing of the terminal is sent before the device admits the controller.
+    assert!(controller.open_terminal(1, 24, 80).is_empty());
+
+    let mut admitted = web_msg::Message::new();
+    let mut lresp = web_msg::LoginResponse::new();
+    lresp.set_peer_info(web_msg::PeerInfo { hostname: "host".into(), username: "user".into(), platform: "Linux".into(), ..Default::default() });
+    admitted.set_login_response(lresp);
+    let actions = controller.relay_in(&device.enc(&admitted.write_to_bytes().unwrap()));
+    assert_eq!(
+        actions[0],
+        Action::Connected { hostname: "host".into(), username: "user".into(), platform: "Linux".into(), post_quantum: true }
+    );
+
+    let actions = controller.open_terminal(1, 24, 80);
+    let open_msg = web_msg::Message::parse_from_bytes(&open(&mut device, &frame(&actions[0]))).unwrap();
+    assert_eq!(open_msg.terminal_action().open().cols, 80);
+
+    // Output, as it is and compressed the way the application compresses it.
+    for compressed in [false, true] {
+        let text = b"hello from the device\r\n".repeat(20);
+        let data = if compressed { hbb_common::compress::compress(&text) } else { text.clone() };
+        let mut out = web_msg::Message::new();
+        let mut tr = web_msg::TerminalResponse::new();
+        tr.set_data(web_msg::TerminalData { terminal_id: 1, data, compressed, ..Default::default() });
+        out.set_terminal_response(tr);
+        let actions = controller.relay_in(&device.enc(&out.write_to_bytes().unwrap()));
+        assert_eq!(actions[0], Action::TerminalOutput { id: 1, data: text });
+    }
+
+    let actions = controller.terminal_input(1, b"ls\n");
+    let typed = web_msg::Message::parse_from_bytes(&open(&mut device, &frame(&actions[0]))).unwrap();
+    assert_eq!(typed.terminal_action().data().data, b"ls\n");
+}
+
+#[test]
+fn a_server_with_another_key_is_refused() {
+    let (server_pk, _) = sign::gen_keypair();
+    let (_, other_sk) = sign::gen_keypair();
+    let mut controller = Controller::new(Config {
+        server_key: b64(&server_pk.0),
+        device_id: "1".into(),
+        grant: String::new(),
+        my_name: String::new(),
+    })
+    .unwrap();
+    let (offer_msg, _) = hbb_common::rendezvous_kx::offer(&other_sk);
+    let mut out = app::RendezvousMessage::new();
+    out.set_key_exchange(offer_msg);
+    let actions = controller.rendezvous_in(&out.write_to_bytes().unwrap());
+    assert_eq!(actions, vec![Action::Failed("Signature mismatch in key exchange".into())]);
+    // And nothing more is said on it.
+    assert!(controller.rendezvous_in(&out.write_to_bytes().unwrap()).is_empty());
+}
+
+#[test]
+fn a_device_without_the_post_quantum_exchange_is_refused() {
+    let _ = (web::RendezvousMessage::new(), secretbox::KEYBYTES);
+    let (server_pk, server_sk) = sign::gen_keypair();
+    let (device_pk, device_sk) = sign::gen_keypair();
+    let id = "42".to_owned();
+    let mut controller = Controller::new(Config {
+        server_key: b64(&server_pk.0),
+        device_id: id.clone(),
+        grant: "g".into(),
+        my_name: String::new(),
+    })
+    .unwrap();
+    let (mut keys, _) = server_exchange(&server_sk, |f| controller.rendezvous_in(f));
+    let vouched = sign::sign(
+        &app::IdPk { id: id.clone(), pk: device_pk.0.to_vec().into(), ..Default::default() }.write_to_bytes().unwrap(),
+        &server_sk,
+    );
+    let mut rr = app::RelayResponse { uuid: "u".into(), ..Default::default() };
+    rr.set_pk(vouched.into());
+    let mut out = app::RendezvousMessage::new();
+    out.set_relay_response(rr);
+    controller.rendezvous_in(&keys.send.enc(&out.write_to_bytes().unwrap()));
+    server_exchange(&server_sk, |f| controller.relay_in(f));
+    let (box_pk, _) = box_::gen_keypair();
+    let signed_id = sign::sign(
+        &app::IdPk { id, pk: box_pk.0.to_vec().into(), kx_version: KX_VERSION_LATEST, ..Default::default() }.write_to_bytes().unwrap(),
+        &device_sk,
+    );
+    let mut hello = web_msg::Message::new();
+    hello.set_signed_id(web_msg::SignedId { id: signed_id, ..Default::default() });
+    let actions = controller.relay_in(&hello.write_to_bytes().unwrap());
+    assert_eq!(actions, vec![Action::Failed("the device offers no post-quantum key exchange".into())]);
+}
