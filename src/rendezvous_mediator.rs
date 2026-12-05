@@ -762,7 +762,12 @@ impl RendezvousMediator {
         // socket since the failed exchange may have consumed a message on this one, and the
         // controller falls back to its other transports.
         let mut webrtc_sdp_answer = webrtc_sdp_answer;
-        if !webrtc_sdp_answer.is_empty() {
+        // SuperRemote: its own server takes nothing before the exchange, with or without an answer.
+        let always = crate::common::server_always_exchanges();
+        if always {
+            crate::secure_tcp_required(&mut socket, &crate::get_key(true).await).await?;
+        }
+        if !always && !webrtc_sdp_answer.is_empty() {
             let key = crate::get_key(true).await;
             if let Err(err) = crate::secure_tcp_required(&mut socket, &key).await {
                 log::warn!("relaying without the WebRTC answer, it cannot be encrypted: {err}");
@@ -879,6 +884,8 @@ impl RendezvousMediator {
             bail!("no place among the punches in flight");
         };
         let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+        // SuperRemote: nothing goes to its own server before the key exchange.
+        crate::common::secure_server_leg(&mut socket, &crate::get_key(true).await).await?;
         let local_addr = socket.local_addr();
         // we saw invalid local_addr while using proxy, local_addr.ip() == "::1"
         let local_addr: SocketAddr =
@@ -1215,7 +1222,8 @@ impl RendezvousMediator {
         }
         log::debug!("Punch tcp hole to {:?}", peer_addr);
         let mut socket = {
-            let socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+            let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+            crate::common::secure_server_leg(&mut socket, &crate::get_key(true).await).await?;
             let local_addr = socket.local_addr();
             // key important here for punch hole to tell my gateway incoming peer is safe.
             // Awaited rather than spawned so the mapping exists before `PunchHoleSent` goes out;

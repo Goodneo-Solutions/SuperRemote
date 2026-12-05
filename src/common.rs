@@ -2383,6 +2383,35 @@ async fn key_exchange(conn: &mut Stream, key: &str, log_on_success: bool) -> Res
     Ok(false)
 }
 
+/// The option that says whether the rendezvous server makes the key exchange on every
+/// connection: "Y", "N", or empty for the rule below.
+pub const OPTION_SERVER_KEY_EXCHANGE: &str = "server-key-exchange";
+
+/// SuperRemote: whether everything said to the rendezvous server waits for its key exchange.
+/// SuperRemote's servers make it on every connection and take nothing before it; RustDesk's
+/// open-source server, which a person may name to reach RustDesk devices, has none, and its
+/// commercial one only where RustDesk's own code asks for it.
+pub fn server_always_exchanges() -> bool {
+    match Config::get_option(OPTION_SERVER_KEY_EXCHANGE).as_str() {
+        "Y" => true,
+        "N" => false,
+        _ => {
+            let server = Config::get_rendezvous_server();
+            let host = server.split(':').next().unwrap_or_default();
+            config::RENDEZVOUS_SERVERS.contains(&host)
+        }
+    }
+}
+
+/// The key exchange with a server that always makes one; nothing with another server.
+pub async fn secure_server_leg(conn: &mut Stream, key: &str) -> ResultType<()> {
+    if server_always_exchanges() {
+        secure_tcp_required(conn, key).await
+    } else {
+        Ok(())
+    }
+}
+
 pub async fn secure_tcp(conn: &mut Stream, key: &str) -> ResultType<()> {
     secure_tcp_impl(conn, key, true).await
 }

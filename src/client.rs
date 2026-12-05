@@ -865,7 +865,13 @@ impl Client {
         // wait rather than replacing it: the test runs beside both.
         let udp_nat_wait_from = Instant::now();
         let mut exchanged = false;
-        if carries_offer {
+        // SuperRemote: its own server takes nothing before the exchange, and what follows names
+        // the device and shows the grant. No falling back to the clear.
+        if crate::common::server_always_exchanges() {
+            secure_tcp_required(&mut socket, &key).await?;
+            exchanged = true;
+        }
+        if carries_offer && !exchanged {
             // An offer puts both sides' ICE candidates, every interface address of both
             // machines, on this socket, so it goes out only once the server's key exchange has
             // encrypted it. When the server does not complete one, an hbbs from before the
@@ -1832,7 +1838,9 @@ impl Client {
                 .await
                 .with_context(|| "Failed to connect to rendezvous server")?;
 
-            if !key.is_empty() && (!token.is_empty() || !switch_code.is_empty()) {
+            if crate::common::server_always_exchanges() {
+                secure_tcp_required(&mut socket, key).await?;
+            } else if !key.is_empty() && (!token.is_empty() || !switch_code.is_empty()) {
                 secure_tcp(&mut socket, key).await?;
             }
 
