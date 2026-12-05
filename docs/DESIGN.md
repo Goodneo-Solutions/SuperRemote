@@ -252,14 +252,26 @@ a session. SuperRemote's server makes the exchange, with ML-KEM-768 in it as bet
   device's local address, hole-punch and relay answers. With a RustDesk server, named by a person to reach
   RustDesk devices, the client behaves as RustDesk's.
 
-Still in the clear, and to be closed: a device's registration and heartbeat over UDP (its ID, public key and
-binding: nothing that opens a session, but who is online is visible to whoever sees the traffic); the NAT test
-and online query on the second port; the pairing by number on the relay (the session through it is sealed end to
-end). The WebSocket listeners have no exchange of their own: they are meant to sit behind a TLS front and are not
-to be exposed without one.
+Everything a client says to a SuperRemote server is under that exchange (product owner, 2026-12-04: "能不能都加密"):
+
+- **A device's registration and presence.** Not over UDP: the server takes no registration there when a provider
+  is set. A device registers its key on a TCP connection after the exchange and stays on it; the server keeps it
+  open with an empty frame, counts the device as present while it answers, and tells it down that connection when
+  a controller asks for it or a relay is wanted. RustDesk's UDP hole punch goes with this: a direct path is
+  sQRTC's (ICE) or a TCP punch, and the relay otherwise.
+- **The NAT test and the online query** on the second port: the same exchange first.
+- **The relay's pairing request.** The relay makes the exchange and is told the pairing number under its keys.
+  That is the one message under them: after it the stream carries the session, sealed between the two ends, and
+  the client drops the relay's keys.
+
+Not under it: the WebSocket listeners, which have no exchange of their own and are meant to sit behind a TLS
+front, never to be exposed without one; and the relay's console, which is what a connection from the relay's own
+machine is taken for (so a relay is never tried from its own host by a loopback address).
 
 Code: `libs/hbb_common/src/rendezvous_kx.rs` (the server's side), `key_exchange` / `server_always_exchanges` in
-`src/common.rs` (the client's), the TCP branch of `handle_listener_inner` in `server/src/rendezvous_server.rs`.
+`src/common.rs` (the client's), `handle_listener_inner` and the second listener in
+`server/src/rendezvous_server.rs`, `make_pair_` in `server/src/relay_server.rs`. Run for real on one Mac: a device
+registered on its encrypted connection, and sessions opened directly and through the relay.
 
 ## 6. SuperCam monitoring
 
