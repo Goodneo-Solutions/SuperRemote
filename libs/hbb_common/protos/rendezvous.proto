@@ -252,6 +252,9 @@ message KeyExchange {
   // Server signature of KxParams. Bit 255 of the signed X25519 public key requires this field;
   // legacy keys leave it clear.
   bytes signed_params = 3;
+  // SuperRemote, from the client: the ML-KEM-768 ciphertext for the key the server signed in
+  // KxParams.pq_kem_pk.
+  bytes pq_ciphertext = 100;
 }
 
 // Signed by the server beside its ephemeral public key: that key as it went out, so the signature
@@ -259,6 +262,9 @@ message KeyExchange {
 message KxParams {
   bytes pk = 1;
   uint32 version = 2;
+  // SuperRemote: the server's ML-KEM-768 encapsulation key of this connection. Signed with the
+  // rest, so nobody between the two takes it out.
+  bytes pq_kem_pk = 100;
 }
 
 message HealthCheck {

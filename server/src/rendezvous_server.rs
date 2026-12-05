@@ -51,7 +51,8 @@ const REG_TIMEOUT: i64 = 30_000;
 type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
 type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
 enum Sink {
-    TcpStream(TcpStreamSink),
+    // SuperRemote: with the keys of the client–server exchange, what is sent is sealed.
+    TcpStream(TcpStreamSink, Option<hbb_common::tcp::Encrypt>),
     Ws(WsSink),
 }
 type Sender = mpsc::UnboundedSender<Data>;
@@ -985,7 +986,11 @@ impl RendezvousServer {
         if let Some(sink) = sink.as_mut() {
             if let Ok(bytes) = msg.write_to_bytes() {
                 match sink {
-                    Sink::TcpStream(s) => {
+                    Sink::TcpStream(s, keys) => {
+                        let bytes = match keys.as_mut() {
+                            Some(keys) => keys.enc(&bytes),
+                            None => bytes,
+                        };
                         allow_err!(s.send(Bytes::from(bytes)).await);
                     }
                     Sink::Ws(ws) => {
@@ -1365,9 +1370,51 @@ impl RendezvousServer {
         } else {
             let mut framed = Framed::new(stream, BytesCodec::new());
             framed.codec_mut().set_max_packet_length(*MAX_MESSAGE);
-            let (a, mut b) = framed.split();
-            sink = Some(Sink::TcpStream(a));
-            while let Ok(Some(Ok(bytes))) = timeout(30_000, b.next()).await {
+            let (mut a, mut b) = framed.split();
+            // SuperRemote: with a provider set, nothing is said or heard on this connection before
+            // the key exchange, post-quantum part included (hbb_common::rendezvous_kx). What a
+            // client says here names devices and shows grants. Without a provider the server is
+            // RustDesk's open-source one, which has no exchange.
+            let mut opening = None;
+            if crate::provider::key().is_some() {
+                let Some(sk) = self.inner.sk.as_ref() else {
+                    log::error!("a provider is set and the server has no key: connection refused");
+                    return Ok(());
+                };
+                let (offer_msg, offer) = hbb_common::rendezvous_kx::offer(sk);
+                let mut msg_out = RendezvousMessage::new();
+                msg_out.set_key_exchange(offer_msg);
+                a.send(Bytes::from(msg_out.write_to_bytes()?)).await?;
+                let answer = match timeout(30_000, b.next()).await {
+                    Ok(Some(Ok(bytes))) => RendezvousMessage::parse_from_bytes(&bytes).ok(),
+                    _ => None,
+                };
+                let Some(rendezvous_message::Union::KeyExchange(answer)) =
+                    answer.and_then(|m| m.union)
+                else {
+                    log::info!("{} did not answer the key exchange", addr);
+                    return Ok(());
+                };
+                match offer.accept(&answer, true) {
+                    Ok(keys) => opening = Some(keys),
+                    Err(err) => {
+                        log::info!("{}: {}", addr, err);
+                        return Ok(());
+                    }
+                }
+            }
+            let (sealing, mut opening) = match opening {
+                Some(keys) => (Some(keys.send), Some(keys.recv)),
+                None => (None, None),
+            };
+            sink = Some(Sink::TcpStream(a, sealing));
+            while let Ok(Some(Ok(mut bytes))) = timeout(30_000, b.next()).await {
+                if let Some(keys) = opening.as_mut() {
+                    if keys.dec(&mut bytes).is_err() {
+                        log::info!("{} sent what its keys do not open", addr);
+                        break;
+                    }
+                }
                 if !self.handle_tcp(&bytes, &mut sink, addr, key, ws).await {
                     break;
                 }

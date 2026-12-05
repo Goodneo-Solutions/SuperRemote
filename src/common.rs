@@ -2322,6 +2322,9 @@ async fn key_exchange(conn: &mut Stream, key: &str, log_on_success: bool) -> Res
                         // The signed X25519 high bit marks servers that sign their parameters.
                         // X25519 ignores that bit, so old clients use the key unchanged; keep
                         // the bytes as signed, since the transcript and KxParams carry them so.
+                        // SuperRemote: the ML-KEM-768 key a SuperRemote server signs with its
+                        // parameters. RustDesk's servers sign none.
+                        let mut pq_kem_pk = Vec::new();
                         if their_pk_b[31] & 0x80 != 0 || !ex.signed_params.is_empty() {
                             let params = sign::verify(&ex.signed_params, &rs_pk)
                                 .ok()
@@ -2336,27 +2339,36 @@ async fn key_exchange(conn: &mut Stream, key: &str, log_on_success: bool) -> Res
                             if params.pk[..] != their_pk_b[..] || params.version != ex.version {
                                 bail!("Key exchange version or public key does not match its signature");
                             }
+                            pq_kem_pk = params.pq_kem_pk.to_vec();
                         }
                         let (asymmetric_value, symmetric_value, key) =
                             create_symmetric_key_msg(their_pk_b);
                         let picked = hbb_common::tcp::kx_version_for(ex.version);
+                        let post_quantum = hbb_common::pq_kx::offered(&pq_kem_pk);
+                        let (pq_ciphertext, key) = if post_quantum {
+                            hbb_common::pq_kx::initiate(&key, &pq_kem_pk)?
+                        } else {
+                            (Vec::new(), key)
+                        };
                         let mut msg_out = RendezvousMessage::new();
                         msg_out.set_key_exchange(KeyExchange {
                             keys: vec![asymmetric_value.clone(), symmetric_value],
                             version: picked,
+                            pq_ciphertext: pq_ciphertext.into(),
                             ..Default::default()
                         });
                         timeout(CONNECT_TIMEOUT, conn.send(&msg_out)).await??;
-                        conn.set_negotiated_key(
-                            key,
-                            true,
-                            &hbb_common::tcp::KxTranscript {
-                                initiator_pk: &asymmetric_value,
-                                responder_pk: &their_pk_b,
-                                advertised: ex.version,
-                                picked,
-                            },
-                        )?;
+                        let transcript = hbb_common::tcp::KxTranscript {
+                            initiator_pk: &asymmetric_value,
+                            responder_pk: &their_pk_b,
+                            advertised: ex.version,
+                            picked,
+                        };
+                        if post_quantum {
+                            conn.set_post_quantum_key(key, true, &transcript)?;
+                        } else {
+                            conn.set_negotiated_key(key, true, &transcript)?;
+                        }
                         if log_on_success {
                             log::info!("Connection secured");
                         }
@@ -3439,6 +3451,86 @@ mod tests {
         let mut conn = connect(&host).await;
         secure_tcp(&mut conn, &key).await.unwrap();
         assert!(!conn.is_secured());
+    }
+
+    /// A SuperRemote server: its own side of the exchange (`hbb_common::rendezvous_kx`), then one
+    /// request answered under the stream's keys. Hands back whether the keys are post-quantum.
+    async fn superremote_server(sk: sign::SecretKey, require_pq: bool) -> (String, tokio::sync::oneshot::Receiver<ResultType<bool>>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let host = rendezvous_stub(move |mut s| async move {
+            let (offer_msg, offer) = hbb_common::rendezvous_kx::offer(&sk);
+            let mut msg = RendezvousMessage::new();
+            msg.set_key_exchange(offer_msg);
+            s.send(&msg).await.unwrap();
+            let answer = s.next_timeout(3000).await.unwrap().unwrap();
+            let Some(rendezvous_message::Union::KeyExchange(answer)) =
+                RendezvousMessage::parse_from_bytes(&answer).unwrap().union
+            else {
+                panic!("expected the client's key exchange");
+            };
+            let mut keys = match offer.accept(&answer, require_pq) {
+                Ok(keys) => keys,
+                Err(err) => {
+                    tx.send(Err(err)).ok();
+                    return;
+                }
+            };
+            // As the server does: what arrives is opened with one half, what leaves sealed with the other.
+            let mut request = s.next_timeout(3000).await.unwrap().unwrap();
+            keys.recv.dec(&mut request).unwrap();
+            let Some(rendezvous_message::Union::TestNatRequest(nat)) =
+                RendezvousMessage::parse_from_bytes(&request).unwrap().union
+            else {
+                panic!("expected the client's nat request");
+            };
+            let mut msg = RendezvousMessage::new();
+            msg.set_test_nat_response(TestNatResponse { port: nat.serial, ..Default::default() });
+            s.send_raw(keys.send.enc(&msg.write_to_bytes().unwrap())).await.unwrap();
+            tx.send(Ok(keys.post_quantum)).ok();
+        })
+        .await;
+        (host, rx)
+    }
+
+    #[tokio::test]
+    async fn test_a_superremote_server_and_client_run_the_post_quantum_exchange() {
+        let (key, sk) = server_key();
+        let (host, server) = superremote_server(sk, true).await;
+        let mut conn = connect(&host).await;
+        secure_tcp_required(&mut conn, &key).await.unwrap();
+        assert!(conn.is_secured() && conn.is_post_quantum());
+        let mut msg = RendezvousMessage::new();
+        msg.set_test_nat_request(TestNatRequest { serial: 7, ..Default::default() });
+        conn.send(&msg).await.unwrap();
+        let reply = conn.next_timeout(3000).await.unwrap().unwrap();
+        let Some(rendezvous_message::Union::TestNatResponse(nat)) =
+            RendezvousMessage::parse_from_bytes(&reply).unwrap().union
+        else {
+            panic!("expected the server's nat response");
+        };
+        assert_eq!(nat.port, 7);
+        assert!(server.await.unwrap().unwrap(), "the server's keys are post-quantum too");
+    }
+
+    #[tokio::test]
+    async fn test_a_superremote_server_refuses_a_client_without_the_post_quantum_exchange() {
+        let (_key, sk) = server_key();
+        let (host, server) = superremote_server(sk, true).await;
+        // What RustDesk's client answers: a sealed key and nothing else.
+        let mut conn = connect(&host).await;
+        let offer = conn.next_timeout(3000).await.unwrap().unwrap();
+        let Some(rendezvous_message::Union::KeyExchange(ex)) =
+            RendezvousMessage::parse_from_bytes(&offer).unwrap().union
+        else {
+            panic!("expected the server's key exchange");
+        };
+        let server_pk = <[u8; 32]>::try_from(&ex.keys[0][sign::SIGNATUREBYTES..]).unwrap();
+        let (asymmetric_value, symmetric_value, _key) = create_symmetric_key_msg(server_pk);
+        let mut msg = RendezvousMessage::new();
+        msg.set_key_exchange(KeyExchange { keys: vec![asymmetric_value, symmetric_value], version: 1, ..Default::default() });
+        conn.send(&msg).await.unwrap();
+        let err = server.await.unwrap().unwrap_err().to_string();
+        assert!(err.contains("no post-quantum key exchange"), "{err}");
     }
 
     #[tokio::test]
