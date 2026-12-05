@@ -44,6 +44,8 @@ pub mod flutter_ffi;
 use common::*;
 mod auth_2fa;
 mod trusted_devices;
+// SuperRemote: the link to SuperEdge on the same device (SRM18).
+mod superedge;
 #[cfg(not(target_os = "ios"))]
 mod clipboard;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

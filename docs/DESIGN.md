@@ -33,6 +33,11 @@ permissions from Superroute, audit, post-quantum security, device operations and
   through Superroute belongs to a Superroute client, and the server lets a controller reach it only with that
   client's permission.
 
+- **SRM18 — Ownership through SuperEdge (settled 2026-12-04).** Where SuperEdge runs on the same device, SuperRemote
+  takes the device id from it, SuperEdge reports to Superroute whether SuperRemote is installed, and the SuperRemote
+  device then belongs, without anyone signing in at it, to the client and the customer that own that device id
+  (§7.2).
+
 ## 2. What RustDesk gives us (the base)
 
 - Rendezvous (device ID, NAT traversal) and relay servers, self-hostable.
@@ -199,8 +204,15 @@ SuperEdge is the agent Superroute's field devices already run (Android; Windows,
 is not open source, so it does not contain SuperRemote's core: code linked with the core is AGPL-3.0. They stay two
 programs:
 
-- SuperEdge installs and updates the SuperRemote agent as it updates itself, enrols it with the device's existing
-  Superroute record (no second registration, no code typed at the device), and reports whether it runs.
+- **Ownership (SRM18, settled).** SuperEdge serves the device id on loopback (`127.0.0.1:8765`, every platform).
+  SuperRemote reads it (`GET /device-id`) and tells SuperEdge its own SuperRemote ID and public key
+  (`POST /superremote` with `{"v":1,"id","public_key","version"}`, every 5 minutes). SuperEdge reports to Superroute,
+  in its telemetry, whether SuperRemote is installed and what it announced; Superroute lists the SuperRemote device
+  under the client and the customer that own the SuperEdge device. What proves the link is SuperEdge's report over
+  its own authenticated channel: any local program can read a device id, so what SuperRemote read by itself proves
+  nothing. SuperEdge refuses an announcement that carries an `Origin` header, so a web page cannot make one; another
+  program on the same device still can, which gives it nothing beyond that device.
+- SuperEdge installs and updates the SuperRemote agent as it updates itself (proposal).
 - A session is started over SuperEdge's existing command channel: Superroute tells the device a granted session is
   coming, and the SuperRemote agent, otherwise idle, registers and accepts that one session. A locker is then not
   reachable for remote control except while a granted session is being set up.
@@ -240,6 +252,9 @@ programs:
 - 2026-12-04 — The controller shows whether a session is post-quantum: a "PQ" mark on the session tab (blue; orange
   and struck through for a session to a RustDesk device) and a line in the connection text on desktop and mobile.
   The stream records it (`Stream::is_post_quantum`), the interface event `connection_ready` carries `post_quantum`.
+- 2026-12-04 — The link to SuperEdge (SRM18): `src/superedge.rs` reads the device id, keeps it in the option
+  `superedge-device-id` and announces the SuperRemote ID and public key, for as long as the device service runs.
+  SuperEdge's side (the loopback path and the telemetry field) is in SuperEdge's repositories.
 - Next: the SuperRemote server (§7.1); until it exists a build still names RustDesk's public server as its default,
   which must be gone before any release. ML-DSA-65 identities (SRM7).
 
