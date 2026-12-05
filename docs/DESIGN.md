@@ -237,6 +237,30 @@ shown as not post-quantum.
 Code: `libs/hbb_common/src/webrtc.rs` (`set_post_quantum_key`, the layer in `send_bytes_inner` / `next`),
 `Stream::set_post_quantum_key`; tests on a real WebRTC loopback in `webrtc::tests` and `client::kx_tests`.
 
+### 5.3 The client and the server (built 2026-12-04)
+
+RustDesk's open-source rendezvous server has no key exchange with its clients (the commercial one has): what a
+client says to it — its ID, the device it asks for, a grant — travels in the clear, and a grant is enough to open
+a session. SuperRemote's server makes the exchange, with ML-KEM-768 in it as between peers:
+
+- On every TCP connection the server speaks first: an X25519 key and an ML-KEM-768 encapsulation key, both signed
+  with the server's key, which the client knows. Nothing else is said or heard before the client's answer.
+- The client checks the signature, answers with a sealed key and a ciphertext, and both hash the two secrets into
+  the stream's keys. A client that answers without the post-quantum part is refused.
+- A client talking to a SuperRemote server (the default servers, or the option `server-key-exchange`) sends
+  nothing before the exchange, on any of its connections to it: the request for a device, the relay request, the
+  device's local address, hole-punch and relay answers. With a RustDesk server, named by a person to reach
+  RustDesk devices, the client behaves as RustDesk's.
+
+Still in the clear, and to be closed: a device's registration and heartbeat over UDP (its ID, public key and
+binding: nothing that opens a session, but who is online is visible to whoever sees the traffic); the NAT test
+and online query on the second port; the pairing by number on the relay (the session through it is sealed end to
+end). The WebSocket listeners have no exchange of their own: they are meant to sit behind a TLS front and are not
+to be exposed without one.
+
+Code: `libs/hbb_common/src/rendezvous_kx.rs` (the server's side), `key_exchange` / `server_always_exchanges` in
+`src/common.rs` (the client's), the TCP branch of `handle_listener_inner` in `server/src/rendezvous_server.rs`.
+
 ## 6. SuperCam monitoring
 
 - **Cameras.** Live view, playback and a camera wall of SuperCam cameras in the SuperRemote app, through Superroute's
