@@ -176,6 +176,8 @@ lazy_static::lazy_static! {
 }
 
 const PUBLIC_SERVER: &str = "public";
+/// SuperRemote: `<id>@rustdesk` looks for the device on RustDesk's public server.
+pub const RUSTDESK_SERVER: &str = "rustdesk";
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn get_key_state(key: enigo::Key) -> bool {
@@ -482,6 +484,12 @@ impl Client {
                         .iter()
                         .map(|x| x.to_string())
                         .collect(),
+                    true,
+                )
+            } else if other_server == RUSTDESK_SERVER {
+                (
+                    check_port(config::RUSTDESK_RENDEZVOUS_SERVER, RENDEZVOUS_PORT),
+                    Vec::new(),
                     true,
                 )
             } else {
@@ -867,7 +875,7 @@ impl Client {
         let mut exchanged = false;
         // SuperRemote: its own server takes nothing before the exchange, and what follows names
         // the device and shows the grant. No falling back to the clear.
-        if crate::common::server_always_exchanges() {
+        if crate::common::server_always_exchanges_for(&rendezvous_server) {
             secure_tcp_required(&mut socket, &key).await?;
             exchanged = true;
         }
@@ -1838,7 +1846,7 @@ impl Client {
                 .await
                 .with_context(|| "Failed to connect to rendezvous server")?;
 
-            if crate::common::server_always_exchanges() {
+            if crate::common::server_always_exchanges_for(rendezvous_server) {
                 secure_tcp_required(&mut socket, key).await?;
             } else if !key.is_empty() && (!token.is_empty() || !switch_code.is_empty()) {
                 secure_tcp(&mut socket, key).await?;
@@ -1897,6 +1905,7 @@ impl Client {
         crate::common::check_relay_uuid(&uuid)?;
         // The proxy's address family does not constrain the relay target.
         let relay_server = check_port(relay_server, RELAY_PORT);
+        let exchanges = crate::common::server_always_exchanges_for(&relay_server);
         let use_ws_proxy = Config::is_proxy() && is_ws_endpoint(&check_ws(&relay_server));
         let mut conn = connect_tcp(
             ipv4_to_ipv6(relay_server, ipv4 || use_ws_proxy),
@@ -1912,7 +1921,7 @@ impl Client {
             conn_type: conn_type.into(),
             ..Default::default()
         });
-        crate::common::send_relay_request(&mut conn, key, &msg_out).await?;
+        crate::common::send_relay_request(&mut conn, key, &msg_out, exchanges).await?;
         Ok(conn)
     }
 
@@ -2960,6 +2969,8 @@ impl LoginConfigHandler {
             let args = server_key.next().unwrap_or_default();
             let key = if server == PUBLIC_SERVER {
                 config::RS_PUB_KEY.to_owned()
+            } else if server == RUSTDESK_SERVER {
+                config::RUSTDESK_RS_PUB_KEY.to_owned()
             } else {
                 let mut args_map: HashMap<String, &str> = HashMap::new();
                 for arg in args.split('&') {
@@ -3735,7 +3746,7 @@ impl LoginConfigHandler {
             }
         }
         if let Some((_, b, c)) = self.other_server.as_ref() {
-            if b != PUBLIC_SERVER {
+            if b != PUBLIC_SERVER && b != RUSTDESK_SERVER {
                 config
                     .options
                     .insert("other-server-key".to_owned(), c.clone());
@@ -6307,5 +6318,35 @@ mod live_login {
         .await
         .unwrap_or_else(|_| "no answer in 20 s".to_owned());
         println!("LIVE answer: {answer}");
+    }
+}
+
+#[cfg(test)]
+mod network_choice_tests {
+    use super::*;
+
+    #[test]
+    fn an_id_at_rustdesk_is_looked_for_on_rustdesk_s_public_server_with_its_key() {
+        let mut lc = LoginConfigHandler::default();
+        lc.initialize("123456789@rustdesk".to_owned(), ConnType::DEFAULT_CONN, None, false, None, None, None, "");
+        let (id, server, key) = lc.other_server.clone().unwrap();
+        assert_eq!((id.as_str(), server.as_str()), ("123456789", RUSTDESK_SERVER));
+        assert_eq!(key, config::RUSTDESK_RS_PUB_KEY);
+        // SuperRemote's own server is another one, with another key.
+        assert_ne!(config::RENDEZVOUS_SERVERS[0], config::RUSTDESK_RENDEZVOUS_SERVER);
+        assert_ne!(config::RS_PUB_KEY, config::RUSTDESK_RS_PUB_KEY);
+
+        // An ID alone goes to the server of the settings.
+        let mut lc = LoginConfigHandler::default();
+        lc.initialize("123456789".to_owned(), ConnType::DEFAULT_CONN, None, false, None, None, None, "");
+        assert!(lc.other_server.is_none());
+    }
+
+    #[test]
+    fn rustdesk_s_servers_are_never_asked_for_superremote_s_key_exchange() {
+        use crate::common::server_always_exchanges_for;
+        for server in ["rs-ny.rustdesk.com", "rs-ny.rustdesk.com:21116", "rs-sg.rustdesk.com:21117"] {
+            assert!(!server_always_exchanges_for(server), "{server}");
+        }
     }
 }

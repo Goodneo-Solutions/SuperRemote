@@ -272,6 +272,8 @@ pub fn translate_locale(name: String, locale: &str) -> String {
                 && name != "powered_by_me"
                 // SuperRemote: the About page names RustDesk as what the app is based on.
                 && name != "Based on RustDesk"
+                // And the hint under the choice of RustDesk's network names RustDesk.
+                && name != "rustdesk_network_tip"
             {
                 let app_name = crate::get_app_name();
                 if !app_name.contains("RustDesk") {

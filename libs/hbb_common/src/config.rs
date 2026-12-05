@@ -115,8 +115,17 @@ const CHARS: &[char] = &[
     'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
 ];
 
-pub const RENDEZVOUS_SERVERS: &[&str] = &["rs-ny.rustdesk.com"];
-pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
+// SuperRemote: the app's own public server. A device registers here and is found here unless
+// its settings name another server.
+pub const RENDEZVOUS_SERVERS: &[&str] = &["remote.srsr.ca"];
+// The public key of that server. Empty until the server is deployed: a build with an empty key
+// reaches nothing through the default server, and never falls back to going without a key.
+pub const RS_PUB_KEY: &str = "";
+
+// RustDesk's public server and its key. Not where SuperRemote registers: where a person looks
+// for a RustDesk device (SRM16: a SuperRemote controller may connect to RustDesk devices).
+pub const RUSTDESK_RENDEZVOUS_SERVER: &str = "rs-ny.rustdesk.com";
+pub const RUSTDESK_RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";
 
 pub const RENDEZVOUS_PORT: i32 = 21116;
 pub const RELAY_PORT: i32 = 21117;

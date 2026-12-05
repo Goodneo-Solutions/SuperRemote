@@ -296,5 +296,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("sign_in_superroute_tip", "After signing in, the machines you may reach are listed. Connecting by ID needs no account."),
         ("registered_machine_tip", "This machine is registered with Superroute. Its owner's account decides who reaches it."),
         ("pairing_code_tip", "Enter this code in Superroute, or in a SuperRemote that is signed in, to register this machine with the account."),
+        ("rustdesk_network_tip", "Looks for the device on RustDesk's public server. A session with a RustDesk device is not post-quantum."),
     ].iter().cloned().collect();
 }

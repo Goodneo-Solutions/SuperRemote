@@ -440,8 +440,14 @@ programs:
   `/etc/superremote/superremote.env`, `-k _` so that only clients naming the server by its key are served) and
   prints the server's public key. The Linux binaries were run in a Debian 11 container; the script's remote half
   (users, units, systemd) has not been run on any host.
-- Next: the default server of a build is still RustDesk's public one and must be ours before any release; the
-  server's session reports; ML-DSA-65 identities (SRM7); the session window, settings and dialogs laid out anew.
+- 2026-12-04 — Two public servers to choose from (product owner: "我们应该可以选择 rustdesk 和我们自己的公用服务器"). The
+  app's own server is the default (`remote.srsr.ca`; its key is put in `RS_PUB_KEY` once it is deployed — empty
+  until then, and a build with an empty key reaches nothing through it). RustDesk's public server and its key are
+  kept by name, and "connect by ID" has the choice SuperRemote | RustDesk: with RustDesk the device is looked for
+  as `<id>@rustdesk` on RustDesk's server, as RustDesk's own client would, without the key exchange and the grant
+  that SuperRemote's server has. The choice is the connection's: this machine stays registered on its own server.
+- Next: the server deployed and its key in `RS_PUB_KEY`; ML-DSA-65 identities (SRM7); the session window, settings
+  and dialogs laid out anew.
 
 Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.
 

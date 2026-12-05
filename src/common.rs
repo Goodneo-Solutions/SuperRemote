@@ -2394,14 +2394,21 @@ pub const OPTION_SERVER_KEY_EXCHANGE: &str = "server-key-exchange";
 /// open-source server, which a person may name to reach RustDesk devices, has none, and its
 /// commercial one only where RustDesk's own code asks for it.
 pub fn server_always_exchanges() -> bool {
+    server_always_exchanges_for(&Config::get_rendezvous_server())
+}
+
+/// The same for the server one connection uses, which is not always the one the settings name:
+/// a person may look for a device on RustDesk's public server (`<id>@rustdesk`), and that server
+/// and its relays make no such exchange.
+pub fn server_always_exchanges_for(server: &str) -> bool {
+    let host = server.split(':').next().unwrap_or_default();
+    if host == config::RUSTDESK_RENDEZVOUS_SERVER || host.ends_with(".rustdesk.com") {
+        return false;
+    }
     match Config::get_option(OPTION_SERVER_KEY_EXCHANGE).as_str() {
         "Y" => true,
         "N" => false,
-        _ => {
-            let server = Config::get_rendezvous_server();
-            let host = server.split(':').next().unwrap_or_default();
-            config::RENDEZVOUS_SERVERS.contains(&host)
-        }
+        _ => config::RENDEZVOUS_SERVERS.contains(&host),
     }
 }
 
@@ -2412,8 +2419,9 @@ pub async fn send_relay_request(
     conn: &mut Stream,
     key: &str,
     request: &RendezvousMessage,
+    exchanges: bool,
 ) -> ResultType<()> {
-    if server_always_exchanges() && !use_ws() {
+    if exchanges && !use_ws() {
         secure_tcp_required(conn, key).await?;
         conn.send(request).await?;
         conn.clear_key();

@@ -857,5 +857,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Source code", "源代码"),
         ("Connect by ID", "按 ID 连接"),
         ("Device", "本机"),
+        ("rustdesk_network_tip", "在 RustDesk 的公共服务器上查找设备。与 RustDesk 设备的会话不是后量子加密的。"),
     ].iter().cloned().collect();
 }
