@@ -191,8 +191,7 @@ class _RailItemState extends State<_RailItem> {
           child: Column(
             children: [
               Icon(widget.icon,
-                  size: 22,
-                  color: selected ? SrColors.primary : Colors.white),
+                  size: 22, color: selected ? SrColors.primary : Colors.white),
               const SizedBox(height: 3),
               Text(
                 widget.label,
@@ -501,8 +500,8 @@ class _MachinesPageState extends State<_MachinesPage> {
     return Container(
       padding: const EdgeInsets.fromLTRB(28, 8, 16, 10),
       decoration: BoxDecoration(
-          border: Border(
-              top: BorderSide(color: Theme.of(context).dividerColor))),
+          border:
+              Border(top: BorderSide(color: Theme.of(context).dividerColor))),
       child: Row(
         children: [
           Icon(Icons.account_circle_rounded, size: 20, color: _muted(context)),
@@ -750,273 +749,170 @@ class _DevicePageState extends State<_DevicePage> {
     showToast(translate('Copied'));
   }
 
-  Widget _field(BuildContext context, String label, String value,
-      {List<Widget> actions = const [], double size = 24}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: TextStyle(fontSize: 12.5, color: _muted(context))),
-        const SizedBox(height: 4),
-        Row(
-          children: [
-            Expanded(
-              child: SelectableText(value,
-                  maxLines: 1,
-                  style: TextStyle(
-                      fontSize: size,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 1.2)),
-            ),
-            ...actions,
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _roundAction(IconData icon, String tip, VoidCallback onTap,
-      {Color? color, Color? background}) {
+  Widget _action(
+      BuildContext context, IconData icon, String tip, VoidCallback onTap) {
     return Tooltip(
       message: tip,
-      child: Material(
-        color: background ?? SrColors.primary.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: onTap,
-          child: SizedBox(
-            width: 34,
-            height: 34,
-            child: Icon(icon, size: 17, color: color ?? SrColors.primary),
-          ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: SizedBox(
+          width: 30,
+          height: 30,
+          child: Icon(icon, size: 16, color: _muted(context)),
         ),
       ),
     );
   }
 
-  /// The machine's name, whether it can be reached, and its ID.
-  Widget _hero(BuildContext context, String idShown, String id) {
+  /// The machine's name and whether it can be reached.
+  Widget _nameLine(BuildContext context) {
     String name = '';
     try {
       name = Platform.localHostname.replaceAll('.local', '');
     } catch (_) {}
-    return Container(
-      padding: const EdgeInsets.fromLTRB(24, 22, 22, 24),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [SrColors.light, SrColors.primary, SrColors.deep],
-          stops: [0, 0.55, 1],
-        ),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-              color: SrColors.primary.withOpacity(0.28),
-              blurRadius: 24,
-              offset: const Offset(0, 10)),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Obx(() {
+      final ready = stateGlobal.svcStatus.value == SvcStatus.ready;
+      final connecting = stateGlobal.svcStatus.value == SvcStatus.connecting;
+      final tone = ready
+          ? SrColors.online
+          : (connecting ? SrColors.orange : const Color(0xFFE5484D));
+      return Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.16),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(Icons.laptop_mac_rounded,
-                    color: Colors.white, size: 22),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600)),
-              ),
-              Obx(() {
-                final ready = stateGlobal.svcStatus.value == SvcStatus.ready;
-                final connecting =
-                    stateGlobal.svcStatus.value == SvcStatus.connecting;
-                return Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.16),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: ready
-                            ? const Color(0xFF5CF0A8)
-                            : (connecting
-                                ? SrColors.orange
-                                : const Color(0xFFFF8A8A)),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                        translate(ready
-                            ? 'Ready'
-                            : (connecting
-                                ? 'Connecting...'
-                                : 'Offline')),
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500)),
-                  ]),
-                );
-              }),
-            ],
+          Flexible(
+            child: Text(name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style:
+                    const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
           ),
-          const SizedBox(height: 22),
-          Text('ID',
-              style: TextStyle(
-                  color: Colors.white.withOpacity(0.7),
-                  fontSize: 12,
-                  letterSpacing: 1.5,
-                  fontWeight: FontWeight.w600)),
-          const SizedBox(height: 4),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: SelectableText(idShown,
-                      maxLines: 1,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 38,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 2,
-                          fontFeatures: [FontFeature.tabularFigures()])),
-                ),
-              ),
-              const SizedBox(width: 12),
-              _roundAction(
-                  Icons.copy_rounded, translate('Copy'), () => _copy(id),
-                  color: Colors.white,
-                  background: Colors.white.withOpacity(0.18)),
-            ],
+          const SizedBox(width: 12),
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: tone),
           ),
+          const SizedBox(width: 6),
+          Text(
+              translate(
+                  ready ? 'Ready' : (connecting ? 'Connecting...' : 'Offline')),
+              style: TextStyle(fontSize: 13, color: _muted(context))),
         ],
-      ),
-    );
+      );
+    });
   }
 
-  Widget _cardHead(BuildContext context, IconData icon, Color color,
-      String title) {
-    return Row(children: [
-      Container(
-        width: 30,
-        height: 30,
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.12),
-          borderRadius: BorderRadius.circular(9),
-        ),
-        child: Icon(icon, size: 16, color: color),
-      ),
-      const SizedBox(width: 10),
-      Expanded(
-        child: Text(title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-      ),
-    ]);
-  }
-
-  Widget _passwordCard(BuildContext context, String password) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: _cardDecoration(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _cardHead(context, Icons.key_rounded, SrColors.primary,
-              translate('One-time Password')),
-          const SizedBox(height: 14),
-          Row(children: [
-            Expanded(
+  /// What someone needs to reach this machine: the ID, and the password under it.
+  Widget _identity(BuildContext context, String idShown, String id,
+      String password, bool showPassword) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final line = dark ? const Color(0xFF34373F) : const Color(0xFFE4E8F0);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _nameLine(context),
+        const SizedBox(height: 26),
+        Text('ID',
+            style: TextStyle(
+                fontSize: 11.5,
+                letterSpacing: 2,
+                fontWeight: FontWeight.w600,
+                color: _muted(context))),
+        const SizedBox(height: 6),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // As wide as the button on the right, so the figures stay in the middle.
+            const SizedBox(width: 38),
+            Flexible(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: SelectableText(password,
+                child: SelectableText(idShown,
                     maxLines: 1,
                     style: const TextStyle(
-                        fontSize: 24,
+                        fontSize: 46,
+                        height: 1.1,
                         fontWeight: FontWeight.w700,
-                        letterSpacing: 3)),
+                        letterSpacing: 1.5,
+                        fontFeatures: [FontFeature.tabularFigures()])),
               ),
             ),
             const SizedBox(width: 8),
-            _roundAction(Icons.refresh_rounded, translate('Refresh Password'),
-                () => bind.mainUpdateTemporaryPassword()),
-            const SizedBox(width: 6),
-            _roundAction(Icons.copy_rounded, translate('Copy'),
-                () => _copy(password)),
-          ]),
+            _action(context, Icons.copy_rounded, translate('Copy'),
+                () => _copy(id)),
+          ],
+        ),
+        if (showPassword) ...[
+          const SizedBox(height: 22),
+          Container(width: 220, height: 1, color: line),
+          const SizedBox(height: 18),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(translate('One-time Password'),
+                  style: TextStyle(fontSize: 13, color: _muted(context))),
+              const SizedBox(width: 14),
+              SelectableText(password,
+                  maxLines: 1,
+                  style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 2.5)),
+              const SizedBox(width: 10),
+              _action(
+                  context,
+                  Icons.refresh_rounded,
+                  translate('Refresh Password'),
+                  () => bind.mainUpdateTemporaryPassword()),
+              _action(context, Icons.copy_rounded, translate('Copy'),
+                  () => _copy(password)),
+            ],
+          ),
         ],
-      ),
+      ],
     );
   }
 
-  Widget _accountCard(BuildContext context, String pairing) {
+  /// One line at the foot of the page: this machine's registration at Superroute.
+  Widget _registration(BuildContext context, String pairing) {
+    final tone = _bound ? SrColors.online : SrColors.orange;
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
       decoration: _cardDecoration(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          _cardHead(
-              context,
-              _bound ? Icons.verified_rounded : Icons.link_rounded,
-              _bound ? SrColors.online : SrColors.orange,
-              'Superroute'),
-          const SizedBox(height: 12),
-          if (_bound)
-            Text(translate('registered_machine_tip'),
+          Icon(_bound ? Icons.verified_rounded : Icons.link_rounded,
+              size: 17, color: tone),
+          const SizedBox(width: 10),
+          const Text('Superroute',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+                translate(_bound
+                    ? 'registered_machine_tip'
+                    : (pairing.isNotEmpty
+                        ? 'pairing_code_tip'
+                        : 'Not registered')),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                    fontSize: 13, height: 1.45, color: _muted(context)))
-          else if (pairing.isNotEmpty) ...[
-            Row(children: [
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: SelectableText(pairing,
-                      maxLines: 1,
-                      style: const TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 3)),
-                ),
-              ),
-              _roundAction(
-                  Icons.copy_rounded, translate('Copy'), () => _copy(_code)),
-            ]),
-            const SizedBox(height: 8),
-            Text(translate('pairing_code_tip'),
-                style: TextStyle(
-                    fontSize: 13, height: 1.45, color: _muted(context))),
+                    fontSize: 12.5, height: 1.4, color: _muted(context))),
+          ),
+          if (!_bound && pairing.isNotEmpty) ...[
+            const SizedBox(width: 12),
+            SelectableText(pairing,
+                maxLines: 1,
+                style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.5,
+                    fontFeatures: [FontFeature.tabularFigures()])),
+            _action(context, Icons.copy_rounded, translate('Copy'),
+                () => _copy(_code)),
           ] else
-            Text(translate('Not registered'),
-                style: TextStyle(fontSize: 13, color: _muted(context))),
+            const SizedBox(height: 30),
         ],
       ),
     );
@@ -1039,38 +935,45 @@ class _DevicePageState extends State<_DevicePage> {
           for (var k = 0; k < idGroups.length; k += 3)
             idGroups.substring(k, (k + 3).clamp(0, idGroups.length))
         ].join(' ');
-        return SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _pageTitle(context, translate('This machine')),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(28, 0, 28, 20),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _hero(context, idShown, idGroups),
-                      const SizedBox(height: 14),
-                      IntrinsicHeight(
-                        child: Row(
+        // The ID and the password in the middle of the page; the registration and what the
+        // machine still needs at its foot. A short window scrolls.
+        return CustomScrollView(
+          slivers: [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _pageTitle(context, translate('This machine')),
+                  Expanded(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(28, 12, 28, 28),
+                        child: _identity(
+                            context, idShown, idGroups, password, showPassword),
+                      ),
+                    ),
+                  ),
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 640),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(28, 0, 28, 22),
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (showPassword)
-                              Expanded(child: _passwordCard(context, password)),
-                            if (showPassword) const SizedBox(width: 14),
-                            Expanded(child: _accountCard(context, pairing)),
+                            _registration(context, pairing),
+                            widget.notices,
                           ],
                         ),
                       ),
-                      widget.notices,
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         );
       }),
     );
