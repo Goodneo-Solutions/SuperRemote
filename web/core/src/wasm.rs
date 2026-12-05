@@ -39,7 +39,12 @@ fn pack(actions: Vec<Action>) -> Vec<u8> {
             Action::OpenRelay(relay) => (2, relay.into_bytes()),
             Action::Relay(f) => (3, f),
             Action::CloseRendezvous => (4, Vec::new()),
-            Action::Connected { hostname, username, platform, post_quantum } => (
+            Action::Connected {
+                hostname,
+                username,
+                platform,
+                post_quantum,
+            } => (
                 5,
                 format!(
                     "{{\"hostname\":{},\"username\":{},\"platform\":{},\"post_quantum\":{}}}",
@@ -50,7 +55,11 @@ fn pack(actions: Vec<Action>) -> Vec<u8> {
                 )
                 .into_bytes(),
             ),
-            Action::TerminalOpened { id, success, message } => (
+            Action::TerminalOpened {
+                id,
+                success,
+                message,
+            } => (
                 6,
                 format!(
                     "{{\"id\":{},\"success\":{},\"message\":{}}}",
@@ -87,11 +96,21 @@ fn pack(actions: Vec<Action>) -> Vec<u8> {
                     .collect();
                 (
                     10,
-                    format!("{{\"current\":{},\"displays\":[{}]}}", current, list.join(","))
-                        .into_bytes(),
+                    format!(
+                        "{{\"current\":{},\"displays\":[{}]}}",
+                        current,
+                        list.join(",")
+                    )
+                    .into_bytes(),
                 )
             }
-            Action::Video { display, codec, key, pts, data } => {
+            Action::Video {
+                display,
+                codec,
+                key,
+                pts,
+                data,
+            } => {
                 let mut p = Vec::with_capacity(11 + data.len());
                 p.push(codec as u8);
                 p.push(key as u8);
@@ -100,7 +119,14 @@ fn pack(actions: Vec<Action>) -> Vec<u8> {
                 p.extend_from_slice(&data);
                 (11, p)
             }
-            Action::Cursor { id, hot_x, hot_y, width, height, rgba } => {
+            Action::Cursor {
+                id,
+                hot_x,
+                hot_y,
+                width,
+                height,
+                rgba,
+            } => {
                 let mut p = Vec::with_capacity(24 + rgba.len());
                 p.extend_from_slice(&id.to_le_bytes());
                 for v in [hot_x, hot_y, width, height] {
@@ -192,6 +218,16 @@ impl WebController {
     #[wasm_bindgen(js_name = switchDisplay)]
     pub fn switch_display(&mut self, display: i32) -> Vec<u8> {
         pack(self.0.switch_display(display))
+    }
+
+    #[wasm_bindgen(js_name = captureDisplays)]
+    pub fn capture_displays(&mut self, set: &[i32]) -> Vec<u8> {
+        pack(self.0.capture_displays(set))
+    }
+
+    #[wasm_bindgen(js_name = refreshVideoDisplay)]
+    pub fn refresh_video_display(&mut self, display: i32) -> Vec<u8> {
+        pack(self.0.refresh_video_display(display))
     }
 
     pub fn mouse(&mut self, mask: i32, x: i32, y: i32, mods: u32) -> Vec<u8> {

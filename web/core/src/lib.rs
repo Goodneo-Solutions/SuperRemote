@@ -20,8 +20,8 @@ use crypto::{Seal, Transcript};
 use protobuf::Message as _;
 use protos::message::{
     key_event, login_request, message, misc, option_message::BoolOption, terminal_action,
-    terminal_response, video_frame, Clipboard, ClipboardFormat, CloseTerminal, ControlKey,
-    DisplayInfo, EncodedVideoFrames, KeyEvent, LoginRequest, Message, Misc, MouseEvent,
+    terminal_response, video_frame, CaptureDisplays, Clipboard, ClipboardFormat, CloseTerminal,
+    ControlKey, DisplayInfo, EncodedVideoFrames, KeyEvent, LoginRequest, Message, Misc, MouseEvent,
     OpenTerminal, OptionMessage, PublicKey, ResizeTerminal, SupportedDecoding, SwitchDisplay,
     Terminal, TerminalAction, TerminalData,
 };
@@ -49,22 +49,52 @@ pub enum Action {
         post_quantum: bool,
     },
     /// A terminal opened (or did not).
-    TerminalOpened { id: i32, success: bool, message: String },
+    TerminalOpened {
+        id: i32,
+        success: bool,
+        message: String,
+    },
     /// What the terminal printed.
-    TerminalOutput { id: i32, data: Vec<u8> },
-    TerminalClosed { id: i32, exit_code: i32 },
+    TerminalOutput {
+        id: i32,
+        data: Vec<u8>,
+    },
+    TerminalClosed {
+        id: i32,
+        exit_code: i32,
+    },
     /// The device's displays and the one that is shown.
-    Displays { current: i32, displays: Vec<Display> },
+    Displays {
+        current: i32,
+        displays: Vec<Display>,
+    },
     /// One encoded picture of a display, as the device made it.
-    Video { display: i32, codec: Codec, key: bool, pts: i64, data: Vec<u8> },
+    Video {
+        display: i32,
+        codec: Codec,
+        key: bool,
+        pts: i64,
+        data: Vec<u8>,
+    },
     /// The pointer's picture on the device: RGBA, row after row.
-    Cursor { id: u64, hot_x: i32, hot_y: i32, width: i32, height: i32, rgba: Vec<u8> },
+    Cursor {
+        id: u64,
+        hot_x: i32,
+        hot_y: i32,
+        width: i32,
+        height: i32,
+        rgba: Vec<u8>,
+    },
     /// The pointer changed to a picture sent before.
     CursorId(u64),
     /// Text copied on the device.
     ClipboardText(String),
     /// Something the device tells the person.
-    Notice { kind: String, title: String, text: String },
+    Notice {
+        kind: String,
+        title: String,
+        text: String,
+    },
     /// The session cannot go on. The text is for the person.
     Failed(String),
 }
@@ -277,7 +307,10 @@ impl Controller {
     pub fn rendezvous_in(&mut self, frame: &[u8]) -> Vec<Action> {
         match self.stage {
             Stage::ServerOffer => {
-                let offer = match RendezvousMessage::parse_from_bytes(frame).ok().and_then(|m| m.union) {
+                let offer = match RendezvousMessage::parse_from_bytes(frame)
+                    .ok()
+                    .and_then(|m| m.union)
+                {
                     Some(rendezvous_message::Union::KeyExchange(offer)) => offer,
                     _ => return self.fail("the server did not start the key exchange"),
                 };
@@ -298,10 +331,15 @@ impl Controller {
                     provider_grant: self.config.grant.clone(),
                     ..Default::default()
                 });
-                let request = answered.seal.seal(&msg.write_to_bytes().unwrap_or_default());
+                let request = answered
+                    .seal
+                    .seal(&msg.write_to_bytes().unwrap_or_default());
                 self.rendezvous = Some(answered.seal);
                 self.stage = Stage::Asked;
-                vec![Action::Rendezvous(answered.answer), Action::Rendezvous(request)]
+                vec![
+                    Action::Rendezvous(answered.answer),
+                    Action::Rendezvous(request),
+                ]
             }
             Stage::Asked => {
                 let Some(seal) = self.rendezvous.as_mut() else {
@@ -314,7 +352,10 @@ impl Controller {
                 if plain.len() <= 1 {
                     return Vec::new();
                 }
-                match RendezvousMessage::parse_from_bytes(&plain).ok().and_then(|m| m.union) {
+                match RendezvousMessage::parse_from_bytes(&plain)
+                    .ok()
+                    .and_then(|m| m.union)
+                {
                     Some(rendezvous_message::Union::PunchHoleResponse(ph)) => {
                         if !ph.other_failure.is_empty() {
                             return self.fail(ph.other_failure);
@@ -322,7 +363,9 @@ impl Controller {
                         let text = match ph.failure.enum_value() {
                             // Also the answer for a bound device asked for without a valid grant.
                             Ok(punch_hole_response::Failure::ID_NOT_EXIST) => "ID does not exist",
-                            Ok(punch_hole_response::Failure::OFFLINE) => "Remote desktop is offline",
+                            Ok(punch_hole_response::Failure::OFFLINE) => {
+                                "Remote desktop is offline"
+                            }
                             Ok(punch_hole_response::Failure::LICENSE_MISMATCH) => "Key mismatch",
                             Ok(punch_hole_response::Failure::LICENSE_OVERUSE) => "Key overuse",
                             Err(_) => "Failed to connect",
@@ -355,7 +398,10 @@ impl Controller {
     pub fn relay_in(&mut self, frame: &[u8]) -> Vec<Action> {
         match self.stage {
             Stage::RelayOffer => {
-                let offer = match RendezvousMessage::parse_from_bytes(frame).ok().and_then(|m| m.union) {
+                let offer = match RendezvousMessage::parse_from_bytes(frame)
+                    .ok()
+                    .and_then(|m| m.union)
+                {
                     Some(rendezvous_message::Union::KeyExchange(offer)) => offer,
                     _ => return self.fail("the relay did not start the key exchange"),
                 };
@@ -373,7 +419,9 @@ impl Controller {
                 });
                 // Only the pairing request is under the relay's keys: what follows is the
                 // session, sealed between the two ends.
-                let request = answered.seal.seal(&msg.write_to_bytes().unwrap_or_default());
+                let request = answered
+                    .seal
+                    .seal(&msg.write_to_bytes().unwrap_or_default());
                 self.relay = Some(answered.seal);
                 self.stage = Stage::DeviceKey;
                 vec![Action::Relay(answered.answer), Action::Relay(request)]
@@ -444,7 +492,9 @@ impl Controller {
 
     fn send(&mut self, msg: Message) -> Vec<Action> {
         match self.session.as_mut() {
-            Some(seal) => vec![Action::Relay(seal.seal(&msg.write_to_bytes().unwrap_or_default()))],
+            Some(seal) => vec![Action::Relay(
+                seal.seal(&msg.write_to_bytes().unwrap_or_default()),
+            )],
             None => Vec::new(),
         }
     }
@@ -618,7 +668,10 @@ impl Controller {
                     } else {
                         d.data
                     };
-                    vec![Action::TerminalOutput { id: d.terminal_id, data }]
+                    vec![Action::TerminalOutput {
+                        id: d.terminal_id,
+                        data,
+                    }]
                 }
                 Some(terminal_response::Union::Closed(c)) => vec![Action::TerminalClosed {
                     id: c.terminal_id,
@@ -674,7 +727,10 @@ impl Controller {
 
     fn misc(&mut self, union: misc::Union) -> Vec<Action> {
         let mut msg = Message::new();
-        msg.set_misc(Misc { union: Some(union), ..Default::default() });
+        msg.set_misc(Misc {
+            union: Some(union),
+            ..Default::default()
+        });
         self.desktop(msg)
     }
 
@@ -689,7 +745,23 @@ impl Controller {
     }
 
     pub fn switch_display(&mut self, display: i32) -> Vec<Action> {
-        self.misc(misc::Union::SwitchDisplay(SwitchDisplay { display, ..Default::default() }))
+        self.misc(misc::Union::SwitchDisplay(SwitchDisplay {
+            display,
+            ..Default::default()
+        }))
+    }
+
+    /// Shows these displays and no others, each in its own stream of pictures.
+    pub fn capture_displays(&mut self, set: &[i32]) -> Vec<Action> {
+        self.misc(misc::Union::CaptureDisplays(CaptureDisplays {
+            set: set.to_vec(),
+            ..Default::default()
+        }))
+    }
+
+    /// Asks for a whole picture of one display.
+    pub fn refresh_video_display(&mut self, display: i32) -> Vec<Action> {
+        self.misc(misc::Union::RefreshVideoDisplay(display))
     }
 
     /// A pointer event. `mask` is the application's: the kind (0 move, 1 down, 2 up, 3 wheel)
@@ -697,7 +769,13 @@ impl Controller {
     /// device's own coordinates, or the wheel's steps.
     pub fn mouse(&mut self, mask: i32, x: i32, y: i32, mods: u32) -> Vec<Action> {
         let mut msg = Message::new();
-        msg.set_mouse_event(MouseEvent { mask, x, y, modifiers: modifiers(mods), ..Default::default() });
+        msg.set_mouse_event(MouseEvent {
+            mask,
+            x,
+            y,
+            modifiers: modifiers(mods),
+            ..Default::default()
+        });
         self.desktop(msg)
     }
 
@@ -793,7 +871,11 @@ fn clipboard_text(cb: &Clipboard) -> Option<Action> {
     if cb.format.enum_value() != Ok(ClipboardFormat::Text) {
         return None;
     }
-    let bytes = if cb.compress { decompress(&cb.content).ok()? } else { cb.content.to_vec() };
+    let bytes = if cb.compress {
+        decompress(&cb.content).ok()?
+    } else {
+        cb.content.to_vec()
+    };
     String::from_utf8(bytes).ok().map(Action::ClipboardText)
 }
 

@@ -208,7 +208,8 @@ function modifiersOf(event) {
  *            onState(state, detail), onDisplays({current, displays}), onNotice({kind, title, text}),
  *            viewOnly, decoding (bits: 1 VP9, 2 AV1, 4 VP8; all by default),
  *            swapCommand (true, false or 'auto', the default: Control and Command change places
- *            when one side is a Mac and the other is not), WebSocket }
+ *            when a Mac is controlled from a keyboard that is not a Mac's), WebSocket }
+ * Several displays at once: showDisplays({ index: canvas, … }); showDisplay(index) goes back to one.
  * States: 'connecting' → 'relay' → 'secured' → 'connected' → 'desktop' (the first picture) →
  * 'closed' | 'failed'.
  * The canvas takes the size of the device's display; the page scales it with CSS. It must be
@@ -243,6 +244,10 @@ export class DesktopSession extends Session {
     this.listeners = [];
     this.stamp = 0;
     this.swap = options.swapCommand === true;
+    // What is drawn where. One view that follows the device's current display, or, with
+    // showDisplays, one view for each display shown.
+    this.main = this._view(options.canvas, -1);
+    this.views = [this.main];
   }
 
   /** Whether Control and Command (the Windows key) change places on the way to the device. */
@@ -270,9 +275,10 @@ export class DesktopSession extends Session {
         {
           const peer = JSON.parse(text(payload));
           if (this.o.swapCommand === undefined || this.o.swapCommand === 'auto') {
-            // The copy key is Command on a Mac and Control elsewhere: each side keeps its own habit.
+            // A Mac copies with Command, the other systems with Control: someone at a Windows or
+            // Linux keyboard keeps Control for it. A Mac's keyboard has both keys and sends them as they are.
             const macHere = /mac/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '');
-            this.swap = macHere !== /mac/i.test(peer.platform || '');
+            this.swap = !macHere && /mac/i.test(peer.platform || '');
           }
           this._state('connected', peer);
         }
@@ -322,66 +328,81 @@ export class DesktopSession extends Session {
 
   // ---- pictures ----
 
+  _view(canvas, index) {
+    return { canvas, index, decoder: null, codec: 0, keyed: false, context: null, off: [], asked: 0 };
+  }
+
+  /** The display a view shows. */
+  _shownBy(view) {
+    return view.index < 0 ? this.current : view.index;
+  }
+
   _picture(payload) {
     const codec = payload[0];
     const key = payload[1] === 1;
     const display = payload[2];
     // The device may send the next one: this one is here.
     this._run(this.core.videoReceived());
-    if (this.over || display !== this.current) return;
+    if (this.over) return;
+    const view = this.views.find((one) => this._shownBy(one) === display);
+    if (!view) return;
     const known = CODECS[codec];
     if (!known) { this._fail('The device sends pictures this browser cannot decode.'); return; }
-    if (!this.decoder || this.decoderCodec !== codec || this.decoder.state === 'closed') {
-      this._decoderClosed();
-      this.decoder = new VideoDecoder({
-        output: (frame) => this._draw(frame),
-        error: () => { this._decoderClosed(); this._again(); },
+    if (!view.decoder || view.codec !== codec || view.decoder.state === 'closed') {
+      this._decoderClosed(view);
+      view.decoder = new VideoDecoder({
+        output: (frame) => this._draw(view, frame),
+        error: () => { this._decoderClosed(view); this._again(view); },
       });
-      this.decoder.configure({ codec: known.name, optimizeForLatency: true });
-      this.decoderCodec = codec;
-      this.keyed = false;
+      view.decoder.configure({ codec: known.name, optimizeForLatency: true });
+      view.codec = codec;
+      view.keyed = false;
     }
-    if (!this.keyed) {
-      if (!key) { this._again(); return; }
-      this.keyed = true;
+    if (!view.keyed) {
+      if (!key) { this._again(view); return; }
+      view.keyed = true;
     }
     try {
       // The device's own time stamps may repeat; the decoder wants them to go up.
       this.stamp += 1;
-      this.decoder.decode(new EncodedVideoChunk({
+      view.decoder.decode(new EncodedVideoChunk({
         type: key ? 'key' : 'delta', timestamp: this.stamp * 1000, data: payload.subarray(11),
       }));
     } catch (e) {
-      this._decoderClosed();
-      this._again();
+      this._decoderClosed(view);
+      this._again(view);
     }
   }
 
-  /** Asks for a whole picture, at most once a second. */
-  _again() {
+  /** Asks for a whole picture of a view's display, at most once a second. */
+  _again(view) {
     const now = Date.now();
-    if (this.asked && now - this.asked < 1000) return;
-    this.asked = now;
-    if (this.live) this._run(this.core.refreshVideo());
+    if (view.asked && now - view.asked < 1000) return;
+    view.asked = now;
+    if (!this.live) return;
+    this._run(view.index < 0 ? this.core.refreshVideo() : this.core.refreshVideoDisplay(view.index));
   }
 
-  _decoderClosed() {
-    if (this.decoder && this.decoder.state !== 'closed') {
-      try { this.decoder.close(); } catch (e) { /* closed */ }
+  /** Closes a view's decoder, or every view's. */
+  _decoderClosed(view) {
+    for (const one of view ? [view] : this.views) {
+      if (one.decoder && one.decoder.state !== 'closed') {
+        try { one.decoder.close(); } catch (e) { /* closed */ }
+      }
+      one.decoder = null;
+      one.keyed = false;
     }
-    this.decoder = null;
-    this.keyed = false;
   }
 
-  _draw(frame) {
-    if (this.over) { frame.close(); return; }
-    const canvas = this.canvas;
+  _draw(view, frame) {
+    if (this.over || !this.views.includes(view)) { frame.close(); return; }
+    const canvas = view.canvas;
     if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
       canvas.width = frame.displayWidth;
       canvas.height = frame.displayHeight;
     }
-    this.context = this.context || canvas.getContext('2d', { alpha: false, desynchronized: true });
-    this.context.drawImage(frame, 0, 0);
+    view.context = view.context || canvas.getContext('2d', { alpha: false, desynchronized: true });
+    view.context.drawImage(frame, 0, 0);
     frame.close();
     if (this.state !== 'desktop') this._state('desktop', { width: canvas.width, height: canvas.height });
   }
@@ -389,8 +410,12 @@ export class DesktopSession extends Session {
   // ---- the pointer's picture ----
 
   _cursorShown() {
-    const canvas = this.canvas;
-    const shown = this.displays[this.current];
+    for (const view of this.views) this._cursorOn(view);
+  }
+
+  _cursorOn(view) {
+    const canvas = view.canvas;
+    const shown = this.displays[this._shownBy(view)];
     const cursor = this.cursors.get(this.cursor);
     if (this.o.viewOnly || !cursor || (shown && shown.cursor_embedded)) { canvas.style.cursor = 'default'; return; }
     // As large as the device's pointer looks on the scaled picture; browsers take 128 at most.
@@ -423,38 +448,57 @@ export class DesktopSession extends Session {
   }
 
   _listen() {
-    if (this.o.viewOnly) return;
-    const canvas = this.canvas;
-    this._on(canvas, 'pointermove', (e) => { this.moved = e; this._moveSoon(); });
-    this._on(canvas, 'pointerdown', (e) => {
+    this.listening = true;
+    for (const view of this.views) this._attach(view);
+    this._on(window, 'resize', () => this._cursorShown());
+  }
+
+  /** The pointer and the keyboard of one view's canvas, which may be in another window. */
+  _attach(view) {
+    if (this.o.viewOnly || view.off.length) return;
+    const canvas = view.canvas;
+    const page = canvas.ownerDocument;
+    const on = (target, name, handler, options) => {
+      target.addEventListener(name, handler, options);
+      view.off.push(() => target.removeEventListener(name, handler, options));
+    };
+    on(canvas, 'pointermove', (e) => { this.moved = { event: e, view }; this._moveSoon(); });
+    on(canvas, 'pointerdown', (e) => {
       canvas.focus();
       try { canvas.setPointerCapture(e.pointerId); } catch (x) { /* no capture */ }
-      this._pointer(MOUSE_DOWN, e);
+      this._pointer(MOUSE_DOWN, e, view);
       e.preventDefault();
     });
-    this._on(canvas, 'pointerup', (e) => { this._pointer(MOUSE_UP, e); e.preventDefault(); });
-    this._on(canvas, 'contextmenu', (e) => e.preventDefault());
-    this._on(canvas, 'wheel', (e) => {
+    on(canvas, 'pointerup', (e) => { this._pointer(MOUSE_UP, e, view); e.preventDefault(); });
+    on(canvas, 'contextmenu', (e) => e.preventDefault());
+    on(canvas, 'wheel', (e) => {
       const steps = (delta) => (delta === 0 ? 0 : -Math.sign(delta) * Math.min(3, Math.max(1, Math.round(Math.abs(delta) / 100))));
       if (this.live) this._run(this.core.mouse(MOUSE_WHEEL, steps(e.deltaX), steps(e.deltaY), this._mods(e)));
       e.preventDefault();
     }, { passive: false });
-    this._on(canvas, 'keydown', (e) => this._key(e, true));
-    this._on(canvas, 'keyup', (e) => this._key(e, false));
-    this._on(canvas, 'blur', () => this._letGo());
-    this._on(document, 'paste', (e) => {
-      if (document.activeElement !== canvas) return;
+    on(canvas, 'keydown', (e) => this._key(e, true));
+    on(canvas, 'keyup', (e) => this._key(e, false));
+    on(canvas, 'blur', () => this._letGo());
+    on(page, 'paste', (e) => {
+      if (page.activeElement !== canvas) return;
       const pasted = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
       e.preventDefault();
       this._paste(pasted);
     });
-    this._on(window, 'resize', () => this._cursorShown());
+    if (page.defaultView && page.defaultView !== window) on(page.defaultView, 'resize', () => this._cursorOn(view));
   }
 
-  /** The place on the device's display under a pointer event. */
-  _place(event) {
-    const rect = this.canvas.getBoundingClientRect();
-    const shown = this.displays[this.current] || { x: 0, y: 0, width: this.canvas.width, height: this.canvas.height };
+  _detach(view) {
+    for (const off of view.off) off();
+    view.off = [];
+    this._decoderClosed(view);
+    view.canvas.style.cursor = 'default';
+  }
+
+  /** The place on the device under a pointer event on a view. */
+  _place(event, view) {
+    const rect = view.canvas.getBoundingClientRect();
+    const shown = this.displays[this._shownBy(view)] || { x: 0, y: 0, width: view.canvas.width, height: view.canvas.height };
     const within = (v, size) => Math.min(Math.max(v, 0), Math.max(size - 1, 0));
     const x = rect.width ? (event.clientX - rect.left) * shown.width / rect.width : 0;
     const y = rect.height ? (event.clientY - rect.top) * shown.height / rect.height : 0;
@@ -466,16 +510,16 @@ export class DesktopSession extends Session {
     this.moving = requestAnimationFrame(() => {
       this.moving = 0;
       if (!this.live || !this.moved) return;
-      const [x, y] = this._place(this.moved);
-      this._run(this.core.mouse(MOUSE_MOVE, x, y, this._mods(this.moved)));
+      const [x, y] = this._place(this.moved.event, this.moved.view);
+      this._run(this.core.mouse(MOUSE_MOVE, x, y, this._mods(this.moved.event)));
       this.moved = null;
     });
   }
 
-  _pointer(kind, event) {
+  _pointer(kind, event, view) {
     const button = BUTTONS[event.button];
     if (!this.live || !button) return;
-    const [x, y] = this._place(event);
+    const [x, y] = this._place(event, view);
     this.moved = null;
     this._run(this.core.mouse(kind | (button << 3), x, y, this._mods(event)));
   }
@@ -550,11 +594,48 @@ export class DesktopSession extends Session {
     for (const control of [29, 4, 1, 23]) this._run(this.core.keyControl(control, false, 0));
   }
 
-  /** Shows another of the device's displays. */
+  /** Shows one of the device's displays on the session's own canvas. */
   showDisplay(index) {
-    if (!this.live || index === this.current) return;
-    this._decoderClosed();
+    if (!this.live) return;
+    const several = this.views.length > 1 || this.views[0] !== this.main;
+    if (!several && index === this.current) return;
+    for (const view of this.views) if (view !== this.main) this._detach(view);
+    this._decoderClosed(this.main);
+    this.main.index = -1;
+    this.main.asked = 0;
+    this.views = [this.main];
+    if (this.listening) this._attach(this.main);
+    if (several) this._run(this.core.captureDisplays(Int32Array.of(index)));
     this._run(this.core.switchDisplay(index));
+    this._cursorShown();
+  }
+
+  /**
+   * Shows several displays at once, each on a canvas of the page's: { index: canvas, … }.
+   * A canvas may belong to another window the page opened. Call it again to change what is shown.
+   */
+  showDisplays(canvases) {
+    if (!this.live) return;
+    const wanted = Object.entries(canvases).map(([index, canvas]) => [Number(index), canvas])
+      .filter(([index, canvas]) => canvas && index >= 0 && index < this.displays.length);
+    if (!wanted.length) return;
+    const kept = [];
+    const next = wanted.map(([index, canvas]) => {
+      const had = this.views.find((view) => view.index === index && view.canvas === canvas);
+      if (had) { kept.push(had); return had; }
+      return this._view(canvas, index);
+    });
+    for (const view of this.views) if (!kept.includes(view)) this._detach(view);
+    this.views = next;
+    if (this.listening) for (const view of next) this._attach(view);
+    this._run(this.core.captureDisplays(Int32Array.from(next.map((view) => view.index))));
+    for (const view of next) if (!kept.includes(view)) this._again(view);
+    this._cursorShown();
+  }
+
+  /** The displays shown now, by index. */
+  get shown() {
+    return this.views.map((view) => this._shownBy(view));
   }
 
   /** Control, Alt and Delete together, which a page cannot take from the keyboard. */
@@ -578,9 +659,9 @@ export class DesktopSession extends Session {
   _release() {
     for (const off of this.listeners) off();
     this.listeners = [];
+    this.listening = false;
     clearTimeout(this.pasteTimer);
     if (this.moving) cancelAnimationFrame(this.moving);
-    this._decoderClosed();
-    if (this.canvas) this.canvas.style.cursor = 'default';
+    for (const view of this.views) this._detach(view);
   }
 }
