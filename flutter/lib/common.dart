@@ -4278,27 +4278,37 @@ String getPostQuantumText(bool postQuantum) => translate(postQuantum
 /// SuperRemote: the mark beside a session's connection icon. Blue when the key exchange is
 /// post-quantum, orange with the letters struck through when it is not.
 Widget buildPostQuantumBadge(bool postQuantum, {double fontSize = 9}) {
+  final color = postQuantum ? MyTheme.accent : MyTheme.attention;
   return Tooltip(
     message: getPostQuantumText(postQuantum),
     child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+      padding: const EdgeInsets.fromLTRB(3, 1, 5, 1),
       decoration: BoxDecoration(
-        color: postQuantum ? const Color(0xFF1A55C6) : const Color(0xFFFD7E14),
-        borderRadius: BorderRadius.circular(3),
+        color: color.withOpacity(0.14),
+        borderRadius: BorderRadius.circular(20),
       ),
-      child: Text(
-        'PQ',
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: fontSize,
-          fontWeight: FontWeight.bold,
-          height: 1.1,
-          decoration:
-              postQuantum ? TextDecoration.none : TextDecoration.lineThrough,
-          decorationColor: Colors.white,
-          decorationThickness: 2,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(
+            postQuantum
+                ? Icons.verified_user_rounded
+                : Icons.gpp_maybe_rounded,
+            size: fontSize + 3,
+            color: color),
+        const SizedBox(width: 2),
+        Text(
+          'PQ',
+          style: TextStyle(
+            color: color,
+            fontSize: fontSize,
+            fontWeight: FontWeight.w700,
+            height: 1.1,
+            decoration:
+                postQuantum ? TextDecoration.none : TextDecoration.lineThrough,
+            decorationColor: color,
+            decorationThickness: 2,
+          ),
         ),
-      ),
+      ]),
     ),
   );
 }

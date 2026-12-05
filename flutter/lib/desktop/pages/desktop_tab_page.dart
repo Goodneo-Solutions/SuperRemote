@@ -25,7 +25,7 @@ class DesktopTabPage extends StatefulWidget {
       tabController.add(TabInfo(
           key: kTabLabelSettingPage,
           label: kTabLabelSettingPage,
-          selectedIcon: Icons.build_sharp,
+          selectedIcon: Icons.build_rounded,
           unselectedIcon: Icons.build_outlined,
           page: DesktopSettingPage(
             key: const ValueKey(kTabLabelSettingPage),
@@ -46,7 +46,7 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
     tabController.add(TabInfo(
         key: kTabLabelHomePage,
         label: kTabLabelHomePage,
-        selectedIcon: Icons.home_sharp,
+        selectedIcon: Icons.home_rounded,
         unselectedIcon: Icons.home_outlined,
         closable: false,
         page: DesktopHomePage(

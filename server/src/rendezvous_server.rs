@@ -53,7 +53,7 @@ type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungsteni
 enum Sink {
     // SuperRemote: with the keys of the client–server exchange, what is sent is sealed.
     TcpStream(TcpStreamSink, Option<hbb_common::tcp::Encrypt>),
-    Ws(WsSink),
+    Ws(WsSink, Option<hbb_common::tcp::Encrypt>),
 }
 type Sender = mpsc::UnboundedSender<Data>;
 type Receiver = mpsc::UnboundedReceiver<Data>;
@@ -1042,7 +1042,11 @@ impl RendezvousServer {
                         };
                         allow_err!(s.send(Bytes::from(bytes)).await);
                     }
-                    Sink::Ws(ws) => {
+                    Sink::Ws(ws, keys) => {
+                        let bytes = match keys.as_mut() {
+                            Some(keys) => keys.enc(&bytes),
+                            None => bytes,
+                        };
                         allow_err!(ws.send(tungstenite::Message::Binary(Bytes::from(bytes))).await);
                     }
                 }
@@ -1436,10 +1440,59 @@ impl RendezvousServer {
                 tokio_tungstenite::accept_hdr_async_with_config(stream, callback, Some(ws_config)),
             )
             .await??;
-            let (a, mut b) = ws_stream.split();
-            sink = Some(Sink::Ws(a));
+            let (mut a, mut b) = ws_stream.split();
+            // SuperRemote: the same key exchange as on TCP, before anything else, with a provider
+            // set. A browser's controller comes in here (behind a TLS front); what it says names
+            // devices and shows grants.
+            let mut keys = None;
+            if crate::provider::key().is_some() {
+                let Some(sk) = self.inner.sk.as_ref() else {
+                    log::error!("a provider is set and the server has no key: connection refused");
+                    return Ok(());
+                };
+                let (offer_msg, offer) = hbb_common::rendezvous_kx::offer(sk);
+                let mut msg_out = RendezvousMessage::new();
+                msg_out.set_key_exchange(offer_msg);
+                a.send(tungstenite::Message::Binary(Bytes::from(msg_out.write_to_bytes()?)))
+                    .await?;
+                let answer = loop {
+                    match timeout(30_000, b.next()).await {
+                        Ok(Some(Ok(tungstenite::Message::Binary(bytes)))) => {
+                            break RendezvousMessage::parse_from_bytes(&bytes).ok()
+                        }
+                        Ok(Some(Ok(tungstenite::Message::Ping(_))))
+                        | Ok(Some(Ok(tungstenite::Message::Pong(_)))) => continue,
+                        _ => break None,
+                    }
+                };
+                let Some(rendezvous_message::Union::KeyExchange(answer)) =
+                    answer.and_then(|m| m.union)
+                else {
+                    log::info!("{} did not answer the key exchange", addr);
+                    return Ok(());
+                };
+                match offer.accept(&answer, true) {
+                    Ok(k) => keys = Some(k),
+                    Err(err) => {
+                        log::info!("{}: {}", addr, err);
+                        return Ok(());
+                    }
+                }
+            }
+            let (sealing, mut opening) = match keys {
+                Some(keys) => (Some(keys.send), Some(keys.recv)),
+                None => (None, None),
+            };
+            sink = Some(Sink::Ws(a, sealing));
             while let Ok(Some(Ok(msg))) = timeout(30_000, b.next()).await {
                 if let tungstenite::Message::Binary(bytes) = msg {
+                    let mut bytes = BytesMut::from(&bytes[..]);
+                    if let Some(keys) = opening.as_mut() {
+                        if keys.dec(&mut bytes).is_err() {
+                            log::info!("{} sent what its keys do not open", addr);
+                            break;
+                        }
+                    }
                     if !self.handle_tcp(&bytes, &mut sink, addr, key, ws).await {
                         break;
                     }

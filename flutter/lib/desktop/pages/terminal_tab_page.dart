@@ -52,7 +52,7 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
         canConfigurePermission: _canConfigureTerminalClipboardPermission,
       );
 
-  static const IconData selectedIcon = Icons.terminal;
+  static const IconData selectedIcon = Icons.terminal_rounded;
   static const IconData unselectedIcon = Icons.terminal_outlined;
   int _nextTerminalId = 1;
   // Lightweight idempotency guard for async close operations

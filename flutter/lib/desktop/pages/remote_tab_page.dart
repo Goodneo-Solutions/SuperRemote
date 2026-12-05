@@ -43,7 +43,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
   final tabController =
       Get.put(DesktopTabController(tabType: DesktopTabType.remoteScreen));
   final contentKey = UniqueKey();
-  static const IconData selectedIcon = Icons.desktop_windows_sharp;
+  static const IconData selectedIcon = Icons.desktop_windows_rounded;
   static const IconData unselectedIcon = Icons.desktop_windows_outlined;
 
   String? peerId;
@@ -181,14 +181,29 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
             final tab = Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                icon,
-                Tooltip(
-                  message: '$msgConn\n$msgFingerprint',
+                // SuperRemote: its own mark, and the state of the connection in its icon set.
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
                   child: SvgPicture.asset(
-                    'assets/${connectionType.secure.value}${connectionType.direct.value}.svg',
+                    'assets/icon.svg',
                     width: themeConf.iconSize,
                     height: themeConf.iconSize,
-                  ).paddingOnly(right: 5),
+                  ),
+                ).paddingOnly(right: 6),
+                Tooltip(
+                  message: '$msgConn\n$msgFingerprint',
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(
+                      secure ? Icons.lock_rounded : Icons.lock_open_rounded,
+                      size: themeConf.iconSize - 2,
+                      color:
+                          secure ? const Color(0xFF1FA86A) : MyTheme.attention,
+                    ),
+                    if (!direct)
+                      Icon(Icons.alt_route_rounded,
+                          size: themeConf.iconSize - 4,
+                          color: MyTheme.darkGray),
+                  ]).paddingOnly(right: 5),
                 ),
                 buildPostQuantumBadge(postQuantum).paddingOnly(right: 5),
                 label,

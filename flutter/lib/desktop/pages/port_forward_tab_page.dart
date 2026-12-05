@@ -23,7 +23,7 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
   late final DesktopTabController tabController;
   late final bool isRDP;
 
-  static const IconData selectedIcon = Icons.forward_sharp;
+  static const IconData selectedIcon = Icons.forward_rounded;
   static const IconData unselectedIcon = Icons.forward_outlined;
 
   _PortForwardTabPageState(Map<String, dynamic> params) {

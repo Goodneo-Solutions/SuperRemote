@@ -43,7 +43,7 @@ class _ViewCameraTabPageState extends State<ViewCameraTabPage> {
   final tabController =
       Get.put(DesktopTabController(tabType: DesktopTabType.viewCamera));
   final contentKey = UniqueKey();
-  static const IconData selectedIcon = Icons.desktop_windows_sharp;
+  static const IconData selectedIcon = Icons.desktop_windows_rounded;
   static const IconData unselectedIcon = Icons.desktop_windows_outlined;
 
   String? peerId;

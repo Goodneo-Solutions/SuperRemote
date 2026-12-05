@@ -497,7 +497,8 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
     // with the relay (hbb_common::rendezvous_kx). Only that message: what follows is the session,
     // sealed between the two ends, which the relay passes on as it is.
     let mut opening = None;
-    if crate::provider::key().is_some() && !stream.is_ws() {
+    // A browser's controller pairs over WebSocket, under the same exchange.
+    if crate::provider::key().is_some() {
         let Some(sk) = EXCHANGE_SK.as_ref() else {
             log::error!("a provider is set and the relay has no key: connection refused");
             return;
