@@ -470,7 +470,9 @@ impl Client {
 
         let other_server = interface.get_lch().read().unwrap().other_server.clone();
         let (peer, other_server, key, token) = if let Some((a, b, c)) = other_server.as_ref() {
-            (a.as_ref(), b.as_ref(), c.as_ref(), "")
+            // The account token goes with `<id>@rustdesk`: the account this app signs in to in
+            // its settings is a RustDesk account, and RustDesk's public server asks for it.
+            (a.as_ref(), b.as_ref(), c.as_ref(), if b == RUSTDESK_SERVER { token } else { "" })
         } else {
             (peer, "", key, token)
         };
@@ -496,6 +498,9 @@ impl Client {
                 (check_port(other_server, RENDEZVOUS_PORT), Vec::new(), true)
             }
         };
+        // SuperRemote: a RustDesk account's token is shown to RustDesk's servers alone, never to
+        // SuperRemote's own server or to anyone else's.
+        let token = if crate::common::is_rustdesk_server(&rendezvous_server) { token } else { "" };
 
         // Same relay gate as the v6 socket below: under any forced relay the v6 punch cannot
         // be used, so probing v6 reachability is wasted work on every such connection.
@@ -6340,6 +6345,16 @@ mod network_choice_tests {
         let mut lc = LoginConfigHandler::default();
         lc.initialize("123456789".to_owned(), ConnType::DEFAULT_CONN, None, false, None, None, None, "");
         assert!(lc.other_server.is_none());
+    }
+
+    #[test]
+    fn a_rustdesk_account_s_token_is_for_rustdesk_s_servers_alone() {
+        use crate::common::is_rustdesk_server;
+        assert!(is_rustdesk_server("rs-ny.rustdesk.com:21116"));
+        assert!(is_rustdesk_server("rs-sg.rustdesk.com"));
+        assert!(!is_rustdesk_server("remote.srsr.ca:21116"));
+        assert!(!is_rustdesk_server("rustdesk.com.example.test:21116"));
+        assert!(!is_rustdesk_server("192.0.2.7"));
     }
 
     #[test]

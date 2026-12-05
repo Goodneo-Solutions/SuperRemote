@@ -2403,14 +2403,20 @@ pub fn server_always_exchanges() -> bool {
     server_always_exchanges_for(&server)
 }
 
+/// Whether the address is one of RustDesk's own servers.
+pub fn is_rustdesk_server(server: &str) -> bool {
+    let host = server.split(':').next().unwrap_or_default();
+    host == config::RUSTDESK_RENDEZVOUS_SERVER || host.ends_with(".rustdesk.com")
+}
+
 /// The same for the server one connection uses, which is not always the one the settings name:
 /// a person may look for a device on RustDesk's public server (`<id>@rustdesk`), and that server
 /// and its relays make no such exchange.
 pub fn server_always_exchanges_for(server: &str) -> bool {
-    let host = server.split(':').next().unwrap_or_default();
-    if host == config::RUSTDESK_RENDEZVOUS_SERVER || host.ends_with(".rustdesk.com") {
+    if is_rustdesk_server(server) {
         return false;
     }
+    let host = server.split(':').next().unwrap_or_default();
     match Config::get_option(OPTION_SERVER_KEY_EXCHANGE).as_str() {
         "Y" => true,
         "N" => false,
