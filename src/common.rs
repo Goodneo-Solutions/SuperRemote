@@ -2394,7 +2394,13 @@ pub const OPTION_SERVER_KEY_EXCHANGE: &str = "server-key-exchange";
 /// open-source server, which a person may name to reach RustDesk devices, has none, and its
 /// commercial one only where RustDesk's own code asks for it.
 pub fn server_always_exchanges() -> bool {
-    server_always_exchanges_for(&Config::get_rendezvous_server())
+    // The servers of the settings, not `Config::get_rendezvous_server()`: that one may answer with
+    // the server this machine used last, kept from before its settings changed.
+    let server = Config::get_rendezvous_servers()
+        .drain(..)
+        .next()
+        .unwrap_or_default();
+    server_always_exchanges_for(&server)
 }
 
 /// The same for the server one connection uses, which is not always the one the settings name:

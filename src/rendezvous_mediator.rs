@@ -636,7 +636,7 @@ impl RendezvousMediator {
         log::info!("start tcp: {}", hbb_common::websocket::check_ws(&host));
         let mut conn = connect_tcp(host.clone(), CONNECT_TIMEOUT).await?;
         let key = crate::get_key(true).await;
-        if crate::common::server_always_exchanges() {
+        if crate::common::server_always_exchanges_for(&host) {
             crate::secure_tcp_required(&mut conn, &key).await?;
         } else {
             crate::secure_tcp(&mut conn, &key).await?;
@@ -702,7 +702,7 @@ impl RendezvousMediator {
             || crate::is_udp_disabled()
             // SuperRemote: with its own server a device registers on an encrypted connection.
             // Over UDP its ID, its key and its binding would be in the clear.
-            || crate::common::server_always_exchanges()
+            || crate::common::server_always_exchanges_for(&host)
         {
             Self::start_tcp(server, host).await
         } else {
@@ -770,7 +770,7 @@ impl RendezvousMediator {
         // controller falls back to its other transports.
         let mut webrtc_sdp_answer = webrtc_sdp_answer;
         // SuperRemote: its own server takes nothing before the exchange, with or without an answer.
-        let always = crate::common::server_always_exchanges();
+        let always = crate::common::server_always_exchanges_for(&self.host);
         if always {
             crate::secure_tcp_required(&mut socket, &crate::get_key(true).await).await?;
         }
