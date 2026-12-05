@@ -102,7 +102,7 @@ android {
         // SuperRemote: the installed app's own id. The code namespace above stays RustDesk's, so the
         // Kotlin sources and the native entry points keep their names.
         applicationId "ca.superroute.superremote"
-        minSdkVersion 22
+        minSdkVersion flutter.minSdkVersion
         targetSdkVersion 36
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName

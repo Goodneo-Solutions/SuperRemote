@@ -1,16 +1,16 @@
 def legacyPluginNamespaces = [
     external_path: 'com.pinciat.external_path',
     flutter_keyboard_visibility: 'com.jrai.flutter_keyboard_visibility',
-    qr_code_scanner: 'net.touchcapture.qr.flutterqr',
     sqflite: 'com.tekartik.sqflite',
     uni_links: 'name.avioli.unilinks',
 ]
+
+def minPluginCompileSdk = 36
 
 def java8JvmTarget = JavaVersion.VERSION_1_8.toString()
 def java8KotlinJvmTargets = [
     app: java8JvmTarget,
     external_path: java8JvmTarget,
-    qr_code_scanner: java8JvmTarget,
 ]
 
 def configureKotlinJvmTarget = { Project project, String kotlinJvmTarget ->
@@ -27,7 +27,6 @@ def configureKotlinJvmTarget = { Project project, String kotlinJvmTarget ->
 allprojects {
     repositories {
         google()
-        jcenter()
         maven { url 'https://jitpack.io' }
     }
 }
@@ -39,6 +38,15 @@ subprojects {
     if (legacyNamespace != null) {
         project.plugins.withId('com.android.library') {
             project.android.namespace = legacyNamespace
+        }
+    }
+    // Older plugins compile against an Android API below what the androidx libraries of
+    // Flutter 3.50 accept (checkAarMetadata); compile them against the app's API level.
+    project.plugins.withId('com.android.library') {
+        project.androidComponents.finalizeDsl { extension ->
+            if ((extension.compileSdk ?: 0) < minPluginCompileSdk) {
+                extension.compileSdk = minPluginCompileSdk
+            }
         }
     }
     def kotlinJvmTarget = java8KotlinJvmTargets[project.name]

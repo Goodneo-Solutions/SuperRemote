@@ -284,7 +284,7 @@ tokio = { version = "1.44", features = ["test-util"] }
 name = "SuperRemote"
 identifier = "ca.superroute.superremote"
 icon = ["res/32x32.png", "res/128x128.png", "res/128x128@2x.png"]
-osx_minimum_system_version = "10.14"
+osx_minimum_system_version = "12.0"
 
 #https://github.com/johnthagen/min-sized-rust
 [profile.release]
