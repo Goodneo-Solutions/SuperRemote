@@ -1333,6 +1333,35 @@ impl RendezvousServer {
         stream.codec_mut().set_max_packet_length(*MAX_MESSAGE);
         tokio::spawn(async move {
             let mut stream = stream;
+            // SuperRemote: with a provider set, this port too says nothing before the key exchange.
+            if crate::provider::key().is_some() {
+                let Some(sk) = rs.inner.sk.as_ref() else {
+                    return;
+                };
+                let (offer_msg, offer) = hbb_common::rendezvous_kx::offer(sk);
+                let mut msg_out = RendezvousMessage::new();
+                msg_out.set_key_exchange(offer_msg);
+                if stream.send(&msg_out).await.is_err() {
+                    return;
+                }
+                let answer = match stream.next_timeout(30_000).await {
+                    Some(Ok(bytes)) => RendezvousMessage::parse_from_bytes(&bytes).ok(),
+                    _ => None,
+                };
+                let Some(rendezvous_message::Union::KeyExchange(answer)) =
+                    answer.and_then(|m| m.union)
+                else {
+                    return;
+                };
+                match offer.accept(&answer, true) {
+                    // One task reads and writes this stream: one set of keys does both.
+                    Ok(keys) => stream.2 = Some(keys.recv),
+                    Err(err) => {
+                        log::info!("{}: {}", addr, err);
+                        return;
+                    }
+                }
+            }
             if let Some(Ok(bytes)) = stream.next_timeout(30_000).await {
                 if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
                     match msg_in.union {

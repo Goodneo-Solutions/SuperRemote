@@ -753,6 +753,8 @@ async fn test_nat_type_() -> ResultType<bool> {
         let server = if i == 0 { &*server1 } else { &*server2 };
         let mut socket =
             socket_client::connect_tcp_local(server, local_addr, CONNECT_TIMEOUT).await?;
+        // SuperRemote: also the NAT test waits for its own server's key exchange.
+        secure_server_leg(&mut socket, &get_key(true).await).await?;
         if i == 0 {
             // reuse the local addr is required for nat test
             local_addr = Some(socket.local_addr());
@@ -2401,6 +2403,24 @@ pub fn server_always_exchanges() -> bool {
             config::RENDEZVOUS_SERVERS.contains(&host)
         }
     }
+}
+
+/// Sends the pairing request to a relay. A SuperRemote relay makes the key exchange first and
+/// is told the pairing number under its keys; after that message the stream carries the session
+/// for the peer, which has its own keys, so the relay's are dropped.
+pub async fn send_relay_request(
+    conn: &mut Stream,
+    key: &str,
+    request: &RendezvousMessage,
+) -> ResultType<()> {
+    if server_always_exchanges() && !use_ws() {
+        secure_tcp_required(conn, key).await?;
+        conn.send(request).await?;
+        conn.clear_key();
+    } else {
+        conn.send(request).await?;
+    }
+    Ok(())
 }
 
 /// The key exchange with a server that always makes one; nothing with another server.

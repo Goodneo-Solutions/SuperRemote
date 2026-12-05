@@ -1912,7 +1912,7 @@ impl Client {
             conn_type: conn_type.into(),
             ..Default::default()
         });
-        conn.send(&msg_out).await?;
+        crate::common::send_relay_request(&mut conn, key, &msg_out).await?;
         Ok(conn)
     }
 
@@ -5414,7 +5414,10 @@ pub mod peer_online {
             bail!("Invalid server address: {}", rendezvous_server);
         }
         let online_server = format!("{}:{}", tmp[0], port - 1);
-        connect_tcp(online_server, CONNECT_TIMEOUT).await
+        let mut conn = connect_tcp(online_server, CONNECT_TIMEOUT).await?;
+        // SuperRemote: which IDs a person asks about is said under its own server's keys.
+        crate::common::secure_server_leg(&mut conn, &crate::get_key(true).await).await?;
+        Ok(conn)
     }
 
     async fn query_online_states_(
@@ -6256,7 +6259,9 @@ mod live_login {
             _ => ConnType::TERMINAL,
         };
         let mut lc = LoginConfigHandler::default();
-        lc.initialize(id.clone(), conn_type, None, false, None, None, None, "");
+        // `SR_LIVE_RELAY` set: through the relay, not directly.
+        let relay = std::env::var("SR_LIVE_RELAY").is_ok();
+        lc.initialize(id.clone(), conn_type, None, relay, None, None, None, "");
         let ui = Ui { lc: Arc::new(RwLock::new(lc)) };
 
         // The rendezvous server is shown the grant before the device is.

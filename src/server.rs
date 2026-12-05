@@ -454,11 +454,11 @@ async fn create_relay_connection_(
     let mut msg_out = RendezvousMessage::new();
     let licence_key = crate::get_key(true).await;
     msg_out.set_request_relay(RequestRelay {
-        licence_key,
+        licence_key: licence_key.clone(),
         uuid,
         ..Default::default()
     });
-    stream.send(&msg_out).await?;
+    crate::common::send_relay_request(&mut stream, &licence_key, &msg_out).await?;
     create_tcp_connection(server, stream, peer_addr, secure, meta).await?;
     Ok(())
 }

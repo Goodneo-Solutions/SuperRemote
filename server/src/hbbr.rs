@@ -1,6 +1,9 @@
 use clap::App;
 mod common;
 mod relay_server;
+// SuperRemote: the provider whose key says that this relay makes the key exchange.
+#[path = "provider.rs"]
+mod provider;
 use flexi_logger::*;
 use hbb_common::{config::RELAY_PORT, ResultType};
 use relay_server::*;
@@ -12,6 +15,8 @@ fn main() -> ResultType<()> {
         .format(opt_format)
         .write_mode(WriteMode::Async)
         .start()?;
+    // SuperRemote: with a provider set (SUPERREMOTE_PROVIDER_KEY) the relay makes the key exchange.
+    provider::init(None);
     let args = format!(
         "-b, --bind=[IP] 'Sets the IP address to bind to (default: all interfaces)'
         -p, --port=[NUMBER(default={RELAY_PORT})] 'Sets the listening port'

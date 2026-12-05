@@ -484,10 +484,60 @@ async fn make_pair(
 }
 
 /// Checks a configured relay key and pairs a request with a waiting connection.
+lazy_static::lazy_static! {
+    /// SuperRemote: the server's key, with which the relay signs its side of the key exchange.
+    static ref EXCHANGE_SK: Option<sodiumoxide::crypto::sign::SecretKey> =
+        crate::common::gen_sk(0).ok().and_then(|(_, sk)| sk);
+}
+
 async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limiter: Limiter) {
     let mut stream = stream;
     stream.set_max_packet_length(MAX_RELAY_REQUEST_LEN);
-    if let Ok(Some(Ok(bytes))) = timeout(30_000, stream.recv()).await {
+    // SuperRemote: with a provider set, the pairing request is said under the keys of an exchange
+    // with the relay (hbb_common::rendezvous_kx). Only that message: what follows is the session,
+    // sealed between the two ends, which the relay passes on as it is.
+    let mut opening = None;
+    if crate::provider::key().is_some() && !stream.is_ws() {
+        let Some(sk) = EXCHANGE_SK.as_ref() else {
+            log::error!("a provider is set and the relay has no key: connection refused");
+            return;
+        };
+        let (offer_msg, offer) = hbb_common::rendezvous_kx::offer(sk);
+        let mut msg_out = RendezvousMessage::new();
+        msg_out.set_key_exchange(offer_msg);
+        let Ok(bytes) = msg_out.write_to_bytes() else {
+            return;
+        };
+        // The offer is larger than a pairing request.
+        stream.set_max_packet_length(8 * 1024);
+        if stream.send_raw(Bytes::from(bytes)).await.is_err() {
+            return;
+        }
+        let answer = match timeout(30_000, stream.recv()).await {
+            Ok(Some(Ok(bytes))) => RendezvousMessage::parse_from_bytes(&bytes).ok(),
+            _ => None,
+        };
+        let Some(rendezvous_message::Union::KeyExchange(answer)) = answer.and_then(|m| m.union)
+        else {
+            log::info!("{} did not answer the relay's key exchange", addr);
+            return;
+        };
+        match offer.accept(&answer, true) {
+            Ok(keys) => opening = Some(keys.recv),
+            Err(err) => {
+                log::info!("{}: {}", addr, err);
+                return;
+            }
+        }
+        stream.set_max_packet_length(MAX_RELAY_REQUEST_LEN + 64);
+    }
+    if let Ok(Some(Ok(mut bytes))) = timeout(30_000, stream.recv()).await {
+        if let Some(keys) = opening.as_mut() {
+            if keys.dec(&mut bytes).is_err() {
+                log::info!("{} sent a pairing request its keys do not open", addr);
+                return;
+            }
+        }
         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
             if let Some(rendezvous_message::Union::RequestRelay(rf)) = msg_in.union {
                 if !key.is_empty() && rf.licence_key != key {

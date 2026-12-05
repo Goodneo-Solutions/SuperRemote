@@ -369,6 +369,11 @@ impl WsFramedStream {
         self.encrypt.is_some()
     }
 
+    /// SuperRemote: see `FramedStream::clear_key`.
+    pub fn clear_key(&mut self) {
+        self.encrypt = None;
+    }
+
     /// SuperRemote: the key just set came out of the post-quantum exchange.
     pub fn mark_post_quantum(&mut self) {
         if let Some(e) = self.encrypt.as_mut() {

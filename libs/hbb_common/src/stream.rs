@@ -131,6 +131,16 @@ impl Stream {
         }
     }
 
+    /// SuperRemote: see `tcp::FramedStream::clear_key`.
+    pub fn clear_key(&mut self) {
+        match self {
+            #[cfg(feature = "webrtc")]
+            Stream::WebRTC(_) => {}
+            Stream::WebSocket(s) => s.clear_key(),
+            Stream::Tcp(s) => s.clear_key(),
+        }
+    }
+
     /// Whether this stream is keyed by the post-quantum exchange. False for a session with a
     /// RustDesk device (WebRTC included: DTLS alone), and for a stream that is not encrypted.
     pub fn is_post_quantum(&self) -> bool {

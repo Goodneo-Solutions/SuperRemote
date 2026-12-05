@@ -236,6 +236,13 @@ impl FramedStream {
         self.2 = Some(Encrypt::new(key));
     }
 
+    /// SuperRemote: from the next message on the stream is not sealed. For a relay connection:
+    /// its first message is for the relay, under the keys of the exchange with it; what follows
+    /// is for the peer, which the relay passes on as it is.
+    pub fn clear_key(&mut self) {
+        self.2 = None;
+    }
+
     /// SuperRemote: the key just set came out of the post-quantum exchange.
     pub fn mark_post_quantum(&mut self) {
         if let Some(e) = self.2.as_mut() {
