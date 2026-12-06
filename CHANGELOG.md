@@ -1,3 +1,17 @@
+# 0.1.7
+
+## Security
+
+- **Server identity built in**: the app knows the post-quantum identity key of the SuperRemote server and takes that server only with its ML-DSA-65 signature.
+
+## Server
+
+- **No update check**: the server no longer contacts an outside version service. It made that request once a day and logged an error at each start.
+
+## iOS
+
+- **Privacy manifests**: the photo picker and device information components are updated to versions that include their privacy manifests, as the App Store requires.
+
 # 0.1.6
 
 ## Security
