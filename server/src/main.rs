@@ -35,7 +35,6 @@ fn main() -> ResultType<()> {
     // SuperRemote: the provider whose bindings and grants this server enforces (SUPERREMOTE_PROVIDER_KEY).
     hbbs::provider::init(None);
     let serial: i32 = get_arg("serial").parse().unwrap_or(0);
-    crate::common::check_software_update();
     RendezvousServer::start_with_bind(
         bind_addr,
         port,
