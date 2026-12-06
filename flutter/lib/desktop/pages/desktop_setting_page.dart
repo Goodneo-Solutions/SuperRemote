@@ -1017,7 +1017,7 @@ class _GeneralState extends State<_General> {
         update: (_) => setState(() {}),
       ),
       Padding(
-        padding: const EdgeInsets.only(left: 2, bottom: 6),
+        padding: const EdgeInsets.only(left: 10, bottom: 6),
         child: Text(translate('sqrtc_p2p_tip'),
             style: TextStyle(fontSize: 12.5, color: srMuted(context))),
       ),
@@ -1097,7 +1097,7 @@ extension _IceServersField on _GeneralState {
     return Offstage(
       offstage: !enabled,
       child: Padding(
-        padding: const EdgeInsets.only(top: 4, bottom: 6),
+        padding: const EdgeInsets.only(left: 10, top: 4, bottom: 6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1111,7 +1111,7 @@ extension _IceServersField on _GeneralState {
                   enabled: !isOptFixed,
                   onChanged: (v) => typed.value = v,
                   decoration: InputDecoration(
-                    hintText: 'stun:host:3478, turn://user:pass@host:3478',
+                    hintText: 'stun:host:3479, turn://user:pass@host:3478',
                     helperText: translate('ice_servers_tip'),
                     helperMaxLines: 2,
                     contentPadding: const EdgeInsets.symmetric(

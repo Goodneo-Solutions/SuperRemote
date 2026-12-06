@@ -354,7 +354,7 @@ extension StringExtension on String {
   String get nonBreaking => replaceAll(' ', String.fromCharCode($nbsp));
 }
 
-const Size kConnectionManagerWindowSizeClosedChat = Size(280, 264);
+const Size kConnectionManagerWindowSizeClosedChat = Size(300, 330);
 const Size kConnectionManagerWindowSizeOpenChat = Size(640, 420);
 // Tabbar transition duration, now we remove the duration
 const Duration kTabTransitionDuration = Duration.zero;
