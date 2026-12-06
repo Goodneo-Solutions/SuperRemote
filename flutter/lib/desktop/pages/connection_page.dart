@@ -401,12 +401,17 @@ class _ConnectionPageState extends State<ConnectionPage>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(translate('Network'),
-                    style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: srMuted(context))),
+                Padding(
+                  // On the line of the choice, not in the middle of its notice.
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(translate('Network'),
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: srMuted(context))),
+                ),
                 const SizedBox(width: 12),
                 const Flexible(child: NetworkChoice()),
               ],

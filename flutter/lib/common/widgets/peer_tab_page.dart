@@ -168,9 +168,11 @@ class _PeerTabPageState extends State<PeerTabPage>
                   key: ValueKey(t),
                   index: counter,
                   child: Obx(() {
+                    // Read on every build: Obx needs an observable even for the chosen tab.
+                    final hovered = hover.value;
                     final fg = selected
                         ? Colors.white
-                        : (hover.value
+                        : (hovered
                             ? srAccent(context)
                             : srMuted(context));
                     return Tooltip(
@@ -188,7 +190,7 @@ class _PeerTabPageState extends State<PeerTabPage>
                           decoration: BoxDecoration(
                             color: selected
                                 ? SrColors.primary
-                                : (hover.value
+                                : (hovered
                                     ? srCardColor(context)
                                     : Colors.transparent),
                             borderRadius: BorderRadius.circular(8),
