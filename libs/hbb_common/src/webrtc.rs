@@ -161,16 +161,12 @@ const FRAG_END: u8 = 0;
 /// unauthenticated peer can make a receiver hold. Kept at parity with TCP on purpose: one session
 /// moves between both paths, so a transport-specific ceiling would kill it on the other one.
 const MAX_RECV_MESSAGE: usize = crate::bytes_codec::MAX_FRAME_LENGTH;
-// Four networks, not four names: webrtc-ice queries each URL from its own socket, so entries
-// sharing a host buy no redundancy - the two this list used to carry failed together, in the same
-// millisecond, on a peer whose route to that one host was down. Two anycast, two unicast; the 443
-// entry is for networks that pass no other UDP port.
-static DEFAULT_ICE_SERVERS: [&str; 4] = [
-    "stun:stun.cloudflare.com:3478",
-    "stun:stun.l.google.com:19302",
-    "stun:stun.antisip.com:3478",
-    "stun:stun.nextcloud.com:443",
-];
+// SuperRemote: STUN on SuperRemote's own host (the rendezvous host, `stun` module of hbbs), so no
+// third party learns which addresses run SuperRemote. A STUN answer carries nothing secret (the
+// address the packet came from) and cannot be used to impersonate a peer: ICE checks are keyed by
+// the credentials exchanged over the post-quantum signalling, and the session by sQRTC's own
+// exchange. Other STUN or TURN servers can still be named in the `ice-servers` option.
+static DEFAULT_ICE_SERVERS: [&str; 1] = ["stun:remote.srsr.ca:3479"];
 
 lazy_static::lazy_static! {
     static ref SESSIONS: Arc::<Mutex<HashMap<String, WebRTCStream>>> = Default::default();

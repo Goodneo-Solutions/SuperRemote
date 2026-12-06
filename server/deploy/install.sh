@@ -28,7 +28,8 @@
 #
 # Ports to open on the host: TCP 21115, 21116, 21117. The WebSocket ports (21118, 21119) are not for the outside:
 # each service drops what reaches its WebSocket port from outside the host before it starts, so that only a TLS
-# front on the host itself can use it (a browser speaks WebSocket over TLS only). UDP is not used.
+# front on the host itself can use it (a browser speaks WebSocket over TLS only). UDP 3479: the STUN server of hbbs
+# that sQRTC learns public addresses from (SUPERREMOTE_STUN_PORT in superremote.env, 0 turns it off); no other UDP.
 set -euo pipefail
 
 VERSION="${1:?usage: server/deploy/install.sh <tag> <user@host> [ssh port]}"

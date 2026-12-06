@@ -34,6 +34,10 @@ fn main() -> ResultType<()> {
     let rmem = get_arg("rmem").parse::<usize>().unwrap_or(RMEM);
     // SuperRemote: the provider whose bindings and grants this server enforces (SUPERREMOTE_PROVIDER_KEY).
     hbbs::provider::init(None);
+    // SuperRemote: STUN for sQRTC on this host (SUPERREMOTE_STUN_PORT, default 3479, 0 = off).
+    if let Some(stun_port) = hbbs::stun::port_from_env() {
+        hbbs::stun::spawn(bind_addr, stun_port);
+    }
     let serial: i32 = get_arg("serial").parse().unwrap_or(0);
     RendezvousServer::start_with_bind(
         bind_addr,
