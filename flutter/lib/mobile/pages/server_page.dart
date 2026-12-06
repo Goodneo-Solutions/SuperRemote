@@ -9,6 +9,7 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../common.dart';
+import '../../common/superroute.dart';
 import '../../common/sr_style.dart';
 import '../../common/widgets/dialog.dart';
 import '../../consts.dart';
@@ -238,8 +239,8 @@ class ServiceNotRunningNotification extends StatelessWidget {
 
     return PaddingCard(
         title: translate("Service is not running"),
-        titleIcon: const Icon(Icons.warning_amber_rounded,
-            color: SrColors.orange),
+        titleIcon:
+            const Icon(Icons.warning_amber_rounded, color: SrColors.orange),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -564,8 +565,89 @@ class ServerInfo extends StatelessWidget {
                         copyToClipboard(model.serverPasswd.value.text.trim())),
               ],
             ]),
+            Divider(height: 24, color: srLineColor(context)),
+            label('Superroute'),
+            const _SuperrouteRegistration(),
           ],
         ));
+  }
+}
+
+/// SuperRemote: this device's registration with Superroute, as on the desktop's home — the
+/// pairing code an account enters to register it, or that it is registered. The registration is
+/// the service's; it is read every few seconds, as the one-time password is.
+class _SuperrouteRegistration extends StatefulWidget {
+  const _SuperrouteRegistration();
+
+  @override
+  State<_SuperrouteRegistration> createState() =>
+      _SuperrouteRegistrationState();
+}
+
+class _SuperrouteRegistrationState extends State<_SuperrouteRegistration> {
+  Timer? _timer;
+  String _code = '';
+  bool _bound = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _read());
+  }
+
+  void _read() {
+    final code = SuperrouteAccount.pairingCode;
+    final bound = SuperrouteAccount.bound;
+    if (code != _code || bound != _bound) {
+      setState(() {
+        _code = code;
+        _bound = bound;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_bound) {
+      return Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(translate('This device is registered'),
+              style: const TextStyle(fontSize: 15)));
+    }
+    if (_code.isEmpty) {
+      return Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(translate('Not registered'),
+              style: TextStyle(fontSize: 15, color: srMuted(context))));
+    }
+    final shown =
+        '${_code.substring(0, _code.length ~/ 2)}-${_code.substring(_code.length ~/ 2)}';
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(
+          child: SelectableText(shown,
+              maxLines: 1,
+              style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 2.5)),
+        ),
+        SrIconAction(Icons.copy_rounded, tooltip: translate('Copy'), size: 38,
+            onTap: () {
+          Clipboard.setData(ClipboardData(text: _code));
+          showToast(translate('Copied'));
+        }),
+      ]),
+      Text(translate('pairing_code_tip'),
+          style: TextStyle(fontSize: 12.5, color: srMuted(context))),
+    ]);
   }
 }
 
@@ -632,7 +714,8 @@ class _PermissionCheckerState extends State<PermissionChecker> {
     return PaddingCard(
         title: translate("Permissions"),
         titleIcon: const Icon(Icons.verified_user_outlined),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           serverModel.mediaOk && !hideStopService
               ? FilledButton.icon(
                       style: srPrimaryButtonStyle().copyWith(
@@ -672,8 +755,8 @@ class _PermissionCheckerState extends State<PermissionChecker> {
               contentPadding:
                   const EdgeInsetsDirectional.only(start: _folderOptionIndent),
               title: Text(translate('Change Path')),
-              trailing: Icon(Icons.chevron_right_rounded,
-                  color: srMuted(context)),
+              trailing:
+                  Icon(Icons.chevron_right_rounded, color: srMuted(context)),
               enabled: !permissionChangeLocked,
               onTap: _selectFolder,
             ),
