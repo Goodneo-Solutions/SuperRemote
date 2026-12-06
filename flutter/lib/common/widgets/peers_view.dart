@@ -14,6 +14,7 @@ import 'package:visibility_detector/visibility_detector.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../common.dart';
+import '../sr_style.dart';
 import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
 import 'peer_card.dart';
@@ -187,26 +188,18 @@ class _PeersViewState extends State<_PeersView>
       child: Consumer<Peers>(builder: (context, peers, child) {
         if (peers.peers.isEmpty) {
           gFFI.peerTabModel.setCurrentTabCachedPeers([]);
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.sentiment_very_dissatisfied_rounded,
-                  color: Theme.of(context).tabBarTheme.labelColor,
-                  size: 40,
-                ).paddingOnly(bottom: 10),
-                Text(
-                  translate(
-                    _emptyMessages[widget.peers.loadEvent] ?? 'Empty',
-                  ),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Theme.of(context).tabBarTheme.labelColor,
-                  ),
-                ),
-              ],
-            ),
+          final event = widget.peers.loadEvent;
+          return SrEmptyState(
+            icon: event == LoadEvent.favorite
+                ? Icons.star_outline_rounded
+                : event == LoadEvent.lan
+                    ? Icons.wifi_find_rounded
+                    : event == LoadEvent.addressBook
+                        ? Icons.contacts_outlined
+                        : event == LoadEvent.group
+                            ? Icons.groups_outlined
+                            : Icons.history_rounded,
+            text: translate(_emptyMessages[event] ?? 'Empty'),
           );
         } else {
           return _buildPeersView(peers);
@@ -251,12 +244,12 @@ class _PeersViewState extends State<_PeersView>
               // and the peers change event will trigger _buildPeersView().
               return !isPortrait
                   ? Obx(() => peerCardUiType.value == PeerUiType.list
-                      ? Container(height: 45, child: visibilityChild)
+                      ? Container(height: 50, child: visibilityChild)
                       : peerCardUiType.value == PeerUiType.grid
                           ? SizedBox(
-                              width: 220, height: 140, child: visibilityChild)
+                              width: 232, height: 120, child: visibilityChild)
                           : SizedBox(
-                              width: 220, height: 42, child: visibilityChild))
+                              width: 232, height: 48, child: visibilityChild))
                   : Container(child: visibilityChild);
             }
 
@@ -284,8 +277,7 @@ class _PeersViewState extends State<_PeersView>
                       )
                     : DynamicGridView.builder(
                         gridDelegate: SliverGridDelegateWithWrapping(
-                            mainAxisSpacing: space / 2,
-                            crossAxisSpacing: space),
+                            mainAxisSpacing: space, crossAxisSpacing: space),
                         itemCount: peers.length,
                         itemBuilder: (BuildContext context, int index) {
                           return buildOnePeer(peers[index], false);
@@ -299,7 +291,8 @@ class _PeersViewState extends State<_PeersView>
             return child;
           } else {
             return const Center(
-              child: CircularProgressIndicator(),
+              child: CircularProgressIndicator(
+                  strokeWidth: 2.5, color: SrColors.light),
             );
           }
         },

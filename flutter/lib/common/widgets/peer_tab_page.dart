@@ -24,6 +24,7 @@ import 'package:pull_down_button/pull_down_button.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 import '../../common.dart';
+import '../sr_style.dart';
 import '../../models/platform_model.dart';
 
 class PeerTabPage extends StatefulWidget {
@@ -111,7 +112,7 @@ class _PeerTabPageState extends State<PeerTabPage>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Obx(() => SizedBox(
-              height: 32,
+              height: 38,
               child: Container(
                 padding: stateGlobal.isPortrait.isTrue
                     ? EdgeInsets.symmetric(horizontal: 2)
@@ -129,61 +130,100 @@ class _PeerTabPageState extends State<PeerTabPage>
                   ],
                 )),
               ),
-            ).paddingOnly(right: stateGlobal.isPortrait.isTrue ? 0 : 12)),
+            ).paddingOnly(right: stateGlobal.isPortrait.isTrue ? 0 : 24)),
         _createPeersView(),
       ],
     );
   }
 
+  // SuperRemote: the lists as one segmented bar (sr_style.dart), the chosen one in the brand
+  // blue; still reordered by dragging, still hidden or shown by the right-click menu.
   Widget _createSwitchBar(BuildContext context) {
     final model = Provider.of<PeerTabModel>(context);
+    final showLabels = stateGlobal.isPortrait.isFalse;
     var counter = -1;
-    return ReorderableListView(
-        buildDefaultDragHandles: false,
-        onReorder: model.reorder,
-        scrollDirection: Axis.horizontal,
-        physics: NeverScrollableScrollPhysics(),
-        children: model.visibleEnabledOrderedIndexs.map((t) {
-          final selected = model.currentTab == t;
-          final color = selected
-              ? MyTheme.tabbar(context).selectedTextColor
-              : MyTheme.tabbar(context).unSelectedTextColor
-            ?..withOpacity(0.5);
-          final hover = false.obs;
-          final deco = BoxDecoration(
-              color: Theme.of(context).colorScheme.background,
-              borderRadius: BorderRadius.circular(6));
-          final decoBorder = BoxDecoration(
-              border: Border(
-            bottom: BorderSide(width: 2, color: color!),
-          ));
-          counter += 1;
-          return ReorderableDragStartListener(
-              key: ValueKey(t),
-              index: counter,
-              child: Obx(() => Tooltip(
-                    preferBelow: false,
-                    message: model.tabTooltip(t),
-                    onTriggered: isMobile ? mobileShowTabVisibilityMenu : null,
-                    child: InkWell(
-                      child: Container(
-                        decoration: (hover.value
-                            ? (selected ? decoBorder : deco)
-                            : (selected ? decoBorder : null)),
-                        child: Icon(model.tabIcon(t), color: color)
-                            .paddingSymmetric(horizontal: 4),
-                      ).paddingSymmetric(horizontal: 4),
-                      onTap: isOptionFixed(kOptionPeerTabIndex)
-                          ? null
-                          : () async {
-                              await handleTabSelection(t);
-                              await bind.setLocalFlutterOption(
-                                  k: kOptionPeerTabIndex, v: t.toString());
-                            },
-                      onHover: (value) => hover.value = value,
-                    ),
-                  )));
-        }).toList());
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: srDark(context)
+              ? const Color(0xFF1C1E23)
+              : const Color(0xFFEEF1F7),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: ReorderableListView(
+            buildDefaultDragHandles: false,
+            onReorder: model.reorder,
+            scrollDirection: Axis.horizontal,
+            shrinkWrap: true,
+            physics: NeverScrollableScrollPhysics(),
+            proxyDecorator: (child, _, __) =>
+                Material(color: Colors.transparent, child: child),
+            children: model.visibleEnabledOrderedIndexs.map((t) {
+              final selected = model.currentTab == t;
+              final hover = false.obs;
+              counter += 1;
+              return ReorderableDragStartListener(
+                  key: ValueKey(t),
+                  index: counter,
+                  child: Obx(() {
+                    final fg = selected
+                        ? Colors.white
+                        : (hover.value
+                            ? srAccent(context)
+                            : srMuted(context));
+                    return Tooltip(
+                      preferBelow: false,
+                      message: model.tabTooltip(t),
+                      onTriggered:
+                          isMobile ? mobileShowTabVisibilityMenu : null,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 120),
+                          padding: EdgeInsets.symmetric(
+                              horizontal: showLabels ? 12 : 8),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? SrColors.primary
+                                : (hover.value
+                                    ? srCardColor(context)
+                                    : Colors.transparent),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(model.tabIcon(t), size: 17, color: fg),
+                              if (showLabels) ...[
+                                const SizedBox(width: 6),
+                                Text(model.tabTooltip(t),
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: selected
+                                            ? FontWeight.w600
+                                            : FontWeight.w500,
+                                        color: fg)),
+                              ],
+                            ],
+                          ),
+                        ),
+                        onTap: isOptionFixed(kOptionPeerTabIndex)
+                            ? null
+                            : () async {
+                                await handleTabSelection(t);
+                                await bind.setLocalFlutterOption(
+                                    k: kOptionPeerTabIndex, v: t.toString());
+                              },
+                        onHover: (value) => hover.value = value,
+                      ),
+                    );
+                  }));
+            }).toList()),
+      ),
+    );
   }
 
   Widget _createPeersView() {
@@ -427,7 +467,7 @@ class _PeerTabPageState extends State<PeerTabPage>
 
           deleteConfirmDialog(onSubmit, translate('Delete'));
         },
-        child: Icon(Icons.delete, color: Colors.red));
+        child: Icon(Icons.delete_outline_rounded, color: SrColors.danger));
   }
 
   Widget addSelectionToFav() {
@@ -709,7 +749,8 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
             },
             child: Icon(
               Icons.search_rounded,
-              color: Theme.of(context).hintColor,
+              size: 18,
+              color: srMuted(context),
             ));
   }
 
@@ -723,10 +764,13 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
           extentOffset: peerSearchTextController.value.text.length);
     });
     return Obx(() => Container(
-          width: stateGlobal.isPortrait.isTrue ? 120 : 140,
+          width: stateGlobal.isPortrait.isTrue ? 120 : 180,
+          height: 34,
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.background,
-            borderRadius: BorderRadius.circular(6),
+            color: srCardColor(context),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+                color: focused.value ? SrColors.light : srLineColor(context)),
           ),
           child: Row(
             children: [
@@ -735,8 +779,9 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
                   children: [
                     Icon(
                       Icons.search_rounded,
-                      color: Theme.of(context).hintColor,
-                    ).marginSymmetric(horizontal: 4),
+                      size: 18,
+                      color: srMuted(context),
+                    ).marginSymmetric(horizontal: 8),
                     Expanded(
                       child: TextField(
                         autofocus: true,
@@ -781,8 +826,9 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
                       icon: Tooltip(
                           message: translate('Close'),
                           child: Icon(
-                            Icons.close,
-                            color: Theme.of(context).hintColor,
+                            Icons.close_rounded,
+                            size: 16,
+                            color: srMuted(context),
                           )),
                     ),
                   ],
@@ -994,8 +1040,8 @@ class RefreshWidgetState extends State<RefreshWidget> {
   @override
   Widget build(BuildContext context) {
     final deco = BoxDecoration(
-      color: Theme.of(context).colorScheme.background,
-      borderRadius: BorderRadius.circular(6),
+      color: srTint(context),
+      borderRadius: BorderRadius.circular(8),
     );
     return AnimatedRotation(
         turns: turns,
@@ -1006,7 +1052,7 @@ class RefreshWidgetState extends State<RefreshWidget> {
           }
         },
         child: Container(
-          padding: EdgeInsets.all(4.0),
+          padding: EdgeInsets.all(6.0),
           margin: EdgeInsets.symmetric(horizontal: 1),
           decoration: hover ? deco : null,
           child: InkWell(
@@ -1033,11 +1079,12 @@ Widget _hoverAction(
     required String toolTip,
     GestureTapDownCallback? onTapDown,
     RxBool? hoverableWhenfalse,
-    EdgeInsetsGeometry padding = const EdgeInsets.all(4.0)}) {
+    EdgeInsetsGeometry padding = const EdgeInsets.all(6.0)}) {
+  // SuperRemote: a frameless tool, on the light blue tint when hovered or switched on.
   final hover = false.obs;
   final deco = BoxDecoration(
-    color: Theme.of(context).colorScheme.background,
-    borderRadius: BorderRadius.circular(6),
+    color: srTint(context),
+    borderRadius: BorderRadius.circular(8),
   );
   return Tooltip(
     message: toolTip,
@@ -1047,10 +1094,14 @@ Widget _hoverAction(
           decoration:
               (hover.value || hoverableWhenfalse?.value == false) ? deco : null,
           child: InkWell(
+              borderRadius: BorderRadius.circular(8),
               onHover: (value) => hover.value = value,
               onTap: onTap,
               onTapDown: onTapDown,
-              child: Container(padding: padding, child: child))),
+              child: IconTheme.merge(
+                  data: IconThemeData(
+                      color: hover.value ? srAccent(context) : null),
+                  child: Container(padding: padding, child: child)))),
     ),
   );
 }
