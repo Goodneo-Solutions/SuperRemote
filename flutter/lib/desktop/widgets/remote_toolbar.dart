@@ -1372,7 +1372,9 @@ class _MonitorMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final child = showMonitorsToolbar
         ? buildMultiMonitorMenu(context)
-        : Obx(() => buildMonitorMenu(context));
+        // SuperRemote: no Obx here — buildMonitorMenu reads no observable, and an Obx without
+        // one throws (a grey rail in release) on every peer with more than one display.
+        : buildMonitorMenu(context);
     final quarterTurns = _monitorMenuQuarterTurns(edge);
     if (quarterTurns == 0) return child;
     return RotatedBox(
