@@ -322,10 +322,7 @@ impl RendezvousMediator {
         tokio::spawn(crate::superedge::run());
         // SuperRemote: the registration with the sign-in provider, which tells the device what it enforces.
         tokio::spawn(crate::provider::run());
-        #[cfg(target_os = "windows")]
-        if crate::platform::is_installed() && crate::is_server() {
-            crate::updater::start_auto_update();
-        }
+        // SuperRemote: no automatic update (it downloaded RustDesk's builds after RustDesk's check).
         check_zombie();
         let server = new_server();
         if config::option2bool("stop-service", &Config::get_option("stop-service")) {
