@@ -17,6 +17,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../common.dart';
+import '../../common/sr_style.dart';
 import '../../common/widgets/chat_page.dart';
 import '../../models/file_model.dart';
 import '../../models/platform_model.dart';
@@ -190,8 +191,9 @@ class ConnectionManagerState extends State<ConnectionManager>
             children: [
               buildTitleBar(),
               Expanded(
-                child: Center(
-                  child: Text(translate("Waiting")),
+                child: SrEmptyState(
+                  icon: Icons.hourglass_empty_rounded,
+                  text: translate("Waiting"),
                 ),
               ),
             ],
@@ -206,7 +208,7 @@ class ConnectionManagerState extends State<ConnectionManager>
               showClose: true,
               onWindowCloseButton: handleWindowCloseButton,
               controller: serverModel.tabController,
-              selectedBorderColor: MyTheme.accent,
+              selectedBorderColor: SrColors.primary,
               maxLabelWidth: 100,
               tail: null, //buildScrollJumper(),
               tabBuilder: (key, icon, label, themeConf) {
@@ -309,6 +311,10 @@ class ConnectionManagerState extends State<ConnectionManager>
               },
               child: Container(
                 color: Theme.of(context).colorScheme.background,
+                alignment: Alignment.centerLeft,
+                child: const Text('SuperRemote',
+                    style:
+                        TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               ),
             ),
           ),
@@ -398,8 +404,9 @@ class _AppIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: EdgeInsets.symmetric(horizontal: 4.0),
-      child: loadIcon(30),
+      margin: const EdgeInsets.only(left: 8.0, right: 8.0),
+      child: ClipRRect(
+          borderRadius: BorderRadius.circular(6), child: loadIcon(22)),
     );
   }
 }
@@ -473,14 +480,13 @@ class _CmHeaderState extends State<_CmHeader>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final theme = Theme.of(context);
-    final muted = theme.hintColor;
+    final muted = srMuted(context);
     final requesting = !client.authorized;
     final statusColor = requesting
-        ? const Color(0xFFFD7E14)
+        ? SrColors.orange
         : client.disconnected
             ? muted
-            : const Color(0xFF2FB344);
+            : SrColors.online;
     final status = requesting
         ? translate("Request access to your device")
         : client.disconnected
@@ -493,13 +499,9 @@ class _CmHeaderState extends State<_CmHeader>
             client.type_() == ClientType.camera);
     return Container(
       width: double.infinity,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12.0),
-        color: theme.colorScheme.background,
-        border: Border.all(color: MyTheme.color(context).border!),
-      ),
+      decoration: srCardDecoration(context, radius: 12),
       margin: const EdgeInsets.symmetric(horizontal: 2.0, vertical: 6.0),
-      padding: const EdgeInsets.fromLTRB(10.0, 10.0, 6.0, 10.0),
+      padding: const EdgeInsets.fromLTRB(12.0, 12.0, 8.0, 12.0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -515,7 +517,7 @@ class _CmHeaderState extends State<_CmHeader>
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          fontWeight: FontWeight.w600, fontSize: 14),
+                          fontWeight: FontWeight.w600, fontSize: 14.5),
                     ),
                     Text(
                       kind == null ? client.peerId : "${client.peerId} · $kind",
@@ -555,18 +557,16 @@ class _CmHeaderState extends State<_CmHeader>
           const SizedBox(height: 10.0),
           Row(
             children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration:
-                    BoxDecoration(color: statusColor, shape: BoxShape.circle),
-              ).marginOnly(right: 6.0),
+              SrStatusDot(statusColor).marginOnly(right: 6.0),
               Expanded(
                 child: Text(
                   status,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12.5),
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: requesting ? SrColors.orange : null),
                 ),
               ),
               if (client.authorized)
@@ -608,15 +608,15 @@ class _CmHeaderState extends State<_CmHeader>
       height: _avatarSize,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: str2color(client.name),
+        color: srTint(context),
         borderRadius: BorderRadius.circular(10.0),
       ),
       child: Text(
         client.name.isNotEmpty ? client.name[0].toUpperCase() : '?',
-        style: const TextStyle(
-          fontWeight: FontWeight.w600,
-          color: Colors.white,
-          fontSize: 18,
+        style: TextStyle(
+          fontWeight: FontWeight.w700,
+          color: srAccent(context),
+          fontSize: 17,
         ),
       ),
     );
@@ -637,27 +637,33 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
   Widget buildPermissionIcon(bool enabled, IconData iconData,
       Function(bool)? onTap, String tooltipText,
       {required bool canModify}) {
-    final muted = Theme.of(context).hintColor;
+    final muted = srMuted(context);
     return Tooltip(
       message: "$tooltipText: ${enabled ? "ON" : "OFF"}",
       waitDuration: Duration.zero,
       child: Material(
         color: enabled
-            ? (canModify ? MyTheme.accent : MyTheme.accent.withOpacity(0.6))
-            : muted.withOpacity(0.14),
-        borderRadius: BorderRadius.circular(8.0),
+            ? (canModify
+                ? SrColors.primary
+                : SrColors.primary.withOpacity(0.55))
+            : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(9.0),
+          side: BorderSide(
+              color: enabled ? SrColors.primary : srLineColor(context)),
+        ),
         child: InkWell(
-          borderRadius: BorderRadius.circular(8.0),
+          borderRadius: BorderRadius.circular(9.0),
           onTap: canModify
               ? () =>
                   checkClickTime(widget.client.id, () => onTap?.call(!enabled))
               : null,
           child: SizedBox(
-            width: 28,
-            height: 28,
+            width: 32,
+            height: 32,
             child: Icon(
               iconData,
-              size: 16,
+              size: 17,
               color: enabled ? Colors.white : muted,
             ),
           ),
@@ -673,18 +679,22 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
             'N';
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(4.0, 2.0, 4.0, 6.0),
+      margin: const EdgeInsets.symmetric(horizontal: 2.0, vertical: 2.0),
+      padding: const EdgeInsets.fromLTRB(12.0, 10.0, 10.0, 12.0),
+      decoration: srCardDecoration(context, radius: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             translate("Permissions"),
-            style:
-                TextStyle(fontSize: 11.5, color: Theme.of(context).hintColor),
-          ).marginOnly(bottom: 5.0),
+            style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: srMuted(context)),
+          ).marginOnly(bottom: 8.0),
           Wrap(
-            spacing: 5.0,
-            runSpacing: 5.0,
+            spacing: 6.0,
+            runSpacing: 6.0,
             children: client.type_() == ClientType.camera
                 ? [
                     buildPermissionIcon(
@@ -875,7 +885,7 @@ class _CmControlPanel extends StatelessWidget {
             children: [
               Expanded(
                 child: buildButton(context,
-                    color: MyTheme.accent,
+                    color: SrColors.primary,
                     onClick: null, onTapDown: (details) async {
                   final devicesInfo =
                       await AudioInput.getDevicesInfo(true, true);
@@ -941,7 +951,7 @@ class _CmControlPanel extends StatelessWidget {
               Expanded(
                 child: buildButton(
                   context,
-                  color: Colors.red,
+                  color: SrColors.danger,
                   onClick: () => closeVoiceCall(),
                   icon: Icon(
                     Icons.call_end_rounded,
@@ -961,7 +971,7 @@ class _CmControlPanel extends StatelessWidget {
             children: [
               Expanded(
                 child: buildButton(context,
-                    color: MyTheme.accent,
+                    color: SrColors.primary,
                     onClick: () => handleVoiceCall(true),
                     icon: Icon(
                       Icons.call_rounded,
@@ -974,7 +984,7 @@ class _CmControlPanel extends StatelessWidget {
               Expanded(
                 child: buildButton(
                   context,
-                  color: Colors.red,
+                  color: SrColors.danger,
                   onClick: () => handleVoiceCall(false),
                   icon: Icon(
                     Icons.phone_disabled_rounded,
@@ -991,7 +1001,7 @@ class _CmControlPanel extends StatelessWidget {
         Offstage(
           offstage: !client.fromSwitch,
           child: buildButton(context,
-              color: Colors.purple,
+              color: SrColors.deep,
               onClick: () => handleSwitchBack(context),
               icon: Icon(Icons.reply, color: Colors.white),
               text: "Switch Sides",
@@ -1001,7 +1011,7 @@ class _CmControlPanel extends StatelessWidget {
           offstage: !showElevation,
           child: buildButton(
             context,
-            color: MyTheme.accent,
+            color: SrColors.primary,
             onClick: () {
               handleElevate(context);
               windowManager.minimize();
@@ -1019,7 +1029,7 @@ class _CmControlPanel extends StatelessWidget {
           children: [
             Expanded(
               child: buildButton(context,
-                  color: Colors.redAccent,
+                  color: SrColors.danger,
                   onClick: handleDisconnect,
                   text: 'Disconnect',
                   icon: Icon(
@@ -1041,7 +1051,7 @@ class _CmControlPanel extends StatelessWidget {
       children: [
         Expanded(
             child: buildButton(context,
-                color: MyTheme.accent,
+                color: SrColors.primary,
                 onClick: handleClose,
                 text: 'Close',
                 textColor: Colors.white)),
@@ -1064,7 +1074,7 @@ class _CmControlPanel extends StatelessWidget {
       children: [
         Offstage(
           offstage: !showElevation || !showAccept,
-          child: buildButton(context, color: Colors.green[700], onClick: () {
+          child: buildButton(context, color: SrColors.deep, onClick: () {
             handleAccept(context);
             handleElevate(context);
             windowManager.minimize();
@@ -1087,7 +1097,7 @@ class _CmControlPanel extends StatelessWidget {
                   children: [
                     buildButton(
                       context,
-                      color: MyTheme.accent,
+                      color: SrColors.primary,
                       onClick: () {
                         handleAccept(context);
                         windowManager.minimize();
@@ -1102,7 +1112,7 @@ class _CmControlPanel extends StatelessWidget {
               child: buildButton(
                 context,
                 color: Colors.transparent,
-                border: Border.all(color: Colors.grey),
+                border: Border.all(color: srLineColor(context)),
                 onClick: handleDisconnect,
                 text: 'Cancel',
                 textColor: null,
@@ -1126,23 +1136,33 @@ class _CmControlPanel extends StatelessWidget {
     assert(!(onClick == null && onTapDown == null));
     Widget textWidget;
     if (icon != null) {
-      textWidget = Text(
-        translate(text),
-        style: TextStyle(color: textColor),
-        textAlign: TextAlign.center,
+      textWidget = Flexible(
+        child: Text(
+          translate(text),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              color: textColor ?? srAccent(context),
+              fontWeight: FontWeight.w600,
+              fontSize: 13),
+          textAlign: TextAlign.center,
+        ),
       );
     } else {
       textWidget = Expanded(
         child: Text(
           translate(text),
-          style: TextStyle(color: textColor),
+          style: TextStyle(
+              color: textColor ?? srAccent(context),
+              fontWeight: FontWeight.w600,
+              fontSize: 13),
           textAlign: TextAlign.center,
         ),
       );
     }
-    final borderRadius = BorderRadius.circular(8.0);
+    final borderRadius = BorderRadius.circular(9.0);
     final btn = Container(
-      height: 30,
+      height: 36,
       decoration: BoxDecoration(
           color: color, borderRadius: borderRadius, border: border),
       child: InkWell(
@@ -1243,12 +1263,7 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
 
   Widget generateCard(Widget child) {
     return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.all(
-          Radius.circular(15.0),
-        ),
-      ),
+      decoration: srCardDecoration(context, radius: 12),
       child: child,
     );
   }
@@ -1265,7 +1280,7 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
               angle: item.action == CmFileAction.remoteToLocal ? 0 : pi,
               child: SvgPicture.asset(
                 "assets/arrow.svg",
-                colorFilter: svgColor(Theme.of(context).tabBarTheme.labelColor),
+                colorFilter: svgColor(srAccent(context)),
               ),
             ),
             Text(item.action == CmFileAction.remoteToLocal
@@ -1278,7 +1293,7 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
           children: [
             Icon(
               Icons.delete,
-              color: Theme.of(context).tabBarTheme.labelColor,
+              color: srAccent(context),
             ),
             Text(translate('Delete'))
           ],
@@ -1288,7 +1303,7 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
           children: [
             Icon(
               Icons.create_new_folder,
-              color: Theme.of(context).tabBarTheme.labelColor,
+              color: srAccent(context),
             ),
             Text(translate('Create Folder'))
           ],
@@ -1298,7 +1313,7 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
           children: [
             Icon(
               Icons.drive_file_move_outlined,
-              color: Theme.of(context).tabBarTheme.labelColor,
+              color: srAccent(context),
             ),
             Text(translate('Rename'))
           ],
@@ -1348,7 +1363,7 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
                                             '${translate("Total")} ${readableFileSize(item.totalSize.toDouble())}',
                                             style: TextStyle(
                                               fontSize: 12,
-                                              color: MyTheme.darkGray,
+                                              color: srMuted(context),
                                             ),
                                           ),
                                         if (item.totalSize > 0)
@@ -1359,7 +1374,7 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
                                               '${translate("Speed")} ${readableFileSize(item.speed)}/s',
                                               style: TextStyle(
                                                 fontSize: 12,
-                                                color: MyTheme.darkGray,
+                                                color: srMuted(context),
                                               ),
                                             ),
                                           ),
@@ -1373,7 +1388,7 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
                                             ),
                                             style: TextStyle(
                                               fontSize: 12,
-                                              color: MyTheme.darkGray,
+                                              color: srMuted(context),
                                             ),
                                           ),
                                         ),
@@ -1388,14 +1403,12 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
                                               center: Text(
                                                 '${(item.finishedSize / item.totalSize * 100).toStringAsFixed(0)}%',
                                               ),
-                                              barRadius: Radius.circular(15),
+                                              barRadius: Radius.circular(6),
                                               percent: item.finishedSize /
                                                   item.totalSize,
-                                              progressColor: MyTheme.accent,
-                                              backgroundColor:
-                                                  Theme.of(context).hoverColor,
-                                              lineHeight:
-                                                  kDesktopFileTransferRowHeight,
+                                              progressColor: SrColors.primary,
+                                              backgroundColor: srTint(context),
+                                              lineHeight: 16,
                                             ).paddingSymmetric(vertical: 15),
                                           ),
                                       ],
@@ -1423,17 +1436,14 @@ class __FileTransferLogPageState extends State<_FileTransferLogPage> {
                           children: [
                             SvgPicture.asset(
                               "assets/transfer.svg",
-                              colorFilter: svgColor(
-                                  Theme.of(context).tabBarTheme.labelColor),
+                              colorFilter: svgColor(srMuted(context)),
                               height: 40,
                             ).paddingOnly(bottom: 10),
                             Text(
                               translate("No transfers in progress"),
                               textAlign: TextAlign.center,
-                              textScaler: TextScaler.linear(1.20),
                               style: TextStyle(
-                                  color:
-                                      Theme.of(context).tabBarTheme.labelColor),
+                                  fontSize: 14, color: srMuted(context)),
                             ),
                           ],
                         ),
