@@ -1,3 +1,25 @@
+# 0.1.8
+
+## Interface
+
+- **New look on every screen**: the desktop and mobile apps share one design — the account's machines as cards, connecting by ID on a page of its own, settings in sections with cards, and session windows, file transfer, terminal, port forwarding, chat and the connection window in the same colours.
+- **Clearer empty lists**: a list without machines says so in one plain line.
+
+## Connections
+
+- **sQRTC peer-to-peer**: the WebRTC switch is named for what it does, with a note, and its ICE servers (STUN / TURN) can be set beneath it.
+- **SuperRemote's own STUN server**: public addresses are learned from SuperRemote's server (IPv4 and IPv6) instead of public STUN servers of other companies.
+
+## Privacy
+
+- **No update check**: the app no longer asks an outside service for new versions and never updates itself to a RustDesk build. New versions come from the app stores and the Superroute download center.
+
+## Fixes
+
+- **Session toolbar on computers with several displays**: the toolbar of a session with a computer that has two or more displays was drawn as a grey bar; it shows its buttons again.
+- **Connection window**: the permission tiles and the Accept / Cancel buttons fit in the window.
+- **Port forwarding**: the page no longer turns grey when it opens.
+
 # 0.1.7
 
 ## Security
