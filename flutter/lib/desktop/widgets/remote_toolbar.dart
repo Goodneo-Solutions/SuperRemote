@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/display.dart';
@@ -330,8 +331,8 @@ class _ToolbarTheme {
   static Color inactiveColor = Colors.grey[800]!;
   static Color hoverInactiveColor = Colors.grey[850]!;
 
-  static const Color redColor = Colors.redAccent;
-  static const Color hoverRedColor = Colors.red;
+  static const Color redColor = SrColors.danger;
+  static const Color hoverRedColor = Color(0xFFC93A3F);
   // kMinInteractiveDimension
   static const double height = 20.0;
   static const double dividerHeight = 12.0;
@@ -340,8 +341,15 @@ class _ToolbarTheme {
   static const double buttonHMargin = 0;
   static const double buttonVMargin = 3;
   static const double railWidth = 50;
-  static const Color railColor = Color(0xF21A1D26);
-  static const Color railBorder = Color(0x26FFFFFF);
+  // SuperRemote: the rail is the home's rail (the brand gradient, sr_style.dart); the panels
+  // it opens are a deep navy over the picture, whatever the application's theme is.
+  static const Color railColor = Color(0xF50F1830);
+  static const Color railBorder = Color(0x2EFFFFFF);
+  static const LinearGradient railGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0xF53B8CFE), Color(0xF51A55C6), Color(0xF50A2F8A)],
+  );
   static const double iconRadius = 10;
   static const double elevation = 3;
 
@@ -518,7 +526,7 @@ IconData? _osdIconFor(Widget? child) {
   return _osdIconsByText![text];
 }
 
-const Color _osdAccent = Color(0xFF5B9BFF);
+const Color _osdAccent = SrColors.light;
 
 /// An entry's icon in its tile; a plain tile keeps the texts in one column.
 Widget _osdTile(Widget? child, {bool on = false}) {
@@ -527,7 +535,7 @@ Widget _osdTile(Widget? child, {bool on = false}) {
     width: 26,
     height: 26,
     decoration: BoxDecoration(
-      color: on ? const Color(0x335B9BFF) : const Color(0x14FFFFFF),
+      color: on ? const Color(0x333B8CFE) : const Color(0x14FFFFFF),
       borderRadius: BorderRadius.circular(8),
     ),
     child: Icon(icon ?? Icons.circle,
@@ -548,7 +556,7 @@ Widget _osdSwitch(bool on, bool enabled) {
     alignment: on ? Alignment.centerRight : Alignment.centerLeft,
     decoration: BoxDecoration(
       color: on
-          ? (enabled ? _osdAccent : const Color(0x665B9BFF))
+          ? (enabled ? _osdAccent : const Color(0x663B8CFE))
           : const Color(0x33FFFFFF),
       borderRadius: BorderRadius.circular(9),
     ),
@@ -561,19 +569,26 @@ Widget _osdSwitch(bool on, bool enabled) {
   );
 }
 
-/// One button's face on the rail. The colour a caller gives says what state it is in.
+/// One button's face on the rail. The colour a caller gives says what state it is in: as on
+/// the home's rail, white icons on the gradient, a white chip with a blue icon for what is on
+/// (the pinned rail), the danger red for ending the session or a recording.
 Widget _railFace(
     {String? asset, Widget? icon, required Color color, required bool hover}) {
   final red = color == _ToolbarTheme.redColor;
   final inactive = color == _ToolbarTheme.inactiveColor;
+  final on = asset == 'assets/pinned.svg';
   final fg = red
-      ? const Color(0xFFFF6B6B)
-      : inactive
-          ? const Color(0x80FFFFFF)
-          : Colors.white;
+      ? Colors.white
+      : on
+          ? SrColors.primary
+          : inactive
+              ? const Color(0xB3FFFFFF)
+              : Colors.white;
   final bg = red
-      ? Color(hover ? 0x55FF5252 : 0x2EFF5252)
-      : Color(hover ? 0x2EFFFFFF : 0x00FFFFFF);
+      ? (hover ? _ToolbarTheme.hoverRedColor : _ToolbarTheme.redColor)
+      : on
+          ? Colors.white
+          : Color(hover ? 0x24FFFFFF : 0x00FFFFFF);
   return Container(
     width: _ToolbarTheme.buttonSize,
     height: _ToolbarTheme.buttonSize,
@@ -612,9 +627,9 @@ class _RailSecurity extends StatelessWidget {
           width: _ToolbarTheme.buttonSize,
           height: _ToolbarTheme.buttonSize,
           child: Icon(
-            secure ? Icons.lock_rounded : Icons.lock_open_rounded,
+            secure ? Icons.verified_user_rounded : Icons.lock_open_rounded,
             size: 18,
-            color: secure ? const Color(0xFF3DD68C) : MyTheme.attention,
+            color: secure ? const Color(0xFF7CF0B5) : SrColors.orange,
           ),
         ),
       );
@@ -1040,13 +1055,16 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       child: InkWell(
         onTap: () => widget.state.switchCollapse(widget.ffi.sessionId),
         child: Container(
-          width: 16,
-          height: 64,
+          width: 18,
+          height: 72,
           decoration: BoxDecoration(
-            color: _ToolbarTheme.railColor,
+            gradient: _ToolbarTheme.railGradient,
             borderRadius:
-                const BorderRadius.horizontal(right: Radius.circular(10)),
-            border: Border.all(color: _ToolbarTheme.railBorder),
+                const BorderRadius.horizontal(right: Radius.circular(12)),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x40000000), blurRadius: 10, offset: Offset(2, 2))
+            ],
           ),
           child: const Icon(Icons.chevron_right_rounded,
               size: 16, color: Colors.white),
@@ -1147,11 +1165,10 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       width: _ToolbarTheme.railWidth,
       margin: const EdgeInsets.only(left: 8, top: 8, bottom: 8),
       decoration: BoxDecoration(
-        color: _ToolbarTheme.railColor,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _ToolbarTheme.railBorder),
+        gradient: _ToolbarTheme.railGradient,
+        borderRadius: BorderRadius.circular(16),
         boxShadow: const [
-          BoxShadow(color: Color(0x55000000), blurRadius: 16, offset: Offset(0, 4))
+          BoxShadow(color: Color(0x4D0A2F8A), blurRadius: 18, offset: Offset(0, 6))
         ],
       ),
       child: Theme(
