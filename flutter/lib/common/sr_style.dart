@@ -277,9 +277,8 @@ class SrSegmented<T> extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: srDark(context)
-            ? const Color(0xFF1C1E23)
-            : const Color(0xFFEEF1F7),
+        color:
+            srDark(context) ? const Color(0xFF1C1E23) : const Color(0xFFEEF1F7),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
@@ -323,22 +322,25 @@ class SrEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Scrolls rather than being cut off where the space is short.
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 46, color: srMuted(context)),
-            const SizedBox(height: 10),
-            Text(text,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: srMuted(context))),
-            if (action != null) ...[
-              const SizedBox(height: 14),
-              action!,
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 40, color: srMuted(context)),
+              const SizedBox(height: 10),
+              Text(text,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: srMuted(context))),
+              if (action != null) ...[
+                const SizedBox(height: 14),
+                action!,
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -389,7 +391,8 @@ ButtonStyle srPrimaryButtonStyle({EdgeInsetsGeometry? padding}) =>
       foregroundColor: Colors.white,
       disabledBackgroundColor: SrColors.primary.withOpacity(0.35),
       disabledForegroundColor: Colors.white70,
-      padding: padding ?? const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      padding:
+          padding ?? const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
     );
 
@@ -400,7 +403,8 @@ ButtonStyle srOutlineButtonStyle(BuildContext context,
       foregroundColor: srAccent(context),
       backgroundColor: Colors.transparent,
       side: BorderSide(color: srLineColor(context)),
-      padding: padding ?? const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      padding:
+          padding ?? const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
     );
 
