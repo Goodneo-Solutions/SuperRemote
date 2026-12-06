@@ -6,6 +6,7 @@ import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import '../../../models/platform_model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
 
 @visibleForTesting
@@ -296,108 +297,78 @@ class AutocompletePeerTileState extends State<AutocompletePeerTile> {
     }
   }
 
+  bool _hover = false;
+
+  IconData _platformIcon(String platform) {
+    final p = platform.toLowerCase();
+    if (p.contains('android')) return Icons.phone_android_rounded;
+    if (p.contains('mac') || p.contains('darwin')) {
+      return Icons.laptop_mac_rounded;
+    }
+    if (p.contains('linux')) return Icons.dns_rounded;
+    if (p.isEmpty) return Icons.devices_other_rounded;
+    return Icons.desktop_windows_rounded;
+  }
+
+  // SuperRemote: a suggestion is a row as a peer's tile is: the platform icon on the tint,
+  // the name and the ID, the state as a dot; the row is tinted under the pointer.
   @override
   Widget build(BuildContext context) {
-    final double tileRadius = 5;
     final name =
         '${widget.peer.username}${widget.peer.username.isNotEmpty && widget.peer.hostname.isNotEmpty ? '@' : ''}${widget.peer.hostname}';
-    final greyStyle = TextStyle(
-        fontSize: 11,
-        color: Theme.of(context).textTheme.titleLarge?.color?.withOpacity(0.6));
-    final child = GestureDetector(
-        onTap: () => widget.onSelect(),
-        child: Padding(
-            padding: EdgeInsets.only(left: 5, right: 5),
+    final greyStyle = TextStyle(fontSize: 11.5, color: srMuted(context));
+    final child = MouseRegion(
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+            onTap: () => widget.onSelect(),
             child: Container(
-                height: 42,
-                margin: EdgeInsets.only(bottom: 5),
+                height: 44,
+                margin: EdgeInsets.fromLTRB(6, 0, 6, 4),
+                padding: EdgeInsets.symmetric(horizontal: 6),
+                decoration: BoxDecoration(
+                  color: _hover ? srTint(context) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(9),
+                ),
                 child: Row(
-                  mainAxisSize: MainAxisSize.max,
                   children: [
-                    Container(
-                        decoration: BoxDecoration(
-                          color: str2color(
-                              '${widget.peer.id}${widget.peer.platform}', 0x7f),
-                          borderRadius: BorderRadius.only(
-                            topLeft: Radius.circular(tileRadius),
-                            bottomLeft: Radius.circular(tileRadius),
-                          ),
-                        ),
-                        alignment: Alignment.center,
-                        width: 42,
-                        height: null,
-                        child: Padding(
-                            padding: EdgeInsets.all(6),
-                            child: getPlatformImage(widget.peer.platform,
-                                size: 30))),
+                    SrIconBadge(_platformIcon(widget.peer.platform), size: 30),
+                    const SizedBox(width: 10),
                     Expanded(
-                      child: Container(
-                          padding: EdgeInsets.only(left: 10),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.background,
-                            borderRadius: BorderRadius.only(
-                              topRight: Radius.circular(tileRadius),
-                              bottomRight: Radius.circular(tileRadius),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            Flexible(
+                                child: Text(
+                              widget.peer.alias.isEmpty
+                                  ? formatID(widget.peer.id)
+                                  : widget.peer.alias,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w600),
+                            )),
+                            if (widget.peer.alias.isNotEmpty)
+                              Padding(
+                                  padding:
+                                      const EdgeInsets.only(left: 6, right: 4),
+                                  child: Text(
+                                    formatID(widget.peer.id),
+                                    style: greyStyle,
+                                    overflow: TextOverflow.ellipsis,
+                                  )),
+                          ]),
+                          if (name.isNotEmpty)
+                            Text(
+                              name,
+                              style: greyStyle,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                  child: Container(
-                                      margin: EdgeInsets.only(top: 2),
-                                      child: Container(
-                                          margin: EdgeInsets.only(top: 2),
-                                          child: Column(
-                                            children: [
-                                              Container(
-                                                  margin:
-                                                      EdgeInsets.only(top: 2),
-                                                  child: Row(children: [
-                                                    getOnline(
-                                                        8, widget.peer.online),
-                                                    Expanded(
-                                                        child: Text(
-                                                      widget.peer.alias.isEmpty
-                                                          ? formatID(
-                                                              widget.peer.id)
-                                                          : widget.peer.alias,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: Theme.of(context)
-                                                          .textTheme
-                                                          .titleSmall,
-                                                    )),
-                                                    widget.peer.alias.isNotEmpty
-                                                        ? Padding(
-                                                            padding:
-                                                                const EdgeInsets
-                                                                    .only(
-                                                                    left: 5,
-                                                                    right: 5),
-                                                            child: Text(
-                                                              "(${widget.peer.id})",
-                                                              style: greyStyle,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                            ))
-                                                        : Container(),
-                                                  ])),
-                                              Align(
-                                                alignment: Alignment.centerLeft,
-                                                child: Text(
-                                                  name,
-                                                  style: greyStyle,
-                                                  textAlign: TextAlign.start,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                ),
-                                              ),
-                                            ],
-                                          )))),
-                            ],
-                          )),
-                    )
+                        ],
+                      ),
+                    ),
+                    getOnline(4, widget.peer.online),
                   ],
                 ))));
     final colors = _frontN(widget.peer.tags, 25)
