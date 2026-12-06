@@ -567,7 +567,7 @@ impl RendezvousServer {
                         // is passed on for a short while.
                         let ticketed = crate::provider::ticketed_until_now(bound_until);
                         if ticketed > 0 {
-                            peer.write().await.ticketed_until = ticketed;
+                            peer.write().await.ticket_shown(addr, ticketed, hbb_common::get_time() / 1000);
                         }
                         crate::provider::report(
                             bound_until,
@@ -598,7 +598,8 @@ impl RendezvousServer {
                         if let Some(peer) = self.pm.get_in_memory(id).await {
                             let (bound_until, ticketed_until) = {
                                 let r = peer.read().await;
-                                (r.bound_until, r.ticketed_until)
+                                // Only the answer to the controller that showed the ticket.
+                                (r.bound_until, r.ticketed_until(addr_b))
                             };
                             if !crate::provider::relays_at_all_now(bound_until, ticketed_until) {
                                 log::info!("relay answer of unbound device {} dropped", id);
@@ -955,8 +956,17 @@ impl RendezvousServer {
             if relayed {
                 let ticketed = crate::provider::ticketed_until_now(bound_until);
                 if ticketed > 0 {
-                    peer.write().await.ticketed_until = ticketed;
+                    peer.write().await.ticket_shown(addr, ticketed, hbb_common::get_time() / 1000);
                 }
+            } else if ws {
+                // A browser reaches a device through the relay only: told so at once, rather
+                // than left to wait for a relay that will not be named.
+                let mut msg_out = RendezvousMessage::new();
+                msg_out.set_punch_hole_response(PunchHoleResponse {
+                    other_failure: "This device is not relayed without a relay ticket of its provider".to_owned(),
+                    ..Default::default()
+                });
+                return Ok((msg_out, None));
             }
             if ALWAYS_USE_RELAY.load(Ordering::SeqCst) || (peer_is_lan ^ is_lan) {
                 if peer_is_lan {

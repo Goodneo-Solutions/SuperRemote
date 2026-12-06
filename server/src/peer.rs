@@ -52,9 +52,9 @@ pub(crate) struct Peer {
     pub(crate) bound_until: i64,
     // SuperRemote: the binding says the owner lets the device be opened with ID and password.
     pub(crate) bound_password: bool,
-    // SuperRemote: until when the relay answer of a device that belongs to nobody is passed
-    // on, because a controller showed a relay ticket for it.
-    pub(crate) ticketed_until: i64,
+    /// SuperRemote. The controllers a relay ticket for this device was shown from, and until when the
+    /// device's relay answer to each is passed on. A device that belongs to nobody only.
+    pub(crate) ticketed: Vec<(std::net::SocketAddr, i64)>,
 }
 
 impl Default for Peer {
@@ -71,7 +71,7 @@ impl Default for Peer {
             reg_pk: (0, get_expired_time()),
             bound_until: 0,
             bound_password: false,
-            ticketed_until: 0,
+            ticketed: Vec::new(),
         }
     }
 }
@@ -197,5 +197,48 @@ impl PeerMap {
     #[inline]
     pub(crate) async fn is_in_memory(&self, id: &str) -> bool {
         self.map.read().await.contains_key(id)
+    }
+}
+
+impl Peer {
+    /// A controller at `addr` showed a ticket: the device's answer to it passes until `until`.
+    pub(crate) fn ticket_shown(&mut self, addr: std::net::SocketAddr, until: i64, now: i64) {
+        let addr = hbb_common::try_into_v4(addr);
+        self.ticketed.retain(|(a, u)| *u >= now && *a != addr);
+        self.ticketed.push((addr, until));
+    }
+
+    /// Until when the device's relay answer to the controller at `addr` is passed on; 0 when
+    /// no ticket was shown from there.
+    pub(crate) fn ticketed_until(&self, addr: std::net::SocketAddr) -> i64 {
+        let addr = hbb_common::try_into_v4(addr);
+        self.ticketed.iter().filter(|(a, _)| *a == addr).map(|(_, u)| *u).max().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod ticket_tests {
+    use super::*;
+
+    #[test]
+    fn a_ticket_s_window_is_for_the_controller_that_showed_it() {
+        let a: std::net::SocketAddr = "203.0.113.5:40000".parse().unwrap();
+        let mapped: std::net::SocketAddr = "[::ffff:203.0.113.5]:40000".parse().unwrap();
+        let other_port: std::net::SocketAddr = "203.0.113.5:40001".parse().unwrap();
+        let other: std::net::SocketAddr = "198.51.100.7:40000".parse().unwrap();
+        let mut peer = Peer::default();
+        assert_eq!(peer.ticketed_until(a), 0);
+        peer.ticket_shown(mapped, 130, 100);
+        // The same controller, however its address is written; nobody else, from the same
+        // host or another.
+        assert_eq!(peer.ticketed_until(a), 130);
+        assert_eq!(peer.ticketed_until(mapped), 130);
+        assert_eq!(peer.ticketed_until(other_port), 0);
+        assert_eq!(peer.ticketed_until(other), 0);
+        // A second controller has its own window; windows that ended are forgotten.
+        peer.ticket_shown(other, 160, 131);
+        assert_eq!(peer.ticketed_until(other), 160);
+        assert_eq!(peer.ticketed.len(), 1);
+        assert_eq!(peer.ticketed_until(a), 0);
     }
 }

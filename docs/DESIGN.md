@@ -202,6 +202,30 @@ reaches a device through the relay only, and until now the hosted server relayed
 Tested in the server's and the browser core's own tests. Not run: a server deployed with these rules, and a
 session with a real device.
 
+### 3.2b-1 What a run on one machine showed (2026-12-05)
+
+A server and relay of this branch, a device of this branch (`--server`, its own home folder) and the browser's
+build in Chrome, all on one Mac, with a provider key made by Superroute's own signer:
+
+- Ran: a terminal and a desktop by the device's password with a relay ticket; a wrong password asked for again
+  on the same connection; the pinned server and the device both proved with ML-DSA-65 (`pq_authenticated`), a
+  wrong pin refused; a bound device with the owner's password switch on opened without a ticket, and with the
+  switch off answered as an ID that does not exist.
+- Changed because of it:
+  - **A ticket's window is the controller's.** The 30 seconds in which the device's relay answer is passed on
+    were the device's: any controller got through in them without a ticket. They are now kept for the address
+    the ticket was shown from (`Peer::ticket_shown`, `Peer::ticketed_until`).
+  - **A browser without a ticket is told.** It waited for a relay that was never named; the server now answers
+    it at once that the device is not relayed without a ticket.
+  - **The password switch reaches the server at the next poll.** A device registered again only when it became
+    bound or stopped being; with the switch turned off the server went on relaying on the old binding until
+    the next registration (the device itself refused, as it always does). It now registers again when the
+    switch changes.
+- A relay and the NAT test port treat a connection from the loopback address as their console: a device on the
+  server's own machine must name the server by another address.
+- Not run: RustDesk's network with a signed-in account, another machine or network between the ends, the
+  Superroute pages themselves (they need the saved-devices tables and a TLS front).
+
 ### 3.2c The browser checks the ML-DSA-65 identities (SRM7; built 2026-12-05 on branch `ml-dsa-identity`)
 
 The browser's controller made the post-quantum exchanges and knew both ends by their Ed25519 signatures

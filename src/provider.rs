@@ -98,8 +98,10 @@ fn store(new: State) {
     show(&new);
     let mut state = STATE.write().unwrap();
     // A device that became bound, or stopped being, shows the rendezvous server so at once: it
-    // registers its key again. A renewed binding goes with the next registration by itself.
-    if state.binding.is_empty() != new.binding.is_empty() {
+    // registers its key again; so does one whose owner turned access with ID and password on
+    // or off, which the server reads from the binding. A renewed binding goes with the next
+    // registration by itself.
+    if state.binding.is_empty() != new.binding.is_empty() || state.password_access != new.password_access {
         Config::set_key_confirmed(false);
     }
     if *state != new {
