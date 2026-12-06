@@ -417,9 +417,9 @@ keyed with a key the pinned identity signed), then the key in that word, then th
 pin the device's signature is still checked, under a server known classically.
 
 Not built: the browser's controller checks neither signature yet (`web/core`); the provider does not know a
-device's ML-DSA-65 key (grants and bindings name the Ed25519 one); `RS_PQ_PIN` is empty until the default server
-runs this version (the server first, then the pin into the app — an app built with a pin refuses the older
-server); the interface does not say whether a session's identities were post-quantum; direct access by IP
+device's ML-DSA-65 key (grants and bindings name the Ed25519 one); `RS_PQ_PIN` names the default server's key
+since that server runs 0.1.6 (the server first, then the pin into the app — an app built with a pin refuses the
+older server; apps from 0.1.7 carry it); the interface does not say whether a session's identities were post-quantum; direct access by IP
 address stays off.
 
 Code: `libs/hbb_common/src/pq_sign.rs`, `rendezvous_kx::check_offer_identity`, `server_pq_pin` /
