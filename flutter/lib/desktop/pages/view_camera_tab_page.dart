@@ -17,7 +17,6 @@ import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
     as mod_menu;
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:bot_toast/bot_toast.dart';
 
@@ -176,13 +175,22 @@ class _ViewCameraTabPageState extends State<ViewCameraTabPage> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 icon,
+                // SuperRemote: the state of the connection in the app's icon set, as on the
+                // remote desktop's tab.
                 Tooltip(
                   message: '$msgConn\n$msgFingerprint',
-                  child: SvgPicture.asset(
-                    'assets/${connectionType.secure.value}${connectionType.direct.value}.svg',
-                    width: themeConf.iconSize,
-                    height: themeConf.iconSize,
-                  ).paddingOnly(right: 5),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(
+                      secure ? Icons.lock_rounded : Icons.lock_open_rounded,
+                      size: themeConf.iconSize - 2,
+                      color:
+                          secure ? const Color(0xFF1FA86A) : MyTheme.attention,
+                    ),
+                    if (!direct)
+                      Icon(Icons.alt_route_rounded,
+                          size: themeConf.iconSize - 4,
+                          color: MyTheme.darkGray),
+                  ]).paddingOnly(right: 5),
                 ),
                 buildPostQuantumBadge(postQuantum).paddingOnly(right: 5),
                 label,

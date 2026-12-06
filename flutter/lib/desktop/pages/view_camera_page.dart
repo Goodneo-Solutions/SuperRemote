@@ -681,7 +681,9 @@ class _ImagePaintState extends State<ImagePaint> {
     if (layoutSize.width < size.width) {
       widget = RawScrollbar(
         thickness: kScrollbarThickness,
-        thumbColor: Colors.grey,
+        // SuperRemote: the scrollbars over the picture in the brand's light blue.
+        thumbColor: const Color(0x993B8CFE),
+        radius: const Radius.circular(4),
         controller: horizontal,
         thumbVisibility: false,
         trackVisibility: false,
@@ -694,7 +696,9 @@ class _ImagePaintState extends State<ImagePaint> {
     if (layoutSize.height < size.height) {
       widget = RawScrollbar(
         thickness: kScrollbarThickness,
-        thumbColor: Colors.grey,
+        // SuperRemote: the scrollbars over the picture in the brand's light blue.
+        thumbColor: const Color(0x993B8CFE),
+        radius: const Radius.circular(4),
         controller: vertical,
         thumbVisibility: false,
         trackVisibility: false,

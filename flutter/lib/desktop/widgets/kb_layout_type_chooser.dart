@@ -12,8 +12,9 @@ const double _kImageMarginVertical = 6.0;
 const double _kImageMarginHorizontal = 10.0;
 const double _kImageBoarderWidth = 4.0;
 const double _kImagePaddingWidth = 4.0;
-const Color _kImageBorderColor = Color.fromARGB(125, 202, 247, 2);
-const double _kBorderRadius = 6.0;
+// SuperRemote: the chosen layout framed in the brand blue (sr_style.dart).
+const Color _kImageBorderColor = Color(0xFF3B8CFE);
+const double _kBorderRadius = 10.0;
 const String _kKBLayoutTypeISO = 'ISO';
 const String _kKBLayoutTypeNotISO = 'Not ISO';
 
@@ -38,6 +39,9 @@ class _KBImage extends StatelessWidget {
     return Obx(() {
       return Container(
         decoration: BoxDecoration(
+          color: chosenType.value == kbLayoutType
+              ? _kImageBorderColor.withOpacity(0.10)
+              : null,
           borderRadius: BorderRadius.circular(_kBorderRadius),
           border: Border.all(
             color: chosenType.value == kbLayoutType
