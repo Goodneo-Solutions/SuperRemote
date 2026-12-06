@@ -1,0 +1,243 @@
+# SuperRemote for Windows, x64 and ARM64: one signed self-extracting executable per architecture.
+#
+# Secret WINDOWS_SIGNING_ENV: the Trusted Signing file scripts/windows-sign.ps1 reads. A build is
+# always signed: without the secret the job fails.
+name: SuperRemote Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "[0-9]*"
+    branches:
+      - fork-import
+    paths:
+      - ".github/workflows/superremote-windows.yml"
+      - ".github/workflows/bridge.yml"
+
+env:
+  RUST_VERSION: "1.98.1"
+  LLVM_VERSION: "15.0.6"
+  FLUTTER_VERSION: "3.50.2"
+  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+
+jobs:
+  generate-bridge:
+    uses: ./.github/workflows/bridge.yml
+
+  build-topmost-window:
+    uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - { target: windows-2022, platform: x64 }
+          - { target: windows-11-arm, platform: ARM64 }
+    with:
+      upload-artifact: true
+      target: ${{ matrix.job.target }}
+      configuration: Release
+      platform: ${{ matrix.job.platform }}
+      target_version: Windows10
+
+  build-windows:
+    name: ${{ matrix.job.name }}
+    needs: [build-topmost-window, generate-bridge]
+    runs-on: ${{ matrix.job.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - {
+              name: x64,
+              target: x86_64-pc-windows-msvc,
+              os: windows-2022,
+              arch: x86_64,
+              flutter-arch: x64,
+              vcpkg-triplet: x64-windows-static,
+              topmost: topmostwindow-artifacts-x64,
+              build-args: "--vram",
+            }
+          - {
+              name: arm64,
+              target: aarch64-pc-windows-msvc,
+              os: windows-11-arm,
+              arch: aarch64,
+              flutter-arch: arm64,
+              vcpkg-triplet: arm64-windows-static,
+              topmost: topmostwindow-artifacts-ARM64,
+              build-args: "",
+            }
+    steps:
+      - name: Export GitHub Actions cache environment variables
+        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      - name: Install flutter
+        id: flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      - name: Force arm64 Dart SDK + engine
+        # The x64 SDK keeps an x64 Dart unless its stamp is removed; see flutter-build.yml.
+        if: ${{ matrix.job.arch == 'aarch64' }}
+        run: |
+          $flutterRoot = "${{ steps.flutter.outputs['CACHE-PATH'] }}"
+          Remove-Item -Force "$flutterRoot\bin\cache\engine-dart-sdk.stamp" -ErrorAction SilentlyContinue
+          & "$flutterRoot\bin\internal\update_dart_sdk.ps1"
+          $dartVer = & "$flutterRoot\bin\dart.bat" --version 2>&1 | Out-String
+          Write-Host $dartVer
+          if ($dartVer -notmatch "windows_arm64") {
+            Write-Error "Expected an arm64 Dart SDK but got: $dartVer"
+            exit 1
+          }
+          # The tool's snapshot was made by the x64 Dart and the arm64 one refuses it: have it rebuilt.
+          Remove-Item -Force "$flutterRoot\bin\cache\flutter_tools.snapshot", "$flutterRoot\bin\cache\flutter_tools.stamp" -ErrorAction SilentlyContinue
+          & "$flutterRoot\bin\flutter.bat" --version
+          & "$flutterRoot\bin\flutter.bat" precache --windows
+          if (-not (Test-Path "$flutterRoot\bin\cache\artifacts\engine\windows-arm64-release")) {
+            Write-Error "The windows-arm64-release engine is missing."
+            exit 1
+          }
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ matrix.job.target }}
+          components: "rustfmt"
+
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          prefix-key: superremote-${{ matrix.job.os }}
+
+      - name: Setup vcpkg with Github Actions binary cache
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: false
+
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.job.vcpkg-triplet }}
+        shell: bash
+        run: |
+          if ! $VCPKG_ROOT/vcpkg install --triplet ${{ matrix.job.vcpkg-triplet }} --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r f; do echo "$f:"; cat "$f"; done
+            exit 1
+          fi
+
+      - name: Set SODIUM_LIB_DIR (arm64)
+        if: ${{ matrix.job.arch == 'aarch64' }}
+        shell: bash
+        run: echo "SODIUM_LIB_DIR=$VCPKG_ROOT/installed/${{ matrix.job.vcpkg-triplet }}/lib" >> "$GITHUB_ENV"
+
+      - name: Product version
+        shell: bash
+        run: |
+          v=$(sed -n 's/^pub const PRODUCT_VERSION: &str = "\(.*\)";/\1/p' src/common.rs)
+          test -n "$v"
+          echo "PRODUCT_VERSION=$v" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec ${{ matrix.job.build-args }}
+          mv ./flutter/build/windows/${{ matrix.job.flutter-arch }}/runner/Release ./superremote
+          Get-ChildItem ./superremote | Select-Object Name, Length
+
+      - name: Topmost window helper
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ matrix.job.topmost }}
+          path: "./superremote"
+
+      - name: Reported version
+        if: ${{ matrix.job.arch == 'x86_64' }}
+        shell: powershell
+        run: |
+          $v = (& ".\superremote\superremote.exe" --version | Out-String).Trim()
+          Write-Host "reported: $v"
+          if ($v -cne $env:PRODUCT_VERSION) { throw "Reports '$v', expected '$env:PRODUCT_VERSION'" }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: "21"
+          architecture: ${{ matrix.job.arch == 'aarch64' && 'aarch64' || 'x64' }}
+
+      - name: Signing credentials and jsign
+        shell: pwsh
+        env:
+          SIGNING_ENV: ${{ secrets.WINDOWS_SIGNING_ENV }}
+        run: |
+          if (-not $env:SIGNING_ENV) { throw 'WINDOWS_SIGNING_ENV secret missing: a release is always signed.' }
+          $file = "$env:RUNNER_TEMP\signing.env"
+          [IO.File]::WriteAllText($file, $env:SIGNING_ENV)
+          # jsign from Maven Central, pinned and checksummed.
+          $jar = "$env:RUNNER_TEMP\jsign.jar"
+          curl.exe -fsSL -o $jar https://repo1.maven.org/maven2/net/jsign/jsign/7.4/jsign-7.4.jar
+          $sum = (Get-FileHash -Algorithm SHA256 $jar).Hash.ToLower()
+          if ($sum -ne '2abf2ade9ea322acc2d60c24794eadc465ff9380938fca4c932d09e0b25f1c28') { throw "jsign.jar checksum mismatch: $sum" }
+          Add-Content $env:GITHUB_ENV "JSIGN_JAR=$jar"
+          Add-Content $env:GITHUB_ENV "SIGNING_ENV_FILE=$file"
+
+      - name: Sign the application's files
+        shell: pwsh
+        run: scripts\windows-sign.ps1 .\superremote
+
+      - name: Self-extracting executable
+        shell: bash
+        run: |
+          sed -i '/dpiAware/d' res/manifest.xml
+          runner_res=$(find . -name "Runner.res" | head -1)
+          if [ -n "$runner_res" ]; then cp "$runner_res" ./libs/portable/Runner.res; fi
+          pushd ./libs/portable
+          pip3 install -r requirements.txt
+          python3 ./generate.py -f ../../superremote/ -o . -e ../../superremote/superremote.exe
+          popd
+          mkdir -p ./out
+          mv ./target/release/rustdesk-portable-packer.exe ./out/SuperRemote-${PRODUCT_VERSION}-windows-${{ matrix.job.name }}.exe
+          sha256sum ./out/*.exe
+
+      - name: Sign the executable
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem .\out\*.exe | Select-Object -First 1).FullName
+          scripts\windows-sign.ps1 $exe
+          Get-FileHash -Algorithm SHA256 $exe | Format-List
+
+      - name: Remove the signing credentials
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Force "$env:RUNNER_TEMP\signing.env" -ErrorAction SilentlyContinue
+
+      - name: Upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: superremote-windows-${{ matrix.job.name }}
+          path: ./out/*.exe
+          if-no-files-found: error
