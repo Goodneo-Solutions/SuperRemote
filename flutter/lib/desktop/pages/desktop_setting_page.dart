@@ -1007,13 +1007,21 @@ class _GeneralState extends State<_General> {
     final typed = RxString(stored);
     final saved = RxString(stored);
     return [
+      // SuperRemote: this switch is sQRTC — WebRTC under the post-quantum layer; plain WebRTC
+      // is never used toward RustDesk devices and plain WebRTC controllers are refused.
       _OptionCheckBox(
         context,
-        'Enable WebRTC P2P connection',
+        'sQRTC peer-to-peer',
         kOptionEnableWebrtc,
         isServer: false,
         update: (_) => setState(() {}),
       ),
+      Padding(
+        padding: const EdgeInsets.only(left: 2, bottom: 6),
+        child: Text(translate('sqrtc_p2p_tip'),
+            style: TextStyle(fontSize: 12.5, color: srMuted(context))),
+      ),
+      _iceServers(context),
       () {
         final enabled = mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
         final isOptFixed = isOptionFixed(kOptionRelayFallbackDelay);
@@ -1070,6 +1078,71 @@ class _GeneralState extends State<_General> {
         );
       }(),
     ];
+  }
+}
+
+
+extension _IceServersField on _GeneralState {
+  /// The STUN / TURN servers sQRTC uses: option `ice-servers`, read by
+  /// WebRTCStream::get_ice_servers (comma-separated `stun:host:port`, `turn://user:pass@host:port`;
+  /// a TURN entry without credentials is ignored). Empty = the built-in servers. Shown only
+  /// while sQRTC is on.
+  Widget _iceServers(BuildContext context) {
+    final enabled = mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
+    final isOptFixed = isOptionFixed(kOptionIceServers);
+    final stored = bind.mainGetOptionSync(key: kOptionIceServers);
+    final controller = TextEditingController(text: stored);
+    final typed = RxString(stored);
+    final saved = RxString(stored);
+    return Offstage(
+      offstage: !enabled,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(translate('ICE servers'),
+                style: const TextStyle(fontSize: 13.5)),
+            const SizedBox(height: 6),
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  enabled: !isOptFixed,
+                  onChanged: (v) => typed.value = v,
+                  decoration: InputDecoration(
+                    hintText: 'stun:host:3478, turn://user:pass@host:3478',
+                    helperText: translate('ice_servers_tip'),
+                    helperMaxLines: 2,
+                    contentPadding: const EdgeInsets.symmetric(
+                        vertical: 12, horizontal: 12),
+                  ),
+                ).workaroundFreezeLinuxMint(),
+              ),
+              Obx(() => Offstage(
+                    offstage: typed.value.trim() == saved.value.trim(),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 10, bottom: 22),
+                      child: ElevatedButton(
+                        onPressed: isOptFixed
+                            ? null
+                            : () async {
+                                final v = controller.text.trim();
+                                await bind.mainSetOption(
+                                    key: kOptionIceServers, value: v);
+                                if (controller.text != v) controller.text = v;
+                                typed.value = v;
+                                saved.value = v;
+                              },
+                        child: Text(translate('Apply')),
+                      ),
+                    ),
+                  )),
+            ]),
+          ],
+        ),
+      ),
+    );
   }
 }
 

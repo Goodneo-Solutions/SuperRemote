@@ -289,6 +289,41 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
     }
   }
 
+  /// The STUN / TURN servers sQRTC uses (option `ice-servers`); empty = the built-in ones.
+  void _showIceServersDialog() {
+    final controller = TextEditingController(
+        text: bind.mainGetOptionSync(key: kOptionIceServers));
+    gFFI.dialogManager.show((setState, close, context) {
+      submit() async {
+        await bind.mainSetOption(
+            key: kOptionIceServers, value: controller.text.trim());
+        close();
+        if (mounted) this.setState(() {});
+      }
+
+      return CustomAlertDialog(
+        title: Text(translate('ICE servers')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 3,
+          minLines: 1,
+          decoration: InputDecoration(
+            hintText: 'stun:host:3478, turn://user:pass@host:3478',
+            helperText: translate('ice_servers_tip'),
+            helperMaxLines: 3,
+          ),
+        ),
+        actions: [
+          dialogButton('Cancel', onPressed: close, isOutline: true),
+          dialogButton('OK', onPressed: submit),
+        ],
+        onSubmit: submit,
+        onCancel: close,
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     Provider.of<FfiModel>(context);
@@ -894,8 +929,10 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                     },
             ),
           if (!incomingOnly)
+            // SuperRemote: this switch is sQRTC (WebRTC under the post-quantum layer).
             SettingsTile.switchTile(
-              title: Text(translate('Enable WebRTC P2P connection')),
+              title: Text(translate('sQRTC peer-to-peer')),
+              description: Text(translate('sqrtc_p2p_tip')),
               initialValue: _enableWebrtc,
               onToggle: isOptionFixed(kOptionEnableWebrtc)
                   ? null
@@ -907,6 +944,18 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                         _enableWebrtc = newValue;
                       });
                     },
+            ),
+          if (!incomingOnly && _enableWebrtc)
+            SettingsTile(
+              title: Text(translate('ICE servers')),
+              description: Text(() {
+                final v = bind.mainGetOptionSync(key: kOptionIceServers);
+                return v.isEmpty ? translate('ice_servers_tip') : v;
+              }()),
+              leading: const Icon(Icons.dns_outlined),
+              onPressed: isOptionFixed(kOptionIceServers)
+                  ? null
+                  : (context) => _showIceServersDialog(),
             ),
           SettingsTile(
               title: Text(translate('Language')),

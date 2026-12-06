@@ -298,6 +298,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("pairing_code_tip", "Enter this code in Superroute, or in a SuperRemote that is signed in, to register this machine with the account."),
         ("rustdesk_network_tip", "Looks for the device on RustDesk's public server. A session with a RustDesk device is not post-quantum."),
         ("connect_by_id_tip", "For machines without an account and for RustDesk devices."),
+        ("sqrtc_p2p_tip", "Connects directly when possible; otherwise falls back to the encrypted relay."),
+        ("ice_servers_tip", "Comma-separated STUN / TURN servers. Empty uses the built-in servers. A TURN server needs a user and password (turn://user:pass@host:port)."),
         ("password_encrypted_tip", "The password is sent encrypted to this device only."),
         ("Map drive", "Map drive"),
         ("Mapped drive", "Mapped drive"),
