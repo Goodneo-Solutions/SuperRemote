@@ -21,6 +21,8 @@ import '../../models/platform_model.dart';
 import '../widgets/deploy_dialog.dart';
 import '../../models/shortcut_model.dart';
 import '../widgets/dialog.dart';
+import '../widgets/sr_mobile.dart';
+import '../../common/sr_style.dart';
 import 'home_page.dart';
 import 'mobile_keyboard_shortcuts_page.dart';
 import 'scan_page.dart';
@@ -292,20 +294,41 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
     Provider.of<FfiModel>(context);
     final outgoingOnly = bind.isOutgoingOnly();
     final incomingOnly = bind.isIncomingOnly();
+    // SuperRemote: the app's mark at the head of the page, on the brand gradient.
     final customClientSection = CustomSettingsSection(
-        child: Column(
+        child: Container(
+      margin: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      decoration: BoxDecoration(
+        gradient: SrColors.brand,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
       children: [
         if (bind.isCustomClient())
           Align(
             alignment: Alignment.center,
             child: loadPowered(context),
           ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            ClipRRect(
+                borderRadius: BorderRadius.circular(10), child: loadIcon(40)),
+            const SizedBox(width: 12),
+            Text(bind.mainGetAppNameSync(),
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700)),
+          ],
+        ),
         Align(
           alignment: Alignment.center,
           child: loadLogo(),
         )
       ],
-    ));
+    )));
     final List<AbstractSettingsTile> enhancementsTiles = [];
     final enable2fa = bind.mainHasValid2FaSync();
     final List<AbstractSettingsTile> tfaTiles = [
@@ -385,7 +408,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
       if (enable2fa && _enableTrustedDevices)
         SettingsTile(
             title: Text(translate('Manage trusted devices')),
-            trailing: Icon(Icons.arrow_forward_ios),
+            trailing: Icon(Icons.chevron_right_rounded),
             onPressed: (context) {
               Navigator.push(context, MaterialPageRoute(builder: (context) {
                 return _ManageTrustedDevices();
@@ -720,11 +743,11 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
     final disabledSettings = bind.isDisableSettings();
     final hideSecuritySettings =
         bind.mainGetBuildinOption(key: kOptionHideSecuritySetting) == 'Y';
-    final settings = SettingsList(
+    final settings = SrSettingsList(
       sections: [
         customClientSection,
         if (!bind.isDisableAccount())
-          SettingsSection(
+          SrSettingsSection(
             title: Text(translate('Account')),
             tiles: [
               SettingsTile(
@@ -752,7 +775,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
               ),
             ],
           ),
-        SettingsSection(title: Text(translate("Settings")), tiles: [
+        SrSettingsSection(title: Text(translate("Settings")), tiles: [
           if (!disabledSettings && !_hideNetwork && !_hideServer)
             SettingsTile(
                 title: Text(translate('ID/Relay Server')),
@@ -910,7 +933,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
               description: Text(ShortcutModel.isEnabled()
                   ? translate('On')
                   : translate('Off')),
-              trailing: Icon(Icons.arrow_forward_ios),
+              trailing: Icon(Icons.chevron_right_rounded),
               onPressed: (context) {
                 Navigator.push(
                     context,
@@ -954,7 +977,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
             ),
         ]),
         if (isAndroid)
-          SettingsSection(title: Text(translate('Hardware Codec')), tiles: [
+          SrSettingsSection(title: Text(translate('Hardware Codec')), tiles: [
             SettingsTile.switchTile(
               title: Text(translate('Enable hardware codec')),
               initialValue: _enableHardwareCodec,
@@ -971,7 +994,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
             ),
           ]),
         if (isAndroid)
-          SettingsSection(
+          SrSettingsSection(
             title: Text(translate("Recording")),
             tiles: [
               if (!outgoingOnly)
@@ -1026,12 +1049,12 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
             !disabledSettings &&
             !outgoingOnly &&
             !hideSecuritySettings)
-          SettingsSection(title: Text('2FA'), tiles: tfaTiles),
+          SrSettingsSection(title: Text('2FA'), tiles: tfaTiles),
         if (isAndroid &&
             !disabledSettings &&
             !outgoingOnly &&
             !hideSecuritySettings)
-          SettingsSection(
+          SrSettingsSection(
             title: Text(translate("Share screen")),
             tiles: shareScreenTiles,
           ),
@@ -1040,11 +1063,11 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
             !disabledSettings &&
             !outgoingOnly &&
             !hideSecuritySettings)
-          SettingsSection(
+          SrSettingsSection(
             title: Text(translate("Enhancements")),
             tiles: enhancementsTiles,
           ),
-        SettingsSection(
+        SrSettingsSection(
           title: Text(translate("About")),
           tiles: [
             SettingsTile(
@@ -1053,7 +1076,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 },
                 title: Text(translate("Version: ") + version),
                 value: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
+                  padding: EdgeInsets.zero,
                   child: Text('superroute.ca',
                       style: TextStyle(
                         decoration: TextDecoration.underline,
@@ -1063,7 +1086,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
             SettingsTile(
                 title: Text(translate("Build Date")),
                 value: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
+                  padding: EdgeInsets.zero,
                   child: Text(_buildDate),
                 ),
                 leading: Icon(Icons.query_builder)),
@@ -1072,7 +1095,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                   onPressed: (context) => onCopyFingerprint(_fingerprint),
                   title: Text(translate("Fingerprint")),
                   value: Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8),
+                    padding: EdgeInsets.zero,
                     child: Text(_fingerprint),
                   ),
                   leading: Icon(Icons.fingerprint)),
@@ -1080,7 +1103,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 onPressed: (context) => onCopyId(_myId),
                 title: Text(translate("ID")),
                 value: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
+                  padding: EdgeInsets.zero,
                   child: Text(_myId),
                 ),
                 leading: Icon(Icons.perm_identity)),
@@ -1109,13 +1132,13 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
   }
 
   defaultDisplaySection() {
-    return SettingsSection(
+    return SrSettingsSection(
       title: Text(translate("Display Settings")),
       tiles: [
         SettingsTile(
             title: Text(translate('Display Settings')),
             leading: Icon(Icons.desktop_windows_outlined),
-            trailing: Icon(Icons.arrow_forward_ios),
+            trailing: Icon(Icons.chevron_right_rounded),
             onPressed: (context) {
               Navigator.push(context, MaterialPageRoute(builder: (context) {
                 return _DisplayPage();
@@ -1263,15 +1286,15 @@ class __DisplayPageState extends State<_DisplayPage> {
     ];
     RxBool showCustomImageQuality = false.obs;
     return Scaffold(
-      appBar: AppBar(
+      backgroundColor: srPageColor(context),
+      appBar: srAppBar(
         leading: IconButton(
             onPressed: () => Navigator.pop(context),
-            icon: Icon(Icons.arrow_back_ios)),
+            icon: Icon(Icons.arrow_back_rounded)),
         title: Text(translate('Display Settings')),
-        centerTitle: true,
       ),
-      body: SettingsList(sections: [
-        SettingsSection(
+      body: SrSettingsList(sections: [
+        SrSettingsSection(
           tiles: [
             _getPopupDialogRadioEntry(
               title: 'Default View Style',
@@ -1328,7 +1351,7 @@ class __DisplayPageState extends State<_DisplayPage> {
             ),
           ],
         ),
-        SettingsSection(
+        SrSettingsSection(
           title: Text(translate('Other Default Options')),
           tiles:
               otherDefaultSettings().map((e) => otherRow(e.$1, e.$2)).toList(),
@@ -1370,9 +1393,9 @@ class __ManageTrustedDevicesState extends State<_ManageTrustedDevices> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      backgroundColor: srPageColor(context),
+      appBar: srAppBar(
         title: Text(translate('Manage trusted devices')),
-        centerTitle: true,
         actions: [
           Obx(() => IconButton(
               icon: Icon(Icons.delete, color: Colors.white),
@@ -1466,7 +1489,7 @@ SettingsTile _getPopupDialogRadioEntry({
     title: Text(translate(title)),
     onPressed: asyncSetter == null ? null : (context) => showDialog(),
     value: Padding(
-      padding: EdgeInsets.symmetric(vertical: 8),
+      padding: EdgeInsets.zero,
       child: Obx(() => Text(translate(valueText.value))),
     ),
   );
