@@ -109,7 +109,9 @@ class _PortForwardPageState extends State<PortForwardPage>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SrPageTitle(widget.isRDP ? 'RDP' : translate('TCP tunneling')),
-              buildPrompt(context).paddingSymmetric(horizontal: 24),
+              Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: buildPrompt(context)),
               Flexible(
                 child: Container(
                   margin: const EdgeInsets.fromLTRB(24, 0, 24, 20),
