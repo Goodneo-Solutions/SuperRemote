@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 
 String _resolveApiServer({required String api, required String custom}) {
@@ -63,7 +64,7 @@ class ApiServerWarning extends StatelessWidget {
           alignment: AlignmentDirectional.centerStart,
           child: Text(
             controller.text.trim().isEmpty ? emptyMessage : message,
-            style: TextStyle(color: Colors.orange.shade700),
+            style: TextStyle(color: SrColors.orange),
           ),
         );
       },

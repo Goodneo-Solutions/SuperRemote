@@ -2,12 +2,12 @@ import 'package:auto_size_text/auto_size_text.dart';
 import 'package:debounce_throttle/debounce_throttle.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../consts.dart';
-import '../../desktop/widgets/tabbar_widget.dart';
 import '../../models/chat_model.dart';
 import '../../models/model.dart';
 import 'chat_page.dart';
@@ -66,16 +66,22 @@ class DraggableChatWindow extends StatelessWidget {
                 ),
                 body: ChatPage(chatModel: chatModel),
               );
+              // SuperRemote: a floating card (sr_style.dart): rounded, its thin border and shadow.
               return Container(
-                  decoration:
-                      BoxDecoration(border: Border.all(color: MyTheme.border)),
-                  child: child);
+                  decoration: srCardDecoration(context, radius: 14).copyWith(
+                      boxShadow: [
+                        BoxShadow(
+                            color: Colors.black.withOpacity(0.22),
+                            blurRadius: 18,
+                            offset: const Offset(0, 6))
+                      ]),
+                  child: ClipRRect(
+                      borderRadius: BorderRadius.circular(13), child: child));
             });
   }
 
   Widget _buildMobileAppBar(BuildContext context) {
-    return Container(
-      color: Theme.of(context).colorScheme.primary,
+    return SrBrandBar(
       height: 50,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -86,9 +92,8 @@ class DraggableChatWindow extends StatelessWidget {
                 translate("Chat"),
                 style: const TextStyle(
                     color: Colors.white,
-                    fontFamily: 'WorkSans',
-                    fontWeight: FontWeight.bold,
-                    fontSize: 20),
+                    fontWeight: FontWeight.w700,
+                    fontSize: 18),
               )),
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -118,34 +123,43 @@ class DraggableChatWindow extends StatelessWidget {
   }
 
   Widget _buildDesktopAppBar(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-          border: Border(
-              bottom: BorderSide(
-                  color: Theme.of(context).hintColor.withOpacity(0.4)))),
+    // SuperRemote: the chat's header is a brand bar, as the home's rail.
+    return SrBrandBar(
       height: 38,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               child: Obx(() => Opacity(
-                  opacity: chatModel.isWindowFocus.value ? 1.0 : 0.4,
+                  opacity: chatModel.isWindowFocus.value ? 1.0 : 0.6,
                   child: Row(children: [
-                    Icon(Icons.chat_bubble_outline,
-                        size: 20, color: Theme.of(context).colorScheme.primary),
-                    SizedBox(width: 6),
-                    Text(translate("Chat"))
+                    const Icon(Icons.chat_bubble_outline_rounded,
+                        size: 18, color: Colors.white),
+                    const SizedBox(width: 8),
+                    Text(translate("Chat"),
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600))
                   ])))),
           Padding(
-              padding: EdgeInsets.all(2),
-              child: ActionIcon(
-                message: 'Close',
-                icon: IconFont.close,
+            padding: const EdgeInsets.only(right: 4),
+            child: Tooltip(
+              message: translate('Close'),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                hoverColor: Colors.white.withOpacity(0.18),
                 onTap: chatModel.hideChatWindowOverlay,
-                isClose: true,
-                boxSize: 32,
-              ))
+                child: const SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: Icon(Icons.close_rounded,
+                      size: 18, color: Colors.white),
+                ),
+              ),
+            ),
+          )
         ],
       ),
     );
@@ -204,9 +218,10 @@ class DraggableMobileActions extends StatelessWidget {
                   shadowColor: Colors.transparent,
                   child: Container(
                     decoration: BoxDecoration(
-                        color: MyTheme.accent.withOpacity(0.4),
+                        color: const Color(0xD90F1830),
+                        border: Border.all(color: const Color(0x2EFFFFFF)),
                         borderRadius:
-                            BorderRadius.all(Radius.circular(15 * scale))),
+                            BorderRadius.all(Radius.circular(16 * scale))),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
@@ -543,11 +558,12 @@ class IOSDraggableState extends State<IOSDraggable> {
               _chatModel?.setChatWindowPosition(position.pos);
             },
             child: Material(
+              color: Colors.transparent,
               child: Container(
                 width: _width,
                 height: _height,
-                decoration:
-                    BoxDecoration(border: Border.all(color: MyTheme.border)),
+                decoration: srCardDecoration(context, radius: 14),
+                clipBehavior: Clip.antiAlias,
                 child: widget.builder(context),
               ),
             ),
@@ -568,14 +584,17 @@ class QualityMonitor extends StatelessWidget {
         Expanded(
             flex: 8,
             child: AutoSizeText(info,
-                style: TextStyle(color: Color.fromARGB(255, 210, 210, 210)),
+                style: const TextStyle(color: Color(0xFFB9C6E4), fontSize: 12),
                 textAlign: TextAlign.right,
                 maxLines: 1)),
         Spacer(flex: 1),
         Expanded(
             flex: 8,
             child: AutoSizeText(value ?? '',
-                style: TextStyle(color: rightColor ?? Colors.white),
+                style: TextStyle(
+                    color: rightColor ?? Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600),
                 maxLines: 1)),
       ],
     );
@@ -588,9 +607,15 @@ class QualityMonitor extends StatelessWidget {
           builder: (context, qualityMonitorModel, child) => qualityMonitorModel
                   .show
               ? Container(
-                  constraints: BoxConstraints(maxWidth: 200),
-                  padding: const EdgeInsets.all(8),
-                  color: MyTheme.canvasColor.withAlpha(150),
+                  constraints: BoxConstraints(maxWidth: 210),
+                  margin: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+                  // SuperRemote: an on-screen card in the session rail's navy.
+                  decoration: BoxDecoration(
+                    color: const Color(0xD90F1830),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0x2EFFFFFF)),
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -600,7 +625,7 @@ class QualityMonitor extends StatelessWidget {
                       _row(
                           "Delay",
                           "${qualityMonitorModel.data.delay == null ? '-' : (qualityMonitorModel.data.fps ?? "").replaceAll(' ', '').replaceAll('0', '').isEmpty ? 0 : qualityMonitorModel.data.delay}ms",
-                          rightColor: Colors.green),
+                          rightColor: const Color(0xFF7CF0B5)),
                       _row("Target Bitrate",
                           "${qualityMonitorModel.data.targetBitrate ?? '-'}kb"),
                       _row(

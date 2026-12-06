@@ -130,8 +130,25 @@ our changes (a monthly merge of upstream releases, reviewed).
   still needs (permissions). Connecting by ID is a page of its own, for machines without an account and RustDesk
   devices. An install that only receives sessions keeps the one-pane window.
 - **Colours.** #3B8CFE → #1A55C6 → #0A2F8A, orange #FD7E14 for what needs attention, light and dark.
-- **Still RustDesk's** (to redesign next): the page for connecting by ID and its peer lists, the settings, the
-  session window and its toolbar, the dialogs, and the whole mobile interface.
+- **One look, in one place** (redesigned 2026-12-06, branch `ui-redesign`). Every screen takes its colours, cards,
+  titles and small widgets from `flutter/lib/common/sr_style.dart` (the home's look; the mobile pieces built on it in
+  `flutter/lib/mobile/widgets/sr_mobile.dart`):
+  - connecting by ID: a titled page, one card with the network (SuperRemote | RustDesk as a segmented choice, the
+    RustDesk notice in orange), the ID and Connect; the peer lists as a segmented bar with machine-style cards;
+  - the settings: the sections in a brand-gradient column, each page titled, cards with switches on the right; About
+    with the app's icon and version and RustDesk's notice and licence kept; the WebRTC switch is named sQRTC
+    peer-to-peer, with the ICE servers (`ice-servers`) under it while it is on;
+  - the session windows: tabs as rounded pills, the session menu as a rail in the home's gradient, menus as
+    rounded rows; file transfer as two card panes and a transfer list; the terminal in a dark panel; port
+    forwarding as a titled page with the rules on a card; the connection manager on the controlled side as cards
+    with permission chips;
+  - the dialogs: one style — a bold title (with its icon on the tint where it has one), filled and framed buttons
+    on the desktop and on phones, the brand colours for information, warning, error and success;
+  - the mobile interface: a brand app bar and bottom bar, machines and connecting by ID as on the desktop, the
+    settings as cards, the share-screen page as the desktop's This machine, the session bars floating and dark;
+  - the installer as a card with the app's icon. No RustDesk logo is drawn anywhere.
+  Not seen on a screen yet: the session rail and its menus (they need a connected session), every mobile page
+  except the home (mobile was only run as the macOS build in a narrow window).
 
 ### 3.4 A mapped drive (SRM24, built 2026-12-05)
 

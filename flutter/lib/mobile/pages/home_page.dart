@@ -4,6 +4,8 @@ import 'package:flutter_hbb/mobile/pages/settings_page.dart';
 import 'package:flutter_hbb/web/settings_page.dart';
 import 'package:get/get.dart';
 import '../../common.dart';
+import '../../common/sr_style.dart';
+import '../widgets/sr_mobile.dart';
 import '../../common/widgets/chat_page.dart';
 import '../../models/platform_model.dart';
 import '../../models/state_model.dart';
@@ -77,36 +79,69 @@ class HomePageState extends State<HomePage> {
         },
         child: Scaffold(
           // backgroundColor: MyTheme.grayBg,
-          appBar: AppBar(
-            centerTitle: true,
+          // SuperRemote: the brand bar on top, the navigation as on the desktop's rail —
+          // the chosen page in the brand blue on a light tint.
+          appBar: srAppBar(
             title: appTitle(),
             actions: _pages.elementAt(_selectedIndex).appBarActions,
           ),
-          bottomNavigationBar: BottomNavigationBar(
-            key: navigationBarKey,
-            items: _pages
-                .map((page) =>
-                    BottomNavigationBarItem(icon: page.icon, label: page.title))
-                .toList(),
-            currentIndex: _selectedIndex,
-            type: BottomNavigationBarType.fixed,
-            selectedItemColor: MyTheme.accent, //
-            unselectedItemColor: MyTheme.darkGray,
-            onTap: (index) => setState(() {
-              // close chat overlay when go chat page
-              if (_selectedIndex != index) {
-                _selectedIndex = index;
-                if (isChatPageCurrentTab) {
-                  gFFI.chatModel.hideChatIconOverlay();
-                  gFFI.chatModel.hideChatWindowOverlay();
-                  gFFI.chatModel.mobileClearClientUnread(
-                      gFFI.chatModel.currentKey.connId);
-                }
-              }
-            }),
+          bottomNavigationBar: Container(
+            decoration: BoxDecoration(
+              color: srCardColor(context),
+              border: Border(top: BorderSide(color: srLineColor(context))),
+            ),
+            child: SafeArea(
+              top: false,
+              child: BottomNavigationBar(
+                key: navigationBarKey,
+                items: _pages
+                    .asMap()
+                    .entries
+                    .map((e) => BottomNavigationBarItem(
+                        icon: _navIcon(e.value.icon, false),
+                        activeIcon: _navIcon(e.value.icon, true),
+                        label: e.value.title))
+                    .toList(),
+                currentIndex: _selectedIndex,
+                type: BottomNavigationBarType.fixed,
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                selectedFontSize: 11.5,
+                unselectedFontSize: 11.5,
+                selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w600),
+                selectedItemColor: srAccent(context),
+                unselectedItemColor: srMuted(context),
+                onTap: (index) => setState(() {
+                  // close chat overlay when go chat page
+                  if (_selectedIndex != index) {
+                    _selectedIndex = index;
+                    if (isChatPageCurrentTab) {
+                      gFFI.chatModel.hideChatIconOverlay();
+                      gFFI.chatModel.hideChatWindowOverlay();
+                      gFFI.chatModel.mobileClearClientUnread(
+                          gFFI.chatModel.currentKey.connId);
+                    }
+                  }
+                }),
+              ),
+            ),
           ),
           body: _pages.elementAt(_selectedIndex),
         ));
+  }
+
+  /// A page's icon in the navigation; the chosen one on a rounded tint.
+  Widget _navIcon(Widget icon, bool selected) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 150),
+      margin: const EdgeInsets.only(bottom: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      decoration: BoxDecoration(
+        color: selected ? srTint(context) : Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: icon,
+    );
   }
 
   Widget appTitle() {
@@ -144,7 +179,7 @@ class HomePageState extends State<HomePage> {
                       height: 10,
                       decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: Color.fromARGB(255, 133, 246, 199)),
+                          color: SrColors.online),
                     ).marginSymmetric(horizontal: 2),
                 ],
               ),
@@ -166,9 +201,7 @@ class WebHomePage extends StatelessWidget {
     stateGlobal.isInMainPage = true;
     handleUnilink(context);
     return Scaffold(
-      // backgroundColor: MyTheme.grayBg,
-      appBar: AppBar(
-        centerTitle: true,
+      appBar: srAppBar(
         title: Text("${bind.mainGetAppNameSync()} (Preview)"),
         actions: connectionPage.appBarActions,
       ),

@@ -12,24 +12,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/superroute.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
-
-class SrColors {
-  static const Color light = Color(0xFF3B8CFE);
-  static const Color primary = Color(0xFF1A55C6);
-  static const Color deep = Color(0xFF0A2F8A);
-  static const Color orange = Color(0xFFFD7E14);
-  static const Color online = Color(0xFF22B573);
-
-  static const LinearGradient brand = LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: [light, primary, deep],
-  );
-}
 
 enum SrSection { machines, connect, device }
 
@@ -211,42 +198,13 @@ class _RailItemState extends State<_RailItem> {
   }
 }
 
-Widget _pageTitle(BuildContext context, String title, {List<Widget>? actions}) {
-  return Padding(
-    padding: const EdgeInsets.fromLTRB(28, 22, 24, 14),
-    child: Row(
-      children: [
-        Text(title,
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-        const Spacer(),
-        ...?actions,
-      ],
-    ),
-  );
-}
+Widget _pageTitle(BuildContext context, String title, {List<Widget>? actions}) =>
+    SrPageTitle(title, actions: actions);
 
-BoxDecoration _cardDecoration(BuildContext context, {bool hover = false}) {
-  final dark = Theme.of(context).brightness == Brightness.dark;
-  return BoxDecoration(
-    color: dark ? const Color(0xFF26282E) : Colors.white,
-    borderRadius: BorderRadius.circular(14),
-    border: Border.all(
-        color: hover
-            ? SrColors.light
-            : (dark ? const Color(0xFF34373F) : const Color(0xFFE4E8F0))),
-    boxShadow: [
-      BoxShadow(
-        color: Colors.black.withOpacity(hover ? 0.10 : 0.04),
-        blurRadius: hover ? 14 : 6,
-        offset: const Offset(0, 2),
-      ),
-    ],
-  );
-}
+BoxDecoration _cardDecoration(BuildContext context, {bool hover = false}) =>
+    srCardDecoration(context, hover: hover);
 
-Color _muted(BuildContext context) =>
-    (Theme.of(context).textTheme.bodyMedium?.color ?? Colors.black)
-        .withOpacity(0.55);
+Color _muted(BuildContext context) => srMuted(context);
 
 // --- Machines ---
 
@@ -533,16 +491,7 @@ class _MachinesPageState extends State<_MachinesPage> {
   }
 }
 
-/// 555000111 → 555 000 111, as IDs are read out.
-String _groupId(String id) {
-  if (!RegExp(r'^\d+$').hasMatch(id)) return id;
-  final out = StringBuffer();
-  for (var i = 0; i < id.length; i++) {
-    if (i > 0 && (id.length - i) % 3 == 0) out.write(' ');
-    out.write(id[i]);
-  }
-  return out.toString();
-}
+String _groupId(String id) => srGroupId(id);
 
 typedef _OpenMachine = void Function(
     {TerminalShortcut? shortcut, bool terminal});

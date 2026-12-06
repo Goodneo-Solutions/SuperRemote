@@ -13,6 +13,8 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../common.dart';
+import '../../common/sr_style.dart';
+import '../widgets/sr_mobile.dart';
 import '../../common/widgets/overlay.dart';
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/remote_input.dart';
@@ -207,13 +209,15 @@ class _ViewCameraPageState extends State<ViewCameraPage>
               ? null
               : FloatingActionButton(
                   mini: !keyboardIsVisible,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
                   child: Icon(
                     (keyboardIsVisible || _showGestureHelp)
-                        ? Icons.expand_more
-                        : Icons.expand_less,
+                        ? Icons.expand_more_rounded
+                        : Icons.expand_less_rounded,
                     color: Colors.white,
                   ),
-                  backgroundColor: MyTheme.accent,
+                  backgroundColor: SrColors.primary,
                   onPressed: () {
                     setState(() {
                       if (keyboardIsVisible) {
@@ -295,10 +299,11 @@ class _ViewCameraPageState extends State<ViewCameraPage>
   }
 
   Widget getBottomAppBar() {
+    // SuperRemote: the session's bar floats over the picture as a dark rounded bar.
     return BottomAppBar(
-      elevation: 10,
-      color: MyTheme.accent,
-      child: Row(
+      elevation: 0,
+      color: Colors.transparent,
+      child: srSessionBar(Row(
         mainAxisSize: MainAxisSize.max,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
@@ -306,14 +311,14 @@ class _ViewCameraPageState extends State<ViewCameraPage>
               children: <Widget>[
                     IconButton(
                       color: Colors.white,
-                      icon: Icon(Icons.clear),
+                      icon: Icon(Icons.close_rounded),
                       onPressed: () {
                         clientClose(sessionId, gFFI);
                       },
                     ),
                     IconButton(
                       color: Colors.white,
-                      icon: Icon(Icons.tv),
+                      icon: Icon(Icons.tune_rounded),
                       onPressed: () {
                         setState(() => _showEdit = false);
                         showOptions(context, widget.id, gFFI.dialogManager);
@@ -332,7 +337,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
                                         ? SvgPicture.asset('assets/chat.svg',
                                             colorFilter: ColorFilter.mode(
                                                 Colors.white, BlendMode.srcIn))
-                                        : Icon(Icons.message),
+                                        : Icon(Icons.chat_bubble_outline_rounded),
                                     onPressed: () =>
                                         isAndroid && isSupportVoiceCall
                                             ? showChatOptions(widget.id)
@@ -342,7 +347,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
                   [
                     IconButton(
                       color: Colors.white,
-                      icon: Icon(Icons.more_vert),
+                      icon: Icon(Icons.more_vert_rounded),
                       onPressed: () {
                         setState(() => _showEdit = false);
                         showActions(widget.id);
@@ -351,7 +356,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
                   ]),
           Obx(() => IconButton(
                 color: Colors.white,
-                icon: Icon(Icons.expand_more),
+                icon: Icon(Icons.expand_more_rounded),
                 onPressed: gFFI.ffiModel.waitForFirstImage.isTrue
                     ? null
                     : () {
@@ -359,7 +364,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
                       },
               )),
         ],
-      ),
+      )),
     );
   }
 
@@ -520,7 +525,7 @@ class _ViewCameraPageState extends State<ViewCameraPage>
       VoiceCallStatus.connected
     ].contains(gFFI.chatModel.voiceCallStatus.value);
     final menus = [
-      makeTextMenu('Text chat', Icon(Icons.message, color: MyTheme.accent),
+      makeTextMenu('Text chat', Icon(Icons.chat_bubble_outline_rounded, color: SrColors.primary),
           () => onPressedTextChat(widget.id)),
       isInVoice
           ? makeTextMenu(
@@ -528,15 +533,15 @@ class _ViewCameraPageState extends State<ViewCameraPage>
               SvgPicture.asset(
                 'assets/call_wait.svg',
                 colorFilter:
-                    ColorFilter.mode(Colors.redAccent, BlendMode.srcIn),
+                    ColorFilter.mode(SrColors.danger, BlendMode.srcIn),
               ),
               onPressEndVoiceCall,
-              labelStyle: TextStyle(color: Colors.redAccent))
+              labelStyle: TextStyle(color: SrColors.danger))
           : makeTextMenu(
               'Voice call',
               SvgPicture.asset(
                 'assets/call_wait.svg',
-                colorFilter: ColorFilter.mode(MyTheme.accent, BlendMode.srcIn),
+                colorFilter: ColorFilter.mode(SrColors.primary, BlendMode.srcIn),
               ),
               onPressVoiceCall),
     ];
@@ -591,11 +596,6 @@ void showOptions(
     final isDarkTheme = MyTheme.currentThemeMode() == ThemeMode.dark;
     final numColorSelected = Colors.white;
     final numColorUnselected = isDarkTheme ? Colors.grey : Colors.black87;
-    // We can't use `Theme.of(context).primaryColor` here, the color is:
-    // - light theme: 0xff2196f3 (MyTheme.accent)
-    // - dark theme: 0xff212121 (the canvas color?)
-    final numBgSelected =
-        Theme.of(context).colorScheme.primary.withOpacity(0.6);
     for (var i = 0; i < pi.displays.length; ++i) {
       children.add(InkWell(
           onTap: () {
@@ -607,9 +607,12 @@ void showOptions(
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                  border: Border.all(color: Theme.of(context).hintColor),
-                  borderRadius: BorderRadius.circular(2),
-                  color: i == cur ? numBgSelected : null),
+                  border: Border.all(
+                      color: i == cur
+                          ? SrColors.primary
+                          : Theme.of(context).hintColor.withOpacity(0.4)),
+                  borderRadius: BorderRadius.circular(9),
+                  color: i == cur ? SrColors.primary : null),
               child: Center(
                   child: Text((i + 1).toString(),
                       style: TextStyle(
@@ -626,7 +629,7 @@ void showOptions(
         )));
   }
   if (displays.isNotEmpty) {
-    displays.add(const Divider(color: MyTheme.border));
+    displays.add(const Divider(color: Color(0x33888888)));
   }
 
   List<TRadioMenu<String>> viewStyleRadios =
@@ -656,7 +659,7 @@ void showOptions(
                     if (v != null) viewStyle.value = v;
                   }
                 : null)),
-      const Divider(color: MyTheme.border),
+      const Divider(color: Color(0x33888888)),
       for (var e in imageQualityRadios)
         Obx(() => getRadio<String>(
             e.child,
@@ -668,7 +671,7 @@ void showOptions(
                     if (v != null) imageQuality.value = v;
                   }
                 : null)),
-      const Divider(color: MyTheme.border),
+      const Divider(color: Color(0x33888888)),
       for (var e in codecRadios)
         Obx(() => getRadio<String>(
             e.child,
@@ -680,7 +683,7 @@ void showOptions(
                     if (v != null) codec.value = v;
                   }
                 : null)),
-      if (codecRadios.isNotEmpty) const Divider(color: MyTheme.border),
+      if (codecRadios.isNotEmpty) const Divider(color: Color(0x33888888)),
     ];
 
     final rxToggleValues = displayToggles.map((e) => e.value.obs).toList();
@@ -705,7 +708,7 @@ void showOptions(
 
     var popupDialogMenus = List<Widget>.empty(growable: true);
     if (popupDialogMenus.isNotEmpty) {
-      popupDialogMenus.add(const Divider(color: MyTheme.border));
+      popupDialogMenus.add(const Divider(color: Color(0x33888888)));
     }
 
     return CustomAlertDialog(

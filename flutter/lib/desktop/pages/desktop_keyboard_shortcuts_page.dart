@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../common.dart';
+import '../../common/sr_style.dart';
 import '../../common/widgets/keyboard_shortcuts/page_body.dart';
 
 class DesktopKeyboardShortcutsPage extends StatefulWidget {
@@ -37,29 +38,72 @@ class _DesktopKeyboardShortcutsPageState
 
   @override
   Widget build(BuildContext context) {
-    final foregroundColor =
-        AppBarTheme.of(context).titleTextStyle?.color ?? Colors.white;
+    // SuperRemote: the brand bar on top, the list in a card, as the settings have it.
     return Scaffold(
-      appBar: AppBar(
-        title: Text(translate('Keyboard shortcuts')),
-        actions: [
-          TextButton.icon(
-            style: TextButton.styleFrom(foregroundColor: foregroundColor),
-            onPressed: () =>
-                _bodyKey.currentState?.resetToDefaultsWithConfirm(),
-            icon: const Icon(Icons.restore),
-            label: Text(translate('Reset to defaults')),
-          ).marginOnly(right: 12),
+      backgroundColor: srPageColor(context),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SrBrandBar(
+            height: 56,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                if (Navigator.canPop(context))
+                  SrIconAction(Icons.arrow_back_rounded,
+                      tooltip: translate('Back'),
+                      color: Colors.white,
+                      size: 36,
+                      onTap: () => Navigator.maybePop(context)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(translate('Keyboard shortcuts'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700)),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    backgroundColor: Colors.white.withOpacity(0.12),
+                    side: BorderSide(color: Colors.white.withOpacity(0.5)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9)),
+                  ),
+                  onPressed: () =>
+                      _bodyKey.currentState?.resetToDefaultsWithConfirm(),
+                  icon: const Icon(Icons.restore_rounded, size: 18),
+                  label: Text(translate('Reset to defaults')),
+                ).marginOnly(right: 6),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 820),
+                margin: const EdgeInsets.fromLTRB(28, 20, 28, 20),
+                decoration: srCardDecoration(context),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: KeyboardShortcutsPageBody(
+                    key: _bodyKey,
+                    compact: true,
+                    // Desktop's General settings tab already exposes the Enable +
+                    // Pass-through checkboxes (it's the only entry point to this page),
+                    // so we hide the duplicates here. Mobile shells keep the default
+                    // (true) because their entry tile doesn't carry the toggles.
+                    showMasterToggles: false,
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
-      ),
-      body: KeyboardShortcutsPageBody(
-        key: _bodyKey,
-        compact: true,
-        // Desktop's General settings tab already exposes the Enable +
-        // Pass-through checkboxes (it's the only entry point to this page),
-        // so we hide the duplicates here. Mobile shells keep the default
-        // (true) because their entry tile doesn't carry the toggles.
-        showMasterToggles: false,
       ),
     );
   }

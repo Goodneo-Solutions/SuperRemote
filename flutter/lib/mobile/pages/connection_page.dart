@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 
 import '../../common.dart';
+import '../../common/sr_style.dart';
 import '../../common/widgets/peer_tab_page.dart';
 import '../../common/widgets/autocomplete.dart';
 import '../../consts.dart';
@@ -24,7 +25,7 @@ class ConnectionPage extends StatefulWidget implements PageShape {
   ConnectionPage({Key? key, required this.appBarActions}) : super(key: key);
 
   @override
-  final icon = const Icon(Icons.connected_tv);
+  final icon = const Icon(Icons.dialpad_rounded);
 
   @override
   final title = translate("Connection");
@@ -87,15 +88,20 @@ class _ConnectionPageState extends State<ConnectionPage> {
             delegate: SliverChildListDelegate([
           if (!bind.isCustomClient() && !isIOS)
             Obx(() => _buildUpdateUI(stateGlobal.updateUrl.value)),
-          const NetworkChoice().marginOnly(left: 4, top: 6, bottom: 2),
           _buildRemoteIDTextField(),
+          // The lists of peers under their own heading, as on the desktop's page.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 14, 6, 2),
+            child: Text(translate('Recent and saved devices'),
+                style: srSectionStyle),
+          ),
         ])),
         SliverFillRemaining(
           hasScrollBody: true,
           child: PeerTabPage(),
         )
       ],
-    ).marginOnly(top: 2, left: 10, right: 10);
+    ).marginOnly(top: 2, left: 12, right: 12);
   }
 
   /// Callback for the connect button.
@@ -140,7 +146,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
             child: Container(
                 alignment: AlignmentDirectional.center,
                 width: double.infinity,
-                color: Colors.pinkAccent,
+                color: SrColors.orange,
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(translate('Download new version'),
                     style: const TextStyle(
@@ -150,20 +156,32 @@ class _ConnectionPageState extends State<ConnectionPage> {
   /// UI for the remote ID TextField.
   /// Search for a peer and connect to it if the id exists.
   Widget _buildRemoteIDTextField() {
-    final w = SizedBox(
-      height: 84,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
-        child: Ink(
-          decoration: BoxDecoration(
-            color: Theme.of(context).cardColor,
-            borderRadius: BorderRadius.all(Radius.circular(13)),
+    // SuperRemote: a card as on the desktop — where to look (SuperRemote | RustDesk), the ID
+    // in large figures, and the Connect button under it.
+    final w = Container(
+      margin: const EdgeInsets.fromLTRB(2, 12, 2, 4),
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+      decoration: srCardDecoration(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const SrIconBadge(Icons.dialpad_rounded, size: 30),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(translate('Connect by ID'), style: srSectionStyle),
+              ),
+            ],
           ),
-          child: Row(
+          const SizedBox(height: 12),
+          const NetworkChoice(),
+          const SizedBox(height: 6),
+          Row(
             children: <Widget>[
               Expanded(
                 child: Container(
-                  padding: const EdgeInsets.only(left: 16, right: 16),
+                  padding: const EdgeInsets.only(left: 2, right: 4),
                   child: RawAutocomplete<Peer>(
                     optionsBuilder: (TextEditingValue textEditingValue) {
                       if (textEditingValue.text == '') {
@@ -232,26 +250,26 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         onChanged: (String text) {
                           _idController.id = text;
                         },
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: 'WorkSans',
-                          fontWeight: FontWeight.bold,
+                          fontWeight: FontWeight.w700,
                           fontSize: 30,
-                          color: MyTheme.idColor,
+                          letterSpacing: 1,
+                          color: srAccent(context),
                         ),
                         decoration: InputDecoration(
                           labelText: translate('Remote ID'),
                           // hintText: 'Enter your remote ID',
                           border: InputBorder.none,
-                          helperStyle: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
-                            color: MyTheme.darkGray,
-                          ),
-                          labelStyle: const TextStyle(
+                          helperStyle: TextStyle(
                             fontWeight: FontWeight.w600,
-                            fontSize: 16,
-                            letterSpacing: 0.2,
-                            color: MyTheme.darkGray,
+                            fontSize: 14,
+                            color: srMuted(context),
+                          ),
+                          labelStyle: TextStyle(
+                            fontWeight: FontWeight.w500,
+                            fontSize: 14,
+                            color: srMuted(context),
                           ),
                         ),
                         inputFormatters: [IDTextInputFormatter()],
@@ -285,14 +303,14 @@ class _ConnectionPageState extends State<ConnectionPage> {
                               decoration: BoxDecoration(
                                 boxShadow: [
                                   BoxShadow(
-                                    color: Colors.black.withOpacity(0.3),
-                                    blurRadius: 5,
+                                    color: Colors.black.withOpacity(0.12),
+                                    blurRadius: 12,
                                     spreadRadius: 1,
                                   ),
                                 ],
                               ),
                               child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(5),
+                                  borderRadius: BorderRadius.circular(12),
                                   child: Material(
                                       elevation: 4,
                                       child: ConstrainedBox(
@@ -334,20 +352,22 @@ class _ConnectionPageState extends State<ConnectionPage> {
                             _idController.clear();
                           });
                         },
-                        icon: Icon(Icons.clear, color: MyTheme.darkGray)),
+                        icon: Icon(Icons.close_rounded,
+                            color: srMuted(context))),
                   )),
-              SizedBox(
-                width: 60,
-                height: 60,
-                child: IconButton(
-                  icon: const Icon(Icons.arrow_forward,
-                      color: MyTheme.darkGray, size: 45),
-                  onPressed: onConnect,
-                ),
-              ),
             ],
           ),
-        ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            style: srPrimaryButtonStyle(
+                padding: const EdgeInsets.symmetric(vertical: 14)),
+            onPressed: onConnect,
+            icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+            label: Text(translate('Connect'),
+                style: const TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w600)),
+          ),
+        ],
       ),
     );
     final child = Column(children: [

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../common.dart';
+import 'sr_style.dart';
 import '../models/platform_model.dart';
 
 const String _kLocalConnectNetwork = 'connect-network';
@@ -41,53 +42,31 @@ class ConnectNetwork {
   }
 }
 
-/// The two networks to choose from, with what the choice means.
+/// The two networks to choose from, with what the choice means: one segmented bar as every
+/// choice of a few options is drawn (sr_style.dart), the RustDesk case as a notice under it.
 class NetworkChoice extends StatelessWidget {
   const NetworkChoice({Key? key}) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
     ConnectNetwork.load();
-    Widget option(String network, String label) {
-      final selected = ConnectNetwork.value.value == network;
-      return InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: () => ConnectNetwork.set(network),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: selected ? MyTheme.accent : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-                color: selected ? MyTheme.accent : Theme.of(context).dividerColor),
-          ),
-          child: Text(label,
-              style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                  color: selected ? Colors.white : null)),
-        ),
-      );
-    }
-
     return Obx(() => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                option(kNetworkSuperRemote, 'SuperRemote'),
-                const SizedBox(width: 8),
-                option(kNetworkRustDesk, 'RustDesk'),
+            SrSegmented<String>(
+              options: const [
+                (kNetworkSuperRemote, 'SuperRemote'),
+                (kNetworkRustDesk, 'RustDesk'),
               ],
+              value: ConnectNetwork.value.value,
+              onChanged: (network) => ConnectNetwork.set(network),
             ),
             if (ConnectNetwork.value.value == kNetworkRustDesk)
               Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(translate('rustdesk_network_tip'),
-                    style: const TextStyle(
-                        fontSize: 12, color: MyTheme.attention)),
+                padding: const EdgeInsets.only(top: 8),
+                child: SrNotice(translate('rustdesk_network_tip'),
+                    icon: Icons.lock_open_rounded),
               ),
           ],
         ));

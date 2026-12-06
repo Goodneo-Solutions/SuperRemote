@@ -100,7 +100,7 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
                 offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
                 child: ActionIcon(
                   message: 'Settings',
-                  icon: IconFont.menu,
+                  icon: Icons.settings_rounded,
                   onTap: DesktopTabPage.onAddSetting,
                   isClose: false,
                 ),

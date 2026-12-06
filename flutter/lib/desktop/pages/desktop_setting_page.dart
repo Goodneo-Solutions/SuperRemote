@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/about_info.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -15,6 +16,7 @@ import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/page_body.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_keyboard_shortcuts_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
+import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/mobile/widgets/dialog.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/printer_model.dart';
@@ -29,18 +31,19 @@ import 'package:url_launcher/url_launcher_string.dart';
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
 
-const double _kTabWidth = 200;
-const double _kTabHeight = 42;
-const double _kCardFixedWidth = 540;
-const double _kCardLeftMargin = 15;
+// SuperRemote: the settings in the home's look (docs/DESIGN.md §3.3, common/sr_style.dart): the
+// sections in a column of the brand gradient as the home's rail, each section a page with its
+// title and its cards.
+const double _kTabWidth = 210;
+const double _kTabHeight = 40;
+const double _kCardFixedWidth = 620;
+const double _kCardLeftMargin = 28;
 const double _kContentHMargin = 15;
 const double _kContentHSubMargin = _kContentHMargin + 33;
 const double _kCheckBoxLeftMargin = 10;
 const double _kRadioLeftMargin = 10;
 const double _kListViewBottomMargin = 15;
-const double _kTitleFontSize = 20;
 const double _kContentFontSize = 15;
-const Color _accentColor = MyTheme.accent;
 const String _kSettingPageControllerTag = 'settingPageController';
 const String _kSettingPageTabKeyTag = 'settingPageTabKey';
 
@@ -190,31 +193,31 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
       switch (tab) {
         case SettingsTabKey.general:
           settingTabs.add(_TabInfo(
-              tab, 'General', Icons.settings_outlined, Icons.settings));
+              tab, 'General', Icons.tune_rounded, Icons.tune_rounded));
           break;
         case SettingsTabKey.safety:
           settingTabs.add(_TabInfo(tab, 'Security',
-              Icons.enhanced_encryption_outlined, Icons.enhanced_encryption));
+              Icons.shield_outlined, Icons.shield_rounded));
           break;
         case SettingsTabKey.network:
           settingTabs
-              .add(_TabInfo(tab, 'Network', Icons.link_outlined, Icons.link));
+              .add(_TabInfo(tab, 'Network', Icons.lan_outlined, Icons.lan_rounded));
           break;
         case SettingsTabKey.display:
           settingTabs.add(_TabInfo(tab, 'Display',
-              Icons.desktop_windows_outlined, Icons.desktop_windows));
+              Icons.desktop_windows_outlined, Icons.desktop_windows_rounded));
           break;
         case SettingsTabKey.account:
           settingTabs.add(
-              _TabInfo(tab, 'Account', Icons.person_outline, Icons.person));
+              _TabInfo(tab, 'Account', Icons.account_circle_outlined, Icons.account_circle_rounded));
           break;
         case SettingsTabKey.printer:
           settingTabs
-              .add(_TabInfo(tab, 'Printer', Icons.print_outlined, Icons.print));
+              .add(_TabInfo(tab, 'Printer', Icons.print_outlined, Icons.print_rounded));
           break;
         case SettingsTabKey.about:
           settingTabs
-              .add(_TabInfo(tab, 'About', Icons.info_outline, Icons.info));
+              .add(_TabInfo(tab, 'About', Icons.info_outline_rounded, Icons.info_rounded));
           break;
       }
     }
@@ -277,27 +280,32 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final tabs = _settingTabs();
+    final pages = _children();
     return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.background,
+      backgroundColor: srPageColor(context),
       body: _buildBlock(
         children: <Widget>[
-          SizedBox(
+          Container(
             width: _kTabWidth,
+            decoration: const BoxDecoration(gradient: SrColors.brand),
             child: Column(
               children: [
                 _header(context),
-                Flexible(child: _listView(tabs: _settingTabs())),
+                Flexible(child: _listView(tabs: tabs)),
               ],
             ),
           ),
-          const VerticalDivider(width: 1),
           Expanded(
             child: Container(
-              color: Theme.of(context).scaffoldBackgroundColor,
+              color: srPageColor(context),
               child: PageView(
                 controller: controller,
                 physics: NeverScrollableScrollPhysics(),
-                children: _children(),
+                children: [
+                  for (var i = 0; i < tabs.length; i++)
+                    _page(tabs[i], pages[i]),
+                ],
               ),
             ),
           )
@@ -306,42 +314,66 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     );
   }
 
-  Widget _header(BuildContext context) {
-    final settingsText = Text(
-      translate('Settings'),
-      textAlign: TextAlign.left,
-      style: const TextStyle(
-        color: _accentColor,
-        fontSize: _kTitleFontSize,
-        fontWeight: FontWeight.w400,
-      ),
-    );
-    return Row(
+  /// A section: its title as the home's pages have it, the cards under it.
+  Widget _page(_TabInfo tab, Widget body) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (isWeb)
-          IconButton(
-            onPressed: () {
-              if (Navigator.canPop(context)) {
-                Navigator.pop(context);
-              }
-            },
-            icon: Icon(Icons.arrow_back),
-          ).marginOnly(left: 5),
-        if (isWeb)
-          SizedBox(
-            height: 62,
-            child: Align(
-              alignment: Alignment.center,
-              child: settingsText,
-            ),
-          ).marginOnly(left: 20),
-        if (!isWeb)
-          SizedBox(
-            height: 62,
-            child: settingsText,
-          ).marginOnly(left: 20, top: 10),
-        const Spacer(),
+        SrPageTitle(translate(tab.label),
+            padding: const EdgeInsets.fromLTRB(28, 22, 24, 2)),
+        Expanded(child: body),
       ],
+    );
+  }
+
+  /// Back to where the settings were opened from: the settings close.
+  void _back(BuildContext context) {
+    if (isWeb) {
+      if (Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
+      return;
+    }
+    try {
+      Get.find<DesktopTabController>().closeBy(kTabLabelSettingPage);
+    } catch (e) {
+      debugPrint('close settings: $e');
+    }
+  }
+
+  Widget _header(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 16, 12, 14),
+      child: Row(
+        children: [
+          Tooltip(
+            message: translate('Back'),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => _back(context),
+              child: const SizedBox(
+                width: 34,
+                height: 34,
+                child: Icon(Icons.arrow_back_rounded,
+                    size: 20, color: Colors.white),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              translate('Settings'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -349,6 +381,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     final scrollController = ScrollController();
     return ListView(
       controller: scrollController,
+      padding: const EdgeInsets.only(bottom: 12),
       children: tabs.map((tab) => _listItem(tab: tab)).toList(),
     );
   }
@@ -356,42 +389,83 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   Widget _listItem({required _TabInfo tab}) {
     return Obx(() {
       bool selected = tab.key == selectedTab.value;
-      return SizedBox(
-        width: _kTabWidth,
-        height: _kTabHeight,
-        child: InkWell(
-          onTap: () {
-            if (selectedTab.value != tab.key) {
-              int index = DesktopSettingPage.tabKeys.indexOf(tab.key);
-              if (index == -1) {
-                return;
-              }
-              controller.jumpToPage(index);
+      return _NavItem(
+        icon: selected ? tab.selected : tab.unselected,
+        label: translate(tab.label),
+        selected: selected,
+        onTap: () {
+          if (selectedTab.value != tab.key) {
+            int index = DesktopSettingPage.tabKeys.indexOf(tab.key);
+            if (index == -1) {
+              return;
             }
-            selectedTab.value = tab.key;
-          },
+            controller.jumpToPage(index);
+          }
+          selectedTab.value = tab.key;
+        },
+      );
+    });
+  }
+}
+
+/// A section in the column: white text on the gradient, the chosen one a white pill, as the
+/// home's rail has it.
+class _NavItem extends StatefulWidget {
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _NavItem(
+      {required this.icon,
+      required this.label,
+      required this.selected,
+      required this.onTap});
+
+  @override
+  State<_NavItem> createState() => _NavItemState();
+}
+
+class _NavItemState extends State<_NavItem> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    final fg = selected ? SrColors.primary : Colors.white;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: widget.onTap,
+        onHover: (h) => setState(() => _hover = h),
+        child: Container(
+          height: _kTabHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: selected
+                ? Colors.white
+                : (_hover ? Colors.white.withOpacity(0.14) : null),
+            borderRadius: BorderRadius.circular(12),
+          ),
           child: Row(children: [
-            Container(
-              width: 4,
-              height: _kTabHeight * 0.7,
-              color: selected ? _accentColor : null,
-            ),
-            Icon(
-              selected ? tab.selected : tab.unselected,
-              color: selected ? _accentColor : null,
-              size: 20,
-            ).marginOnly(left: 13, right: 10),
-            Text(
-              translate(tab.label),
-              style: TextStyle(
-                  color: selected ? _accentColor : null,
-                  fontWeight: FontWeight.w400,
-                  fontSize: _kContentFontSize),
+            Icon(widget.icon, color: fg, size: 19),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    color: fg,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    fontSize: 14),
+              ),
             ),
           ]),
         ),
-      );
-    });
+      ),
+    );
   }
 }
 
@@ -475,22 +549,31 @@ class _GeneralState extends State<_General> {
     }
 
     final isOptFixed = isOptionFixed(kCommConfKeyTheme);
+    if (isOptFixed) {
+      return _Card(title: 'Theme', children: [
+        for (final (value, label) in [
+          ('light', 'Light'),
+          ('dark', 'Dark'),
+          ('system', 'Follow System')
+        ])
+          _Radio<String>(context,
+              value: value, groupValue: current, label: label, onChanged: null),
+      ]);
+    }
+    // One bar of three, as a choice among a few is made on the home.
     return _Card(title: 'Theme', children: [
-      _Radio<String>(context,
-          value: 'light',
-          groupValue: current,
-          label: 'Light',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio<String>(context,
-          value: 'dark',
-          groupValue: current,
-          label: 'Dark',
-          onChanged: isOptFixed ? null : onChanged),
-      _Radio<String>(context,
-          value: 'system',
-          groupValue: current,
-          label: 'Follow System',
-          onChanged: isOptFixed ? null : onChanged),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: SrSegmented<String>(
+          options: [
+            ('light', translate('Light')),
+            ('dark', translate('Dark')),
+            ('system', translate('Follow System')),
+          ],
+          value: current,
+          onChanged: onChanged,
+        ),
+      ).marginOnly(left: 10, top: 2, bottom: 4),
     ]);
   }
 
@@ -924,13 +1007,21 @@ class _GeneralState extends State<_General> {
     final typed = RxString(stored);
     final saved = RxString(stored);
     return [
+      // SuperRemote: this switch is sQRTC — WebRTC under the post-quantum layer; plain WebRTC
+      // is never used toward RustDesk devices and plain WebRTC controllers are refused.
       _OptionCheckBox(
         context,
-        'Enable WebRTC P2P connection',
+        'sQRTC peer-to-peer',
         kOptionEnableWebrtc,
         isServer: false,
         update: (_) => setState(() {}),
       ),
+      Padding(
+        padding: const EdgeInsets.only(left: 10, bottom: 6),
+        child: Text(translate('sqrtc_p2p_tip'),
+            style: TextStyle(fontSize: 12.5, color: srMuted(context))),
+      ),
+      _iceServers(context),
       () {
         final enabled = mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
         final isOptFixed = isOptionFixed(kOptionRelayFallbackDelay);
@@ -987,6 +1078,71 @@ class _GeneralState extends State<_General> {
         );
       }(),
     ];
+  }
+}
+
+
+extension _IceServersField on _GeneralState {
+  /// The STUN / TURN servers sQRTC uses: option `ice-servers`, read by
+  /// WebRTCStream::get_ice_servers (comma-separated `stun:host:port`, `turn://user:pass@host:port`;
+  /// a TURN entry without credentials is ignored). Empty = the built-in servers. Shown only
+  /// while sQRTC is on.
+  Widget _iceServers(BuildContext context) {
+    final enabled = mainGetLocalBoolOptionSync(kOptionEnableWebrtc);
+    final isOptFixed = isOptionFixed(kOptionIceServers);
+    final stored = bind.mainGetOptionSync(key: kOptionIceServers);
+    final controller = TextEditingController(text: stored);
+    final typed = RxString(stored);
+    final saved = RxString(stored);
+    return Offstage(
+      offstage: !enabled,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 10, top: 4, bottom: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(translate('ICE servers'),
+                style: const TextStyle(fontSize: 13.5)),
+            const SizedBox(height: 6),
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  enabled: !isOptFixed,
+                  onChanged: (v) => typed.value = v,
+                  decoration: InputDecoration(
+                    hintText: 'stun:host:3479, turn://user:pass@host:3478',
+                    helperText: translate('ice_servers_tip'),
+                    helperMaxLines: 2,
+                    contentPadding: const EdgeInsets.symmetric(
+                        vertical: 12, horizontal: 12),
+                  ),
+                ).workaroundFreezeLinuxMint(),
+              ),
+              Obx(() => Offstage(
+                    offstage: typed.value.trim() == saved.value.trim(),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 10, bottom: 22),
+                      child: ElevatedButton(
+                        onPressed: isOptFixed
+                            ? null
+                            : () async {
+                                final v = controller.text.trim();
+                                await bind.mainSetOption(
+                                    key: kOptionIceServers, value: v);
+                                if (controller.text != v) controller.text = v;
+                                typed.value = v;
+                                saved.value = v;
+                              },
+                        child: Text(translate('Apply')),
+                      ),
+                    ),
+                  )),
+            ]),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -1061,16 +1217,15 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
         child: InkWell(
           child: Obx(() => Row(
                 children: [
-                  Checkbox(
-                          value: has2fa.value,
-                          onChanged: enabled ? onChanged : null)
-                      .marginOnly(right: 5),
                   Expanded(
                       child: Text(
                     translate('enable-2fa-title'),
                     style:
                         TextStyle(color: disabledTextColor(context, enabled)),
-                  ))
+                  )),
+_SrToggle(
+                          value: has2fa.value,
+                          onChanged: enabled ? onChanged : null)
                 ],
               )),
         ),
@@ -1104,16 +1259,15 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
           child: InkWell(
               child: Obx(() => Row(
                     children: [
-                      Checkbox(
-                              value: hasBot.value,
-                              onChanged: enabled ? onChangedBot : null)
-                          .marginOnly(right: 5),
                       Expanded(
                           child: Text(
                         translate('Telegram bot'),
                         style: TextStyle(
                             color: disabledTextColor(context, enabled)),
-                      ))
+                      )),
+_SrToggle(
+                              value: hasBot.value,
+                              onChanged: enabled ? onChangedBot : null)
                     ],
                   ))),
         ),
@@ -1368,20 +1522,19 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
             child: InkWell(
                 child: Row(
               children: [
-                Checkbox(
+                Expanded(
+                    child: Text(
+                  translate('Numeric one-time password'),
+                  style: TextStyle(
+                      color: disabledTextColor(context, isNumOPTChangable)),
+                )),
+_SrToggle(
                         value: model.allowNumericOneTimePassword,
                         onChanged: isNumOPTChangable
                             ? (bool? v) {
                                 model.switchAllowNumericOneTimePassword();
                               }
                             : null)
-                    .marginOnly(right: 5),
-                Expanded(
-                    child: Text(
-                  translate('Numeric one-time password'),
-                  style: TextStyle(
-                      color: disabledTextColor(context, isNumOPTChangable)),
-                ))
               ],
             )),
             onTap: isNumOPTChangable
@@ -1470,15 +1623,14 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
       child: GestureDetector(
           child: Row(
             children: [
-              Checkbox(
-                      value: value,
-                      onChanged: enabled ? (_) => onChanged(!value) : null)
-                  .marginOnly(right: 5),
               Expanded(
                 child: Text(translate('Enable RDP session sharing'),
                     style:
                         TextStyle(color: disabledTextColor(context, enabled))),
-              )
+              ),
+_SrToggle(
+                      value: value,
+                      onChanged: enabled ? (_) => onChanged(!value) : null)
             ],
           ).marginOnly(left: _kCheckBoxLeftMargin),
           onTap: enabled ? () => onChanged(!value) : null),
@@ -1570,25 +1722,24 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
           message: translate('whitelist_tip'),
           child: Obx(() => Row(
                 children: [
-                  Checkbox(
-                          value: hasWhitelist.value,
-                          onChanged: enabled && !isOptFixed ? onChanged : null)
-                      .marginOnly(right: 5),
-                  Offstage(
-                    offstage: !hasWhitelist.value,
-                    child: MouseRegion(
-                      child: const Icon(Icons.warning_amber_rounded,
-                              color: Color.fromARGB(255, 255, 204, 0))
-                          .marginOnly(right: 5),
-                      cursor: SystemMouseCursors.click,
-                    ),
-                  ),
                   Expanded(
                       child: Text(
                     translate('Use IP Whitelisting'),
                     style:
                         TextStyle(color: disabledTextColor(context, enabled)),
-                  ))
+                  )),
+Offstage(
+                    offstage: !hasWhitelist.value,
+                    child: MouseRegion(
+                      child: const Icon(Icons.warning_amber_rounded,
+                              color: SrColors.orange)
+                          .marginOnly(right: 5),
+                      cursor: SystemMouseCursors.click,
+                    ),
+                  ),
+_SrToggle(
+                          value: hasWhitelist.value,
+                          onChanged: enabled && !isOptFixed ? onChanged : null)
                 ],
               )),
         ),
@@ -1620,24 +1771,23 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
         message: translate('id_whitelist_tip'),
         child: Obx(() => Row(
               children: [
-                Checkbox(
-                        value: hasIdWhitelist.value,
-                        onChanged: enabled && !isOptFixed ? onChanged : null)
-                    .marginOnly(right: 5),
-                Offstage(
-                  offstage: !hasIdWhitelist.value,
-                  child: MouseRegion(
-                    child: const Icon(Icons.warning_amber_rounded,
-                            color: Color.fromARGB(255, 255, 204, 0))
-                        .marginOnly(right: 5),
-                    cursor: SystemMouseCursors.click,
-                  ),
-                ),
                 Expanded(
                     child: Text(
                   translate('Use ID whitelisting'),
                   style: TextStyle(color: disabledTextColor(context, enabled)),
-                ))
+                )),
+Offstage(
+                  offstage: !hasIdWhitelist.value,
+                  child: MouseRegion(
+                    child: const Icon(Icons.warning_amber_rounded,
+                            color: SrColors.orange)
+                        .marginOnly(right: 5),
+                    cursor: SystemMouseCursors.click,
+                  ),
+                ),
+_SrToggle(
+                        value: hasIdWhitelist.value,
+                        onChanged: enabled && !isOptFixed ? onChanged : null)
               ],
             )),
       ),
@@ -1669,12 +1819,6 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
                     enableHideCm ? () => onHideCmChanged(!model.hideCm) : null,
                 child: Row(
                   children: [
-                    Checkbox(
-                            value: model.hideCm,
-                            onChanged: enabled && enableHideCm
-                                ? onHideCmChanged
-                                : null)
-                        .marginOnly(right: 5),
                     Expanded(
                       child: Text(
                         translate('Hide connection management window'),
@@ -1683,6 +1827,11 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
                                 context, enabled && enableHideCm)),
                       ),
                     ),
+_SrToggle(
+                            value: model.hideCm,
+                            onChanged: enabled && enableHideCm
+                                ? onHideCmChanged
+                                : null),
                   ],
                 ),
               ));
@@ -1764,15 +1913,14 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
     return GestureDetector(
       child: Obx(() => Row(
             children: [
-              Checkbox(
-                      value: unlockPin.isNotEmpty,
-                      onChanged: enabled && !isOptFixed ? onChanged : null)
-                  .marginOnly(right: 5),
               Expanded(
                   child: Text(
                 translate('Unlock with PIN'),
                 style: TextStyle(color: disabledTextColor(context, enabled)),
-              ))
+              )),
+_SrToggle(
+                      value: unlockPin.isNotEmpty,
+                      onChanged: enabled && !isOptFixed ? onChanged : null)
             ],
           )),
       onTap: enabled
@@ -1869,11 +2017,14 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
             );
 
       return ListTile(
-        leading: Icon(icon, color: _accentColor),
+        leading: SrIconBadge(icon, size: 30),
         title: titleWidget,
         enabled: !locked,
         onTap: onTap,
-        trailing: trailing,
+        trailing: trailing ??
+            (onTap != null
+                ? Icon(Icons.chevron_right_rounded, color: srMuted(context))
+                : null),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
         ),
@@ -1890,11 +2041,12 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
           title: title,
           showTooltip: true,
           tooltipMessage: tooltipMessage,
-          trailing: Switch(
+          trailing: _SrToggle(
             value: mainGetBoolOptionSync(optionKey),
             onChanged: locked || isOptionFixed(optionKey)
                 ? null
                 : (value) {
+                    if (value == null) return;
                     mainSetBoolOption(optionKey, value);
                     setState(() {});
                   },
@@ -1955,7 +2107,7 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
                               showTooltip: true,
                               tooltipMessage:
                                   '${translate('disable-udp-tip')}\n\n${translate('server-oss-not-support-tip')}',
-                              trailing: Switch(
+                              trailing: _SrToggle(
                                 value: bind.mainGetOptionSync(
                                         key: kOptionDisableUdp) ==
                                     'Y',
@@ -1965,7 +2117,9 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
                                         : (value) async {
                                             await bind.mainSetOption(
                                                 key: kOptionDisableUdp,
-                                                value: value ? 'Y' : 'N');
+                                                value: value == true
+                                                    ? 'Y'
+                                                    : 'N');
                                             setState(() {});
                                           },
                               ),
@@ -2238,13 +2392,12 @@ class _DisplayState extends State<_Display> {
     return GestureDetector(
         child: Row(
           children: [
-            Checkbox(
-                    value: value,
-                    onChanged: isOptFixed ? null : (_) => onChanged(!value))
-                .marginOnly(right: 5),
             Expanded(
               child: Text(translate(label)),
-            )
+            ),
+_SrToggle(
+                    value: value,
+                    onChanged: isOptFixed ? null : (_) => onChanged(!value))
           ],
         ).marginOnly(left: _kCheckBoxLeftMargin),
         onTap: isOptFixed ? null : () => onChanged(!value));
@@ -2387,12 +2540,12 @@ class _CheckboxState extends State<_Checkbox> {
     return GestureDetector(
       child: Row(
         children: [
-          Checkbox(
-            value: value,
-            onChanged: (_) => onChanged(!value),
-          ).marginOnly(right: 5),
           Expanded(
             child: Text(translate(widget.label)),
+          ),
+_SrToggle(
+            value: value,
+            onChanged: (_) => onChanged(!value),
           )
         ],
       ).marginOnly(left: _kCheckBoxLeftMargin),
@@ -2465,7 +2618,7 @@ class __PrinterState extends State<_Printer> {
                   child: Text(failedMsg.value,
                           style: DefaultTextStyle.of(context)
                               .style
-                              .copyWith(color: Colors.red))
+                              .copyWith(color: SrColors.danger))
                       .marginOnly(bottom: 10.0)),
         ),
         _Button('Install {$appName} Printer', () {
@@ -2577,92 +2730,133 @@ class _AboutState extends State<_About> {
       final buildDate = data['buildDate'].toString();
       final fingerprint = data['fingerprint'].toString();
       final myId = data['myId'].toString();
-      const linkStyle = TextStyle(decoration: TextDecoration.underline);
+      final linkStyle = TextStyle(color: srAccent(context));
       final scrollController = ScrollController();
+      Widget row(String label, String value) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 150,
+                  child: Text(label,
+                      style: TextStyle(color: srMuted(context))),
+                ),
+                Expanded(child: SelectionArea(child: Text(value))),
+              ],
+            ),
+          );
+      Widget link(String text, String url) => InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () {
+              launchUrlString(url);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.open_in_new_rounded,
+                      size: 15, color: srAccent(context)),
+                  const SizedBox(width: 6),
+                  Text(text, style: linkStyle),
+                ],
+              ),
+            ),
+          );
       return SingleChildScrollView(
         controller: scrollController,
-        child: _Card(title: translate('About RustDesk'), children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(
-                height: 8.0,
-              ),
-              SelectionArea(
-                  child: Text('${translate('Version')}: $kSuperRemoteVersion')
-                      .marginSymmetric(vertical: 4.0)),
-              SelectionArea(
-                  child: Text('${translate('Based on RustDesk')} $version')
-                      .marginSymmetric(vertical: 4.0)),
-              SelectionArea(
-                  child: Text('${translate('Build Date')}: $buildDate')
-                      .marginSymmetric(vertical: 4.0)),
-              if (!isWeb)
-                SelectionArea(
-                    child: Text('${translate('Fingerprint')}: $fingerprint')
-                        .marginSymmetric(vertical: 4.0)),
-              SelectionArea(
-                  child: Text('${translate('ID')}: $myId')
-                      .marginSymmetric(vertical: 4.0)),
-              InkWell(
-                  onTap: () {
-                    launchUrlString(kSuperRemotePrivacyUrl);
-                  },
-                  child: Text(
-                    translate('Privacy Policy'),
-                    style: linkStyle,
-                  ).marginSymmetric(vertical: 4.0)),
-              InkWell(
-                  onTap: () {
-                    launchUrlString(kSuperRemoteWebsite);
-                  },
-                  child: Text(
-                    '${translate('Website')}: $kSuperRemoteWebsiteLabel',
-                    style: linkStyle,
-                  ).marginSymmetric(vertical: 4.0)),
-              InkWell(
-                  onTap: () {
-                    launchUrlString(kSuperRemoteSourceUrl);
-                  },
-                  child: Text(
-                    translate('Source code'),
-                    style: linkStyle,
-                  ).marginSymmetric(vertical: 4.0)),
-              Container(
-                decoration: BoxDecoration(
-                    color: const Color(0xFF1A55C6),
-                    borderRadius: BorderRadius.circular(8)),
-                padding:
-                    const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
-                child: SelectionArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // The app, its icon and its version.
+            Row(
+              children: [
+                Flexible(
+                  child: Container(
+                    width: _kCardFixedWidth,
+                    margin: const EdgeInsets.only(
+                        left: _kCardLeftMargin, top: 14, right: 24),
+                    padding: const EdgeInsets.all(18),
+                    decoration: srCardDecoration(context),
                     child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Copyright © ${DateTime.now().toString().substring(0, 4)} $kSuperRemoteCopyrightHolder',
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700),
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: loadIcon(60),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('SuperRemote',
+                                  style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w700)),
+                              const SizedBox(height: 3),
+                              SelectionArea(
+                                child: Text(
+                                    '${translate('Version')}: $kSuperRemoteVersion',
+                                    style: TextStyle(color: srMuted(context))),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 6),
-                          // RustDesk's notice and the licence stay, as the licence has it.
-                          Text(
-                            '${translate('Based on RustDesk')} · Copyright © $kRustDeskCopyrightHolder\n$license',
-                            style: const TextStyle(
-                                color: Colors.white, fontSize: 12),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ],
-                )),
-              ).marginSymmetric(vertical: 4.0)
-            ],
-          ).marginOnly(left: _kContentHMargin)
-        ]),
+                  ),
+                ),
+              ],
+            ),
+            _Card(title: 'About', children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  row(translate('Based on RustDesk'), version),
+                  row(translate('Build Date'), buildDate),
+                  if (!isWeb) row(translate('Fingerprint'), fingerprint),
+                  row(translate('ID'), myId),
+                  const SizedBox(height: 6),
+                  Divider(height: 1, color: srLineColor(context)),
+                  const SizedBox(height: 6),
+                  link(translate('Privacy Policy'), kSuperRemotePrivacyUrl),
+                  link('${translate('Website')}: $kSuperRemoteWebsiteLabel',
+                      kSuperRemoteWebsite),
+                  link(translate('Source code'), kSuperRemoteSourceUrl),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                        gradient: SrColors.brandAcross,
+                        borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(
+                        vertical: 18, horizontal: 16),
+                    child: SelectionArea(
+                        child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Copyright © ${DateTime.now().toString().substring(0, 4)} $kSuperRemoteCopyrightHolder',
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 6),
+                        // RustDesk's notice and the licence stay, as the licence has it.
+                        Text(
+                          '${translate('Based on RustDesk')} · Copyright © $kRustDeskCopyrightHolder\n$license',
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 12),
+                        ),
+                      ],
+                    )),
+                  ).marginSymmetric(vertical: 4.0)
+                ],
+              ).marginOnly(left: 10)
+            ]),
+          ],
+        ),
       );
     });
   }
@@ -2677,13 +2871,18 @@ Widget _Card(
     {required String title,
     required List<Widget> children,
     List<Widget>? title_suffix}) {
-  return Row(
-    children: [
-      Flexible(
-        child: SizedBox(
-          width: _kCardFixedWidth,
-          child: Card(
+  return Builder(builder: (context) {
+    return Row(
+      children: [
+        Flexible(
+          child: Container(
+            width: _kCardFixedWidth,
+            margin: const EdgeInsets.only(
+                left: _kCardLeftMargin, top: 14, right: 24),
+            padding: const EdgeInsets.fromLTRB(8, 14, 8, 12),
+            decoration: srCardDecoration(context),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
@@ -2691,22 +2890,48 @@ Widget _Card(
                         child: Text(
                       translate(title),
                       textAlign: TextAlign.start,
-                      style: const TextStyle(
-                        fontSize: _kTitleFontSize,
-                      ),
+                      style: srSectionStyle,
                     )),
                     ...?title_suffix
                   ],
-                ).marginOnly(left: _kContentHMargin, top: 10, bottom: 10),
-                ...children
-                    .map((e) => e.marginOnly(top: 4, right: _kContentHMargin)),
+                ).marginOnly(left: 10, right: 6, bottom: 8),
+                ...children.map((e) => e.marginOnly(top: 3, right: 10)),
               ],
-            ).marginOnly(bottom: 10),
-          ).marginOnly(left: _kCardLeftMargin, top: 15),
+            ),
+          ),
+        ),
+      ],
+    );
+  });
+}
+
+/// A switch at the right end of a row, in the brand blue; it stands where RustDesk's settings
+/// had a check box, with the same value and the same callback.
+class _SrToggle extends StatelessWidget {
+  final bool? value;
+  final ValueChanged<bool?>? onChanged;
+
+  const _SrToggle({required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = srDark(context);
+    return SizedBox(
+      height: 32,
+      child: FittedBox(
+        child: Switch(
+          value: value ?? false,
+          onChanged: onChanged == null ? null : (v) => onChanged!(v),
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          activeColor: Colors.white,
+          activeTrackColor: SrColors.primary,
+          inactiveThumbColor: Colors.white,
+          inactiveTrackColor:
+              dark ? const Color(0xFF4A4F5A) : const Color(0xFFC9D0DD),
         ),
       ),
-    ],
-  );
+    ).marginOnly(left: 8);
+  }
 }
 
 // ignore: non_constant_identifier_names
@@ -2759,10 +2984,6 @@ Widget _OptionCheckBox(
     child: Obx(
       () => Row(
         children: [
-          Checkbox(
-                  value: ref.value,
-                  onChanged: enabled && !isOptFixed ? onChanged : null)
-              .marginOnly(right: 5),
           Offstage(
             offstage: !ref.value || checkedIcon == null,
             child: checkedIcon?.marginOnly(right: 5),
@@ -2784,6 +3005,9 @@ Widget _OptionCheckBox(
             trailing,
             const Spacer(),
           ],
+          _SrToggle(
+              value: ref.value,
+              onChanged: enabled && !isOptFixed ? onChanged : null),
         ],
       ),
     ).marginOnly(left: _kCheckBoxLeftMargin),
@@ -2812,7 +3036,12 @@ Widget _Radio<T>(BuildContext context,
   return GestureDetector(
     child: Row(
       children: [
-        Radio<T>(value: value, groupValue: groupValue, onChanged: onChange2),
+        Radio<T>(
+            value: value,
+            groupValue: groupValue,
+            onChanged: onChange2,
+            activeColor: SrColors.primary,
+            visualDensity: VisualDensity.compact),
         Expanded(
           child: Text(translate(label),
                   overflow: autoNewLine ? null : TextOverflow.ellipsis,
@@ -2970,7 +3199,7 @@ class _WaylandCardState extends State<WaylandCard> {
                 child: Text(_clearShortcutsInhibitorFailedMsg.value,
                         style: DefaultTextStyle.of(context)
                             .style
-                            .copyWith(color: Colors.red))
+                            .copyWith(color: SrColors.danger))
                     .marginOnly(bottom: 10.0)),
       ),
       _Button(
@@ -2989,12 +3218,14 @@ class _WaylandCardState extends State<WaylandCard> {
 // ignore: non_constant_identifier_names
 Widget _Button(String label, Function() onPressed,
     {bool enabled = true, String? tip, ButtonStyle? style}) {
-  var button = ElevatedButton(
+  var button = FilledButton(
     onPressed: enabled ? onPressed : null,
     child: Text(
       translate(label),
-    ).marginSymmetric(horizontal: 15),
-    style: style,
+    ),
+    style: srPrimaryButtonStyle(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12))
+        .merge(style),
   );
   StatefulWidget child;
   if (tip == null) {
@@ -3011,11 +3242,13 @@ Widget _Button(String label, Function() onPressed,
 Widget _SubButton(String label, Function() onPressed, [bool enabled = true]) {
   return Row(
     children: [
-      ElevatedButton(
+      FilledButton(
         onPressed: enabled ? onPressed : null,
+        style: srPrimaryButtonStyle(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12)),
         child: Text(
           translate(label),
-        ).marginSymmetric(horizontal: 15),
+        ),
       ),
     ],
   ).marginOnly(left: _kContentHSubMargin);
@@ -3045,24 +3278,19 @@ Widget _lock(
 ) {
   return Offstage(
       offstage: !locked,
-      child: Row(
-        children: [
-          Flexible(
-            child: SizedBox(
-              width: _kCardFixedWidth,
-              child: Card(
-                child: ElevatedButton(
-                  child: SizedBox(
-                      height: 25,
-                      child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(
-                              Icons.security_sharp,
-                              size: 20,
-                            ),
-                            Text(translate(label)).marginOnly(left: 5),
-                          ]).marginSymmetric(vertical: 2)),
+      child: Builder(builder: (context) {
+        return Row(
+          children: [
+            Flexible(
+              child: Container(
+                width: _kCardFixedWidth,
+                margin: const EdgeInsets.only(
+                    left: _kCardLeftMargin, top: 14, right: 24),
+                child: FilledButton.icon(
+                  style: srPrimaryButtonStyle(
+                      padding: const EdgeInsets.symmetric(vertical: 14)),
+                  icon: const Icon(Icons.lock_open_rounded, size: 18),
+                  label: Text(translate(label)),
                   onPressed: () async {
                     final unlockPin = bind.mainGetUnlockPin();
                     if (unlockPin.isEmpty || isUnlockPinDisabled()) {
@@ -3074,12 +3302,12 @@ Widget _lock(
                       checkUnlockPinDialog(unlockPin, onUnlock);
                     }
                   },
-                ).marginSymmetric(horizontal: 2, vertical: 4),
-              ).marginOnly(left: _kCardLeftMargin),
-            ).marginOnly(top: 10),
-          ),
-        ],
-      ));
+                ),
+              ),
+            ),
+          ],
+        );
+      }));
 }
 
 _LabeledTextField(

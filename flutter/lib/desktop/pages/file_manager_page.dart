@@ -23,6 +23,7 @@ import 'package:flutter_hbb/web/dummy.dart'
 import '../../consts.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
 import '../../common.dart';
+import '../../common/sr_style.dart';
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
 import '../widgets/popup_menu.dart';
@@ -201,12 +202,7 @@ class _FileManagerPageState extends State<FileManagerPage>
 
   Widget generateCard(Widget child) {
     return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.all(
-          Radius.circular(15.0),
-        ),
-      ),
+      decoration: srCardDecoration(context, radius: 12),
       child: child,
     );
   }
@@ -215,11 +211,12 @@ class _FileManagerPageState extends State<FileManagerPage>
   /// watch transfer status
   Widget statusList() {
     Widget getIcon(JobProgress job) {
-      final color = Theme.of(context).tabBarTheme.labelColor;
+      final color = srAccent(context);
       switch (job.type) {
         case JobType.deleteDir:
         case JobType.deleteFile:
-          return Icon(Icons.delete_outline, color: color);
+          return SrIconBadge(Icons.delete_outline,
+              size: 30, color: SrColors.danger);
         default:
           return Transform.rotate(
             angle: isWeb
@@ -229,7 +226,7 @@ class _FileManagerPageState extends State<FileManagerPage>
                 : job.isRemoteToLocal
                     ? pi
                     : 0,
-            child: Icon(Icons.arrow_forward_ios, color: color),
+            child: Icon(Icons.arrow_forward_rounded, color: color, size: 18),
           );
       }
     }
@@ -273,7 +270,7 @@ class _FileManagerPageState extends State<FileManagerPage>
                                 child: Text(status,
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: MyTheme.darkGray,
+                                      color: srMuted(context),
                                     )).marginOnly(top: 6),
                               ),
                               Offstage(
@@ -305,7 +302,7 @@ class _FileManagerPageState extends State<FileManagerPage>
                                                   style: TextStyle(
                                                     fontSize: 12,
                                                     fontWeight: FontWeight.w300,
-                                                    color: MyTheme.darkGray,
+                                                    color: srMuted(context),
                                                   ),
                                                 ),
                                             ],
@@ -314,10 +311,10 @@ class _FileManagerPageState extends State<FileManagerPage>
                                       ),
                                     ),
                                   ),
-                                  barRadius: Radius.circular(15),
+                                  barRadius: Radius.circular(6),
                                   percent: item.percent,
-                                  progressColor: MyTheme.accent,
-                                  backgroundColor: Theme.of(context).hoverColor,
+                                  progressColor: SrColors.primary,
+                                  backgroundColor: srTint(context),
                                   lineHeight: kDesktopFileTransferRowHeight,
                                 ).paddingSymmetric(vertical: 8),
                               ),
@@ -338,8 +335,8 @@ class _FileManagerPageState extends State<FileManagerPage>
                                   "assets/refresh.svg",
                                   colorFilter: svgColor(Colors.white),
                                 ),
-                                color: MyTheme.accent,
-                                hoverColor: MyTheme.accent80,
+                                color: SrColors.primary,
+                                hoverColor: SrColors.deep,
                               ),
                             ),
                             MenuButton(
@@ -352,8 +349,8 @@ class _FileManagerPageState extends State<FileManagerPage>
                                 jobController.jobTable.removeAt(index);
                                 jobController.cancelJob(item.id);
                               },
-                              color: MyTheme.accent,
-                              hoverColor: MyTheme.accent80,
+                              color: SrColors.danger,
+                              hoverColor: SrColors.danger.withOpacity(0.8),
                             ),
                           ],
                         ).marginAll(12),
@@ -370,8 +367,7 @@ class _FileManagerPageState extends State<FileManagerPage>
     return PreferredSize(
       preferredSize: const Size(200, double.infinity),
       child: Container(
-          margin: const EdgeInsets.only(top: 16.0, bottom: 16.0, right: 16.0),
-          padding: const EdgeInsets.all(8.0),
+          margin: const EdgeInsets.fromLTRB(8.0, 14.0, 12.0, 14.0),
           child: Obx(
             () => jobController.jobTable.isEmpty
                 ? generateCard(
@@ -381,17 +377,14 @@ class _FileManagerPageState extends State<FileManagerPage>
                         children: [
                           SvgPicture.asset(
                             "assets/transfer.svg",
-                            colorFilter: svgColor(
-                                Theme.of(context).tabBarTheme.labelColor),
+                            colorFilter: svgColor(srMuted(context)),
                             height: 40,
                           ).paddingOnly(bottom: 10),
                           Text(
                             translate("No transfers in progress"),
                             textAlign: TextAlign.center,
-                            textScaler: TextScaler.linear(1.20),
                             style: TextStyle(
-                                color:
-                                    Theme.of(context).tabBarTheme.labelColor),
+                                fontSize: 14, color: srMuted(context)),
                           ),
                         ],
                       ),
@@ -480,12 +473,14 @@ class _FileManagerViewState extends State<FileManagerView> {
   Widget build(BuildContext context) {
     _handleColumnPorportions();
     return Container(
-      margin: const EdgeInsets.all(16.0),
-      padding: const EdgeInsets.all(8.0),
+      margin: const EdgeInsets.fromLTRB(12.0, 14.0, 4.0, 14.0),
+      padding: const EdgeInsets.fromLTRB(14.0, 12.0, 14.0, 8.0),
+      decoration: srCardDecoration(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           headTools(),
+          const SizedBox(height: 8),
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -561,13 +556,13 @@ class _FileManagerViewState extends State<FileManagerView> {
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Container(
-                          width: 50,
-                          height: 50,
+                          width: 38,
+                          height: 38,
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.all(Radius.circular(8)),
-                            color: MyTheme.accent,
+                            borderRadius: BorderRadius.all(Radius.circular(10)),
+                            gradient: SrColors.brand,
                           ),
-                          padding: EdgeInsets.all(8.0),
+                          padding: EdgeInsets.all(7.0),
                           child: FutureBuilder<String>(
                               future: bind.sessionGetPlatform(
                                   sessionId: _ffi.sessionId,
@@ -577,21 +572,22 @@ class _FileManagerViewState extends State<FileManagerView> {
                                     snapshot.data!.isNotEmpty) {
                                   return getPlatformImage('${snapshot.data}');
                                 } else {
-                                  return CircularProgressIndicator(
-                                    color: Theme.of(context)
-                                        .tabBarTheme
-                                        .labelColor,
+                                  return const CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
                                   );
                                 }
                               })),
-                      Text(isLocal
-                              ? translate("Local Computer")
-                              : translate("Remote Computer"))
-                          .marginOnly(left: 8.0)
+                      Text(
+                              isLocal
+                                  ? translate("Local Computer")
+                                  : translate("Remote Computer"),
+                              style: srSectionStyle)
+                          .marginOnly(left: 10.0)
                     ],
                   ),
-                  preferredSize: Size(double.infinity, 70))
-              .paddingOnly(bottom: 15),
+                  preferredSize: Size(double.infinity, 50))
+              .paddingOnly(bottom: 12),
           // buttons
           Row(
             children: [
@@ -607,11 +603,11 @@ class _FileManagerViewState extends State<FileManagerView> {
                       child: SvgPicture.asset(
                         "assets/arrow.svg",
                         colorFilter:
-                            svgColor(Theme.of(context).tabBarTheme.labelColor),
+                            svgColor(_toolIcon(context)),
                       ),
                     ),
-                    color: Theme.of(context).cardColor,
-                    hoverColor: Theme.of(context).hoverColor,
+                    color: _toolFace(context),
+                    hoverColor: _toolHover(context),
                     onPressed: () {
                       selectedItems.clear();
                       controller.goBack();
@@ -624,11 +620,11 @@ class _FileManagerViewState extends State<FileManagerView> {
                       child: SvgPicture.asset(
                         "assets/arrow.svg",
                         colorFilter:
-                            svgColor(Theme.of(context).tabBarTheme.labelColor),
+                            svgColor(_toolIcon(context)),
                       ),
                     ),
-                    color: Theme.of(context).cardColor,
-                    hoverColor: Theme.of(context).hoverColor,
+                    color: _toolFace(context),
+                    hoverColor: _toolHover(context),
                     onPressed: () {
                       selectedItems.clear();
                       controller.goToParentDirectory();
@@ -641,9 +637,10 @@ class _FileManagerViewState extends State<FileManagerView> {
                   padding: const EdgeInsets.symmetric(horizontal: 3.0),
                   child: Container(
                     decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
+                      color: srPageColor(context),
+                      border: Border.all(color: srLineColor(context)),
                       borderRadius: BorderRadius.all(
-                        Radius.circular(8.0),
+                        Radius.circular(9.0),
                       ),
                     ),
                     child: Padding(
@@ -692,10 +689,10 @@ class _FileManagerViewState extends State<FileManagerView> {
                       child: SvgPicture.asset(
                         "assets/search.svg",
                         colorFilter:
-                            svgColor(Theme.of(context).tabBarTheme.labelColor),
+                            svgColor(_toolIcon(context)),
                       ),
-                      color: Theme.of(context).cardColor,
-                      hoverColor: Theme.of(context).hoverColor,
+                      color: _toolFace(context),
+                      hoverColor: _toolHover(context),
                     );
                   case LocationStatus.pathLocation:
                     return MenuButton(
@@ -703,7 +700,7 @@ class _FileManagerViewState extends State<FileManagerView> {
                       child: SvgPicture.asset(
                         "assets/close.svg",
                         colorFilter:
-                            svgColor(Theme.of(context).tabBarTheme.labelColor),
+                            svgColor(_toolIcon(context)),
                       ),
                       color: Theme.of(context).disabledColor,
                       hoverColor: Theme.of(context).hoverColor,
@@ -718,10 +715,10 @@ class _FileManagerViewState extends State<FileManagerView> {
                       child: SvgPicture.asset(
                         "assets/close.svg",
                         colorFilter:
-                            svgColor(Theme.of(context).tabBarTheme.labelColor),
+                            svgColor(_toolIcon(context)),
                       ),
-                      color: Theme.of(context).cardColor,
-                      hoverColor: Theme.of(context).hoverColor,
+                      color: _toolFace(context),
+                      hoverColor: _toolHover(context),
                     );
                 }
               }),
@@ -736,10 +733,10 @@ class _FileManagerViewState extends State<FileManagerView> {
                 child: SvgPicture.asset(
                   "assets/refresh.svg",
                   colorFilter:
-                      svgColor(Theme.of(context).tabBarTheme.labelColor),
+                      svgColor(_toolIcon(context)),
                 ),
-                color: Theme.of(context).cardColor,
-                hoverColor: Theme.of(context).hoverColor,
+                color: _toolFace(context),
+                hoverColor: _toolHover(context),
               ),
             ],
           ),
@@ -762,10 +759,10 @@ class _FileManagerViewState extends State<FileManagerView> {
                       child: SvgPicture.asset(
                         "assets/home.svg",
                         colorFilter:
-                            svgColor(Theme.of(context).tabBarTheme.labelColor),
+                            svgColor(_toolIcon(context)),
                       ),
-                      color: Theme.of(context).cardColor,
-                      hoverColor: Theme.of(context).hoverColor,
+                      color: _toolFace(context),
+                      hoverColor: _toolHover(context),
                     ),
                     MenuButton(
                       tooltip: translate('Create Folder'),
@@ -804,7 +801,7 @@ class _FileManagerViewState extends State<FileManagerView> {
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 SvgPicture.asset("assets/folder_new.svg",
-                                    colorFilter: svgColor(MyTheme.accent)),
+                                    colorFilter: svgColor(SrColors.primary)),
                                 Text(
                                   translate("Create Folder"),
                                 ).paddingOnly(
@@ -848,10 +845,10 @@ class _FileManagerViewState extends State<FileManagerView> {
                       child: SvgPicture.asset(
                         "assets/folder_new.svg",
                         colorFilter:
-                            svgColor(Theme.of(context).tabBarTheme.labelColor),
+                            svgColor(_toolIcon(context)),
                       ),
-                      color: Theme.of(context).cardColor,
-                      hoverColor: Theme.of(context).hoverColor,
+                      color: _toolFace(context),
+                      hoverColor: _toolHover(context),
                     ),
                     Obx(() => MenuButton(
                           tooltip: translate('Delete'),
@@ -864,11 +861,10 @@ class _FileManagerViewState extends State<FileManagerView> {
                               : null,
                           child: SvgPicture.asset(
                             "assets/trash.svg",
-                            colorFilter: svgColor(
-                                Theme.of(context).tabBarTheme.labelColor),
+                            colorFilter: svgColor(_toolIcon(context)),
                           ),
-                          color: Theme.of(context).cardColor,
-                          hoverColor: Theme.of(context).hoverColor,
+                          color: _toolFace(context),
+                          hoverColor: _toolHover(context),
                         )),
                     menu(isLocal: isLocal),
                   ],
@@ -883,9 +879,12 @@ class _FileManagerViewState extends State<FileManagerView> {
                                 : EdgeInsets.only(right: 10)),
                         backgroundColor: MaterialStateProperty.all(
                           selectedItems.items.isEmpty
-                              ? MyTheme.accent80
-                              : MyTheme.accent,
+                              ? SrColors.primary.withOpacity(0.35)
+                              : SrColors.primary,
                         ),
+                        shape: MaterialStateProperty.all(
+                            RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(9))),
                       ),
                       onPressed: () =>
                           {webselectFiles(is_folder: isUploadFolder.value)},
@@ -942,9 +941,11 @@ class _FileManagerViewState extends State<FileManagerView> {
                               : EdgeInsets.only(right: 10)),
                       backgroundColor: MaterialStateProperty.all(
                         selectedItems.items.isEmpty
-                            ? MyTheme.accent80
-                            : MyTheme.accent,
+                            ? SrColors.primary.withOpacity(0.35)
+                            : SrColors.primary,
                       ),
+                      shape: MaterialStateProperty.all(RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(9))),
                     ),
                     onPressed: SelectedItems.valid(selectedItems.items)
                         ? () {
@@ -960,10 +961,7 @@ class _FileManagerViewState extends State<FileManagerView> {
                             textAlign: TextAlign.right,
                             style: TextStyle(
                               color: selectedItems.items.isEmpty
-                                  ? Theme.of(context).brightness ==
-                                          Brightness.light
-                                      ? MyTheme.grayBg
-                                      : MyTheme.darkGray
+                                  ? Colors.white70
                                   : Colors.white,
                             ),
                           )
@@ -975,11 +973,8 @@ class _FileManagerViewState extends State<FileManagerView> {
                                   "assets/arrow.svg",
                                   colorFilter: svgColor(
                                       selectedItems.items.isEmpty
-                                          ? Theme.of(context).brightness ==
-                                                  Brightness.light
-                                              ? MyTheme.grayBg
-                                              : MyTheme.darkGray
-                                          : Colors.white),
+                                          ? Colors.white70
+                                  : Colors.white),
                                   alignment: Alignment.bottomRight,
                                 ),
                               ),
@@ -987,20 +982,14 @@ class _FileManagerViewState extends State<FileManagerView> {
                         ? SvgPicture.asset(
                             "assets/arrow.svg",
                             colorFilter: svgColor(selectedItems.items.isEmpty
-                                ? Theme.of(context).brightness ==
-                                        Brightness.light
-                                    ? MyTheme.grayBg
-                                    : MyTheme.darkGray
-                                : Colors.white),
+                                ? Colors.white70
+                                  : Colors.white),
                           )
                         : Text(
                             translate(isWeb ? 'Download' : 'Receive'),
                             style: TextStyle(
                               color: selectedItems.items.isEmpty
-                                  ? Theme.of(context).brightness ==
-                                          Brightness.light
-                                      ? MyTheme.grayBg
-                                      : MyTheme.darkGray
+                                  ? Colors.white70
                                   : Colors.white,
                             ),
                           ),
@@ -1069,10 +1058,10 @@ class _FileManagerViewState extends State<FileManagerView> {
         ),
         child: SvgPicture.asset(
           "assets/dots.svg",
-          colorFilter: svgColor(Theme.of(context).tabBarTheme.labelColor),
+          colorFilter: svgColor(_toolIcon(context)),
         ),
-        color: Theme.of(context).cardColor,
-        hoverColor: Theme.of(context).hoverColor,
+        color: _toolFace(context),
+        hoverColor: _toolHover(context),
       ),
     );
   }
@@ -1195,14 +1184,14 @@ class _FileManagerViewState extends State<FileManagerView> {
             child: Obx(() => Container(
                 decoration: BoxDecoration(
                   color: selectedItems.items.contains(entry)
-                      ? MyTheme.button
-                      : Theme.of(context).cardColor,
+                      ? SrColors.primary
+                      : Colors.transparent,
                   borderRadius: BorderRadius.all(
-                    Radius.circular(5.0),
+                    Radius.circular(7.0),
                   ),
                   border: rightClickEntry.value == entry
                       ? Border.all(
-                          color: MyTheme.button,
+                          color: SrColors.light,
                           width: 1.0,
                         )
                       : null,
@@ -1238,9 +1227,12 @@ class _FileManagerViewState extends State<FileManagerView> {
                                                     ? "assets/file.svg"
                                                     : "assets/folder.svg",
                                                 colorFilter: svgColor(
-                                                    Theme.of(context)
-                                                        .tabBarTheme
-                                                        .labelColor),
+                                                    selectedItems.items
+                                                            .contains(entry)
+                                                        ? Colors.white
+                                                        : (entry.isFile
+                                                            ? srMuted(context)
+                                                            : SrColors.light)),
                                               ),
                                         Expanded(
                                             child: Text(entry.name.nonBreaking,
@@ -1276,7 +1268,7 @@ class _FileManagerViewState extends State<FileManagerView> {
                                           color: selectedItems.items
                                                   .contains(entry)
                                               ? Colors.white70
-                                              : MyTheme.darkGray,
+                                              : srMuted(context),
                                         ),
                                       )),
                                 ),
@@ -1303,7 +1295,7 @@ class _FileManagerViewState extends State<FileManagerView> {
                                         color:
                                             selectedItems.items.contains(entry)
                                                 ? Colors.white70
-                                                : MyTheme.darkGray),
+                                                : srMuted(context)),
                                   ),
                                 ),
                                 onTap: onTap,
@@ -1323,10 +1315,15 @@ class _FileManagerViewState extends State<FileManagerView> {
         return Column(
           children: [
             // Header
-            Row(
-              children: [
-                Expanded(child: _buildFileBrowserHeader(context)),
-              ],
+            Container(
+              decoration: BoxDecoration(
+                  border: Border(
+                      bottom: BorderSide(color: srLineColor(context)))),
+              child: Row(
+                children: [
+                  Expanded(child: _buildFileBrowserHeader(context)),
+                ],
+              ),
             ),
             // Body
             Expanded(
@@ -1564,8 +1561,8 @@ class _FileManagerViewState extends State<FileManagerView> {
   }
 
   Widget headerItemFunc(double? width, SortBy sortBy, String name) {
-    final headerTextStyle =
-        Theme.of(context).dataTableTheme.headingTextStyle ?? TextStyle();
+    final headerTextStyle = TextStyle(
+        fontSize: 12, fontWeight: FontWeight.w600, color: srMuted(context));
     return ObxValue<Rx<bool?>>(
         (ascending) => InkWell(
               onTap: () {
@@ -1594,6 +1591,8 @@ class _FileManagerViewState extends State<FileManagerView> {
                             ascending.value!
                                 ? Icons.keyboard_arrow_up_rounded
                                 : Icons.keyboard_arrow_down_rounded,
+                            size: 18,
+                            color: srAccent(context),
                           )
                         : SizedBox()
                   ],
@@ -1792,7 +1791,7 @@ class _FileManagerViewState extends State<FileManagerView> {
           _locationStatus.value == LocationStatus.pathLocation
               ? "assets/folder.svg"
               : "assets/search.svg",
-          colorFilter: svgColor(Theme.of(context).tabBarTheme.labelColor),
+          colorFilter: svgColor(_toolIcon(context)),
         ),
         Expanded(
           child: TextField(
@@ -1860,3 +1859,10 @@ Widget buildWindowsThisPC(BuildContext context, [TextStyle? textStyle]) {
     Text(translate('This PC'), style: textStyle)
   ]);
 }
+
+// SuperRemote: the file manager's small tool buttons, one colour on both sides
+// (docs/DESIGN.md §3.3). Kept here: only this window has them.
+Color _toolFace(BuildContext context) =>
+    srDark(context) ? const Color(0xFF2E3138) : const Color(0xFFF1F4FA);
+Color _toolHover(BuildContext context) => srTint(context);
+Color _toolIcon(BuildContext context) => srAccent(context);

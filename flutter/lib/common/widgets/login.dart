@@ -8,6 +8,7 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/user_model.dart';
 import 'package:get/get.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../common.dart';
@@ -731,8 +732,6 @@ Future<bool?> _openLoginDialog() async {
   var isInProgress = false;
   final oidcAuth = _OidcAuthController();
   final curOP = oidcAuth.curOP;
-  // Track hover state for the close icon
-  bool isCloseHovered = false;
 
   final loginOptions = [].obs;
   final loginOptionsError = Rxn<Object>();
@@ -881,7 +880,7 @@ Future<bool?> _openLoginDialog() async {
                 if (!inProgress)
                   SelectableText(
                     error.toString(),
-                    style: const TextStyle(fontSize: 11, color: Colors.red),
+                    style: const TextStyle(fontSize: 11, color: SrColors.danger),
                     textAlign: TextAlign.center,
                   ),
               ],
@@ -932,37 +931,16 @@ Future<bool?> _openLoginDialog() async {
           );
         });
 
+    // SuperRemote: the dialog title as every other (sr_style.dart), the close button beside it.
     final title = Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          translate('Login'),
-        ).marginOnly(top: MyTheme.dialogPadding),
-        MouseRegion(
-          onEnter: (_) => setState(() => isCloseHovered = true),
-          onExit: (_) => setState(() => isCloseHovered = false),
-          child: InkWell(
-            child: Icon(
-              Icons.close,
-              size: 25,
-              // No need to handle the branch of null.
-              // Because we can ensure the color is not null when debug.
-              color: isCloseHovered
-                  ? Colors.white
-                  : Theme.of(context)
-                      .textTheme
-                      .titleLarge
-                      ?.color
-                      ?.withOpacity(0.55),
-            ),
-            onTap: onDialogCancel,
-            hoverColor: Colors.red,
-            borderRadius: BorderRadius.circular(5),
-          ),
-        ).marginOnly(top: 10, right: 15),
+        Expanded(
+            child: SrDialogTitle(
+                Icons.account_circle_outlined, translate('Login'))),
+        SrIconAction(Icons.close_rounded,
+            tooltip: translate('Close'), onTap: onDialogCancel, size: 32),
       ],
-    );
+    ).marginOnly(top: MyTheme.dialogPadding, right: 14);
     final titlePadding = EdgeInsets.fromLTRB(MyTheme.dialogPadding, 0, 0, 0);
 
     return CustomAlertDialog(

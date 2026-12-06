@@ -183,6 +183,8 @@ const String kOptionAllowSyncClipboardBetweenSessions =
     "allow-sync-clipboard-between-sessions";
 const String kOptionEnableWebrtc = "enable-webrtc";
 const String kOptionRelayFallbackDelay = "relay-fallback-delay";
+// SuperRemote: the STUN / TURN servers sQRTC uses (Config option, read by WebRTCStream).
+const String kOptionIceServers = "ice-servers";
 const String kOptionEnableTrustedDevices = "enable-trusted-devices";
 const String kOptionTrustedDeviceExpiration = "trusted-device-expiration-days";
 const String kOptionShowVirtualMouse = "show-virtual-mouse";
@@ -352,7 +354,7 @@ extension StringExtension on String {
   String get nonBreaking => replaceAll(' ', String.fromCharCode($nbsp));
 }
 
-const Size kConnectionManagerWindowSizeClosedChat = Size(280, 264);
+const Size kConnectionManagerWindowSizeClosedChat = Size(300, 330);
 const Size kConnectionManagerWindowSizeOpenChat = Size(640, 420);
 // Tabbar transition duration, now we remove the duration
 const Duration kTabTransitionDuration = Duration.zero;

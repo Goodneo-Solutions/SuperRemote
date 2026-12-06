@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/desktop/pages/port_forward_page.dart';
@@ -101,7 +102,7 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
   @override
   Widget build(BuildContext context) {
     final child = Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.background,
+      backgroundColor: srPageColor(context),
       body: DesktopTab(
         controller: tabController,
         onWindowCloseButton: () async {
@@ -109,7 +110,7 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
           return true;
         },
         tail: AddButton(),
-        selectedBorderColor: MyTheme.accent,
+        selectedBorderColor: SrColors.primary,
         labelGetter: DesktopTab.tablabelGetter,
       ),
     );
@@ -117,14 +118,13 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
         ? buildVirtualWindowFrame(
             context,
             Scaffold(
-                backgroundColor: Theme.of(context).colorScheme.background,
-                body: child),
+                backgroundColor: srPageColor(context), body: child),
           )
         : workaroundWindowBorder(
             context,
             Container(
               decoration: BoxDecoration(
-                  border: Border.all(color: MyTheme.color(context).border!)),
+                  border: Border.all(color: srLineColor(context))),
               child: child,
             ));
     return isMacOS || kUseCompatibleUiMode

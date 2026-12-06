@@ -8,6 +8,7 @@ import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
 
 import '../../common.dart';
+import '../sr_style.dart';
 
 class MyGroup extends StatefulWidget {
   final EdgeInsets? menuPadding;
@@ -31,14 +32,19 @@ class _MyGroupState extends State<MyGroup> {
   Widget build(BuildContext context) {
     return Obx(() {
       if (!gFFI.userModel.isLogin) {
-        return Center(
-            child: ElevatedButton(
-                onPressed: loginDialog, child: Text(translate("Login"))));
+        return SrEmptyState(
+            icon: Icons.groups_outlined,
+            text: translate('Accessible devices'),
+            action: FilledButton(
+                style: srPrimaryButtonStyle(),
+                onPressed: loginDialog,
+                child: Text(translate("Login"))));
       } else if (gFFI.userModel.networkError.isNotEmpty) {
         return netWorkErrorWidget();
       } else if (gFFI.groupModel.groupLoading.value && gFFI.groupModel.emtpy) {
         return const Center(
-          child: CircularProgressIndicator(),
+          child: CircularProgressIndicator(
+              strokeWidth: 2.5, color: SrColors.light),
         );
       }
       return Column(
@@ -61,12 +67,11 @@ class _MyGroupState extends State<MyGroup> {
     return Row(
       children: [
         Container(
-          decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border:
-                  Border.all(color: Theme.of(context).colorScheme.background)),
+          decoration: srCardDecoration(context),
+          clipBehavior: Clip.antiAlias,
+          padding: const EdgeInsets.symmetric(vertical: 6),
           child: Container(
-            width: 150,
+            width: 170,
             height: double.infinity,
             child: Column(
               children: [
@@ -97,10 +102,7 @@ class _MyGroupState extends State<MyGroup> {
     return Column(
       children: [
         Container(
-          decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
-              border:
-                  Border.all(color: Theme.of(context).colorScheme.background)),
+          decoration: srCardDecoration(context, radius: 12),
           child: Container(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -214,12 +216,10 @@ class _MyGroupState extends State<MyGroup> {
         final isMe = username == gFFI.userModel.userName.value;
         final colorMe = MyTheme.color(context).me!;
         return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
-            color: selected ? MyTheme.color(context).highlight : null,
-            border: Border(
-                bottom: BorderSide(
-                    width: 0.7,
-                    color: Theme.of(context).dividerColor.withOpacity(0.1))),
+            color: selected ? srTint(context) : null,
+            borderRadius: BorderRadius.circular(8),
           ),
           child: Container(
             child: Row(
@@ -228,7 +228,7 @@ class _MyGroupState extends State<MyGroup> {
                   width: 20,
                   height: 20,
                   decoration: BoxDecoration(
-                    color: str2color(username, 0xAF),
+                    color: SrColors.primary,
                     shape: BoxShape.circle,
                   ),
                   child: Align(
@@ -236,7 +236,7 @@ class _MyGroupState extends State<MyGroup> {
                     child: Center(
                       child: Text(
                         displayName.characters.first.toUpperCase(),
-                        style: TextStyle(color: Colors.white),
+                        style: TextStyle(color: Colors.white, fontSize: 11),
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -250,7 +250,7 @@ class _MyGroupState extends State<MyGroup> {
                       padding: EdgeInsets.symmetric(horizontal: 3, vertical: 1),
                       decoration: BoxDecoration(
                           color: colorMe.withAlpha(20),
-                          borderRadius: BorderRadius.all(Radius.circular(2)),
+                          borderRadius: BorderRadius.all(Radius.circular(6)),
                           border: Border.all(color: colorMe.withAlpha(100))),
                       child: Text(
                         translate('Me'),
@@ -261,11 +261,11 @@ class _MyGroupState extends State<MyGroup> {
                   ),
                 if (!isMe) Expanded(child: Text(displayName)),
               ],
-            ).paddingSymmetric(vertical: 4),
+            ).paddingSymmetric(vertical: 6),
           ),
         );
       },
-    )).marginSymmetric(horizontal: 12).marginOnly(bottom: 6);
+    )).marginSymmetric(horizontal: 6).marginOnly(bottom: 2);
   }
 
   Widget _buildDeviceGroupItem(DeviceGroupPayload deviceGroup) {
@@ -282,12 +282,10 @@ class _MyGroupState extends State<MyGroup> {
         bool selected = isSelectedDeviceGroup.value &&
             selectedAccessibleItemName.value == name;
         return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
-            color: selected ? MyTheme.color(context).highlight : null,
-            border: Border(
-                bottom: BorderSide(
-                    width: 0.7,
-                    color: Theme.of(context).dividerColor.withOpacity(0.1))),
+            color: selected ? srTint(context) : null,
+            borderRadius: BorderRadius.circular(8),
           ),
           child: Container(
             child: Row(
@@ -296,14 +294,14 @@ class _MyGroupState extends State<MyGroup> {
                   width: 20,
                   height: 20,
                   child: Icon(IconFont.deviceGroupOutline,
-                      color: MyTheme.accent, size: 19),
+                      color: srAccent(context), size: 19),
                 ).marginOnly(right: 4),
                 Expanded(child: Text(name)),
               ],
-            ).paddingSymmetric(vertical: 4),
+            ).paddingSymmetric(vertical: 6),
           ),
         );
       },
-    )).marginSymmetric(horizontal: 12).marginOnly(bottom: 6);
+    )).marginSymmetric(horizontal: 6).marginOnly(bottom: 2);
   }
 }

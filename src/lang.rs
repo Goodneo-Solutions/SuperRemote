@@ -274,6 +274,8 @@ pub fn translate_locale(name: String, locale: &str) -> String {
                 && name != "Based on RustDesk"
                 // And the hint under the choice of RustDesk's network names RustDesk.
                 && name != "rustdesk_network_tip"
+                // And the line under "Connect by ID", which says it is also for RustDesk devices.
+                && name != "connect_by_id_tip"
             {
                 let app_name = crate::get_app_name();
                 if !app_name.contains("RustDesk") {

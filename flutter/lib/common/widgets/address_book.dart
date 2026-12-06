@@ -19,6 +19,7 @@ import 'package:get/get.dart';
 import 'package:flex_color_picker/flex_color_picker.dart';
 
 import '../../common.dart';
+import '../sr_style.dart';
 import 'dialog.dart';
 import 'login.dart';
 
@@ -40,9 +41,13 @@ class _AddressBookState extends State<AddressBook> {
   @override
   Widget build(BuildContext context) => Obx(() {
         if (!gFFI.userModel.isLogin) {
-          return Center(
-              child: ElevatedButton(
-                  onPressed: loginDialog, child: Text(translate("Login"))));
+          return SrEmptyState(
+              icon: Icons.contacts_outlined,
+              text: translate('Address book'),
+              action: FilledButton(
+                  style: srPrimaryButtonStyle(),
+                  onPressed: loginDialog,
+                  child: Text(translate("Login"))));
         } else if (gFFI.userModel.networkError.isNotEmpty) {
           return netWorkErrorWidget();
         } else {
@@ -78,10 +83,9 @@ class _AddressBookState extends State<AddressBook> {
         Offstage(
             offstage: hideAbTagsPanel.value,
             child: Container(
-              decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                      color: Theme.of(context).colorScheme.background)),
+              decoration: srCardDecoration(context),
+              clipBehavior: Clip.antiAlias,
+              padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
               child: Container(
                 width: 200,
                 height: double.infinity,
@@ -116,10 +120,7 @@ class _AddressBookState extends State<AddressBook> {
         Offstage(
             offstage: hideAbTagsPanel.value,
             child: Container(
-              decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                      color: Theme.of(context).colorScheme.background)),
+              decoration: srCardDecoration(context, radius: 12),
               child: Container(
                 padding:
                     const EdgeInsets.fromLTRB(padding, 0, padding, padding),
@@ -248,12 +249,13 @@ class _AddressBookState extends State<AddressBook> {
               Expanded(
                   child:
                       buildItem(gFFI.abModel.currentName.value, button: true)),
-              Icon(Icons.arrow_drop_down),
+              Icon(Icons.expand_more_rounded,
+                  size: 18, color: srMuted(context)),
             ]),
           )),
       underline: Container(
-        height: 0.7,
-        color: Theme.of(context).dividerColor.withOpacity(0.1),
+        height: 1,
+        color: srLineColor(context),
       ),
       menuItemStyleData: menuItemStyleData,
       items: items,
@@ -657,7 +659,7 @@ class _AddressBookState extends State<AddressBook> {
             ),
             if (!gFFI.abModel.current.isPersonal())
               Row(children: [
-                Icon(Icons.info, color: Colors.amber).marginOnly(right: 4),
+                Icon(Icons.info_outline_rounded, color: SrColors.orange).marginOnly(right: 4),
                 Text(
                   translate('share_warning_tip'),
                   style: TextStyle(fontSize: 12),
@@ -786,10 +788,10 @@ class AddressBookTag extends StatelessWidget {
             decoration: BoxDecoration(
                 color: tags.contains(name)
                     ? gFFI.abModel.getCurrentAbTagColor(name)
-                    : Theme.of(context).colorScheme.background,
-                borderRadius: BorderRadius.circular(4)),
-            margin: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 4.0),
-            padding: const EdgeInsets.symmetric(vertical: 2.0, horizontal: 6.0),
+                    : srTint(context),
+                borderRadius: BorderRadius.circular(8)),
+            margin: const EdgeInsets.symmetric(horizontal: 3.0, vertical: 3.0),
+            padding: const EdgeInsets.symmetric(vertical: 4.0, horizontal: 8.0),
             child: IntrinsicWidth(
               child: Row(
                 children: [

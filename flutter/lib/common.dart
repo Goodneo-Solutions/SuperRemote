@@ -9,6 +9,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/main.dart';
@@ -344,12 +345,11 @@ class MyTheme {
 
     return (isDesktop || isWebDesktop)
         ? EdgeInsets.fromLTRB(p, 0, p, (p - 4))
-        : EdgeInsets.fromLTRB(p, 0, (p - mobileTextButtonPaddingLR), (p / 2));
+        : EdgeInsets.fromLTRB(p, 0, p, (p * 0.75));
   }
 
-  static EdgeInsets dialogButtonPadding = (isDesktop || isWebDesktop)
-      ? EdgeInsets.only(left: dialogPadding)
-      : EdgeInsets.only(left: dialogPadding / 3);
+  // SuperRemote: dialog buttons are framed or filled everywhere (dialogButton), so the same gap.
+  static EdgeInsets dialogButtonPadding = const EdgeInsets.only(left: 10);
 
   static ScrollbarThemeData scrollbarTheme = ScrollbarThemeData(
     thickness: MaterialStateProperty.all(6),
@@ -1153,9 +1153,16 @@ class CustomAlertDialog extends StatelessWidget {
         }
         return KeyEventResult.ignored;
       },
+      // SuperRemote: one dialog style (sr_style.dart): a bold title, the content, the buttons
+      // at the foot on a line of their own.
       child: AlertDialog(
           scrollable: true,
-          title: title,
+          title: title == null
+              ? null
+              : DefaultTextStyle.merge(
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w700, height: 1.3),
+                  child: title!),
           content: ConstrainedBox(
             constraints: contentBoxConstraints,
             child: content,
@@ -1176,7 +1183,7 @@ Widget createDialogContent(String text) {
 
   // Early return: no link, use default theme color
   if (!hasLink) {
-    return SelectableText(text, style: const TextStyle(fontSize: 15));
+    return SelectableText(text, style: const TextStyle(fontSize: 14, height: 1.45));
   }
 
   final List<TextSpan> spans = [];
@@ -1351,38 +1358,43 @@ void msgBox(SessionID sessionId, String type, String title, String text,
 }
 
 Color? _msgboxColor(String type) {
-  if (type == "input-password" || type == "custom-os-password") {
-    return Color(0xFFAD448E);
+  if (type.contains("error") || type == "re-input-password") {
+    return SrColors.danger;
   }
   if (type.contains("success")) {
-    return Color(0xFF32bea6);
+    return SrColors.online;
   }
-  if (type.contains("error") || type == "re-input-password") {
-    return Color(0xFFE04F5F);
+  if (type == "wait-uac" || type == "wait-remote-accept-nook") {
+    return SrColors.orange;
   }
-  return Color(0xFF2C8CFF);
+  return SrColors.primary;
 }
 
 Widget msgboxIcon(String type) {
   IconData? iconData;
   if (type.contains("error") || type == "re-input-password") {
-    iconData = Icons.cancel;
+    iconData = Icons.error_outline_rounded;
   }
   if (type.contains("success")) {
-    iconData = Icons.check_circle;
+    iconData = Icons.check_circle_outline_rounded;
   }
   if (type == "wait-uac" || type == "wait-remote-accept-nook") {
-    iconData = Icons.hourglass_top;
+    iconData = Icons.hourglass_top_rounded;
   }
   if (type == 'on-uac' || type == 'on-foreground-elevated') {
-    iconData = Icons.admin_panel_settings;
+    iconData = Icons.admin_panel_settings_outlined;
   }
   if (type.contains('info')) {
-    iconData = Icons.info;
+    iconData = Icons.info_outline_rounded;
+  }
+  if (type == "input-password" || type == "custom-os-password") {
+    iconData = Icons.lock_outline_rounded;
   }
   if (iconData != null) {
-    return Icon(iconData, size: 50, color: _msgboxColor(type))
-        .marginOnly(right: 16);
+    return Padding(
+      padding: const EdgeInsets.only(right: 16),
+      child: SrIconBadge(iconData, size: 44, color: _msgboxColor(type)),
+    );
   }
 
   return Offstage();
@@ -1411,6 +1423,7 @@ Widget msgboxContent(String type, String title, String text) {
   }
 
   return Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       msgboxIcon(type),
       Expanded(
@@ -1419,8 +1432,8 @@ Widget msgboxContent(String type, String title, String text) {
           children: [
             Text(
               translate(title),
-              style: TextStyle(fontSize: 21),
-            ).marginOnly(bottom: 10),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ).marginOnly(top: 2, bottom: 8),
             createDialogContent(translateText(text)),
           ],
         ),
@@ -1433,10 +1446,7 @@ void msgBoxCommon(OverlayDialogManager dialogManager, String title,
     Widget content, List<Widget> buttons,
     {bool hasCancel = true}) {
   dialogManager.show((setState, close, context) => CustomAlertDialog(
-        title: Text(
-          translate(title),
-          style: TextStyle(fontSize: 21),
-        ),
+        title: Text(translate(title)),
         content: content,
         actions: buttons,
         onCancel: hasCancel ? close : null,
@@ -3058,41 +3068,27 @@ Widget dialogButton(String text,
     Widget? icon,
     TextStyle? style,
     ButtonStyle? buttonStyle}) {
-  if (isDesktop || isWebDesktop) {
-    if (isOutline) {
+  // SuperRemote: the same two buttons in every dialog, on the desktop and on phones — the
+  // brand blue one and the framed one (sr_style.dart).
+  final padding = (isDesktop || isWebDesktop)
+      ? const EdgeInsets.symmetric(horizontal: 18, vertical: 14)
+      : const EdgeInsets.symmetric(horizontal: 14, vertical: 10);
+  final label = Text(translate(text), style: style);
+  if (isOutline) {
+    return Builder(builder: (context) {
+      final s = srOutlineButtonStyle(context, padding: padding)
+          .merge(buttonStyle);
       return icon == null
-          ? OutlinedButton(
-              onPressed: onPressed,
-              child: Text(translate(text), style: style),
-            )
+          ? OutlinedButton(style: s, onPressed: onPressed, child: label)
           : OutlinedButton.icon(
-              icon: icon,
-              onPressed: onPressed,
-              label: Text(translate(text), style: style),
-            );
-    } else {
-      return icon == null
-          ? ElevatedButton(
-              style: ElevatedButton.styleFrom(elevation: 0).merge(buttonStyle),
-              onPressed: onPressed,
-              child: Text(translate(text), style: style),
-            )
-          : ElevatedButton.icon(
-              icon: icon,
-              style: ElevatedButton.styleFrom(elevation: 0).merge(buttonStyle),
-              onPressed: onPressed,
-              label: Text(translate(text), style: style),
-            );
-    }
-  } else {
-    return TextButton(
-      onPressed: onPressed,
-      child: Text(
-        translate(text),
-        style: style,
-      ),
-    );
+              style: s, icon: icon, onPressed: onPressed, label: label);
+    });
   }
+  final s = srPrimaryButtonStyle(padding: padding).merge(buttonStyle);
+  return icon == null
+      ? FilledButton(style: s, onPressed: onPressed, child: label)
+      : FilledButton.icon(
+          style: s, icon: icon, onPressed: onPressed, label: label);
 }
 
 int versionCmp(String v1, String v2) {

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 
-const sidebarColor = Color(0xFF0C6AF6);
-const backgroundStartColor = Color(0xFF0583EA);
-const backgroundEndColor = Color(0xFF0697EA);
+// SuperRemote: the brand's blues (sr_style.dart) in place of RustDesk's.
+const sidebarColor = SrColors.primary;
+const backgroundStartColor = SrColors.light;
+const backgroundEndColor = SrColors.primary;
 
 class DesktopTitleBar extends StatelessWidget {
   final Widget? child;
