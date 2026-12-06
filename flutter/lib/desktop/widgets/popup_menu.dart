@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart' show RenderListBody;
 import 'package:get/get.dart';
 
 import '../../common.dart';
+import '../../common/sr_style.dart';
 import './material_mod_popup_menu.dart' as mod_menu;
 
 // https://stackoverflow.com/questions/68318314/flutter-popup-menu-inside-popup-menu
@@ -893,14 +894,16 @@ class _PopupSubMenuItemState<T> extends State<_PopupSubMenuItem<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final highlight = Theme.of(context).colorScheme.onSurface.withOpacity(0.08);
+    // SuperRemote: the same rounded, brand-tinted row as the menu's other entries.
+    final highlight = SrColors.light.withOpacity(0.14);
     final trigger = Obx(() => MouseRegion(
           onEnter: (_) => _hoverTrigger(true),
           onExit: (_) => _hoverTrigger(false),
           child: TextButton(
             onPressed: widget.enabled.value ? _openSubmenu : null,
             style: ButtonStyle(
-              shape: const MaterialStatePropertyAll(RoundedRectangleBorder()),
+              shape: MaterialStatePropertyAll(RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8))),
               backgroundColor: MaterialStateProperty.resolveWith((states) =>
                   !states.contains(MaterialState.disabled) &&
                           (_submenuOpen ||

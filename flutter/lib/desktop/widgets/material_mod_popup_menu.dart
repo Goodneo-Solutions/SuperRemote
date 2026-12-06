@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/desktop/widgets/menu_button.dart';
 
 // Examples can assume:
@@ -390,21 +391,26 @@ class PopupMenuItemState<T, W extends PopupMenuItem<T>> extends State<W> {
         //       widget.mouseCursor, popupMenuTheme.mouseCursor),
         //   child: item,
         // ),
-        child: TextButton(
+        // SuperRemote: an entry is a rounded row inside the menu's card, tinted in the brand
+        // blue under the pointer (sr_style.dart).
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: TextButton(
           focusNode: focusNode,
           onPressed: widget.enabled ? handleTap : null,
           style: ButtonStyle(
-            shape: const MaterialStatePropertyAll(RoundedRectangleBorder()),
+            shape: MaterialStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
             overlayColor: MaterialStateProperty.resolveWith((states) {
-              final color = theme.colorScheme.onSurface;
+              final color = SrColors.light;
               if (states.contains(MaterialState.pressed)) {
-                return color.withOpacity(0.1);
+                return color.withOpacity(0.2);
               }
               if (states.contains(MaterialState.hovered)) {
-                return color.withOpacity(0.08);
+                return color.withOpacity(0.14);
               }
               if (states.contains(MaterialState.focused)) {
-                return color.withOpacity(0.1);
+                return color.withOpacity(0.18);
               }
               return Colors.transparent;
             }),
@@ -420,6 +426,7 @@ class PopupMenuItemState<T, W extends PopupMenuItem<T>> extends State<W> {
             ),
             child: item,
           ),
+        ),
         ),
       ),
     );
@@ -663,6 +670,7 @@ class _PopupMenu<T> extends StatelessWidget {
             shape: route.shape ?? popupMenuTheme.shape,
             color: route.color ?? popupMenuTheme.color,
             type: MaterialType.card,
+            shadowColor: Colors.black.withOpacity(0.35),
             elevation: route.elevation ?? popupMenuTheme.elevation ?? 8.0,
             child: Align(
               alignment: AlignmentDirectional.topEnd,
