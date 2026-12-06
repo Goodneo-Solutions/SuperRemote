@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 import 'package:flutter_hbb/models/model.dart';
@@ -13,7 +14,7 @@ const int _kDotCount = 60;
 const double _kDotAngle = 2 * pi / _kDotCount;
 final Color _kDefaultColor = Colors.grey.withOpacity(0.7);
 final Color _kDefaultHighlightColor = Colors.white24.withOpacity(0.7);
-final Color _kTapDownColor = Colors.blue.withOpacity(0.7);
+final Color _kTapDownColor = SrColors.light.withOpacity(0.75);
 const double _baseMouseWidth = 112.0;
 const double _baseMouseHeight = 138.0;
 const double _kShowPressedScale = 1.2;

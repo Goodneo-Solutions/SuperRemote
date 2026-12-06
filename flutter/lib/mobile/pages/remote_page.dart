@@ -15,6 +15,8 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../common.dart';
+import '../../common/sr_style.dart';
+import '../widgets/sr_mobile.dart';
 import '../../common/widgets/overlay.dart';
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/remote_input.dart';
@@ -508,13 +510,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               ? null
               : FloatingActionButton(
                   mini: !keyboardIsVisible,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
                   child: Icon(
                     (keyboardIsVisible || _showGestureHelp)
-                        ? Icons.expand_more
-                        : Icons.expand_less,
+                        ? Icons.expand_more_rounded
+                        : Icons.expand_less_rounded,
                     color: Colors.white,
                   ),
-                  backgroundColor: MyTheme.accent,
+                  backgroundColor: SrColors.primary,
                   onPressed: () {
                     setState(() {
                       if (keyboardIsVisible) {
@@ -604,10 +608,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   Widget getBottomAppBar() {
     final ffiModel = Provider.of<FfiModel>(context);
+    // SuperRemote: the session's bar floats over the picture as a dark rounded bar.
     return BottomAppBar(
-      elevation: 10,
-      color: MyTheme.accent,
-      child: Row(
+      elevation: 0,
+      color: Colors.transparent,
+      child: srSessionBar(Row(
         mainAxisSize: MainAxisSize.max,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
@@ -615,14 +620,14 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               children: <Widget>[
                     IconButton(
                       color: Colors.white,
-                      icon: Icon(Icons.clear),
+                      icon: Icon(Icons.close_rounded),
                       onPressed: () {
                         clientClose(sessionId, gFFI);
                       },
                     ),
                     IconButton(
                       color: Colors.white,
-                      icon: Icon(Icons.tv),
+                      icon: Icon(Icons.tune_rounded),
                       onPressed: () {
                         setState(() => _showEdit = false);
                         showOptions(context, widget.id, gFFI.dialogManager);
@@ -635,11 +640,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                           ? [
                               IconButton(
                                   color: Colors.white,
-                                  icon: Icon(Icons.keyboard),
+                                  icon: Icon(Icons.keyboard_rounded),
                                   onPressed: openKeyboard),
                               IconButton(
                                 color: Colors.white,
-                                icon: const Icon(Icons.build),
+                                icon: const Icon(Icons.handyman_rounded),
                                 onPressed: () => gFFI.dialogManager
                                     .toggleMobileActionsOverlay(ffi: gFFI),
                               )
@@ -647,13 +652,13 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                           : [
                               IconButton(
                                   color: Colors.white,
-                                  icon: Icon(Icons.keyboard),
+                                  icon: Icon(Icons.keyboard_rounded),
                                   onPressed: openKeyboard),
                               IconButton(
                                 color: Colors.white,
                                 icon: Icon(gFFI.ffiModel.touchMode
-                                    ? Icons.touch_app
-                                    : Icons.mouse),
+                                    ? Icons.touch_app_rounded
+                                    : Icons.mouse_rounded),
                                 onPressed: () => setState(
                                     () => _showGestureHelp = !_showGestureHelp),
                               ),
@@ -670,7 +675,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                         ? SvgPicture.asset('assets/chat.svg',
                                             colorFilter: ColorFilter.mode(
                                                 Colors.white, BlendMode.srcIn))
-                                        : Icon(Icons.message),
+                                        : Icon(Icons.chat_bubble_outline_rounded),
                                     onPressed: () =>
                                         isAndroid && isSupportVoiceCall
                                             ? showChatOptions(widget.id)
@@ -680,7 +685,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                   [
                     IconButton(
                       color: Colors.white,
-                      icon: Icon(Icons.more_vert),
+                      icon: Icon(Icons.more_vert_rounded),
                       onPressed: () {
                         setState(() => _showEdit = false);
                         showActions(widget.id);
@@ -689,7 +694,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                   ]),
           Obx(() => IconButton(
                 color: Colors.white,
-                icon: Icon(Icons.expand_more),
+                icon: Icon(Icons.expand_more_rounded),
                 onPressed: gFFI.ffiModel.waitForFirstImage.isTrue
                     ? null
                     : () {
@@ -697,7 +702,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                       },
               )),
         ],
-      ),
+      )),
     );
   }
 
@@ -900,7 +905,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       VoiceCallStatus.connected
     ].contains(gFFI.chatModel.voiceCallStatus.value);
     final menus = [
-      makeTextMenu('Text chat', Icon(Icons.message, color: MyTheme.accent),
+      makeTextMenu('Text chat', Icon(Icons.chat_bubble_outline_rounded, color: SrColors.primary),
           () => onPressedTextChat(widget.id)),
       isInVoice
           ? makeTextMenu(
@@ -908,15 +913,15 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
               SvgPicture.asset(
                 'assets/call_wait.svg',
                 colorFilter:
-                    ColorFilter.mode(Colors.redAccent, BlendMode.srcIn),
+                    ColorFilter.mode(SrColors.danger, BlendMode.srcIn),
               ),
               onPressEndVoiceCall,
-              labelStyle: TextStyle(color: Colors.redAccent))
+              labelStyle: TextStyle(color: SrColors.danger))
           : makeTextMenu(
               'Voice call',
               SvgPicture.asset(
                 'assets/call_wait.svg',
-                colorFilter: ColorFilter.mode(MyTheme.accent, BlendMode.srcIn),
+                colorFilter: ColorFilter.mode(SrColors.primary, BlendMode.srcIn),
               ),
               onPressVoiceCall),
     ];
@@ -1013,9 +1018,11 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           //limits the touch area to the button area
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(5.0),
+            borderRadius: BorderRadius.circular(8.0),
           ),
-          backgroundColor: active == true ? MyTheme.accent80 : null,
+          backgroundColor: active == true
+              ? SrColors.primary
+              : Colors.white.withOpacity(0.08),
         ),
         child: icon != null
             ? Icon(icon, size: 14, color: Colors.white)
@@ -1189,7 +1196,7 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
     });
     return Container(
         key: _key,
-        color: Color(0xAA000000),
+        color: const Color(0xE614161C),
         padding: EdgeInsets.only(
             top: _keyboardVisibilityController.isVisible ? 24 : 4, bottom: 8),
         child: Wrap(
@@ -1296,11 +1303,6 @@ void showOptions(
     final isDarkTheme = MyTheme.currentThemeMode() == ThemeMode.dark;
     final numColorSelected = Colors.white;
     final numColorUnselected = isDarkTheme ? Colors.grey : Colors.black87;
-    // We can't use `Theme.of(context).primaryColor` here, the color is:
-    // - light theme: 0xff2196f3 (MyTheme.accent)
-    // - dark theme: 0xff212121 (the canvas color?)
-    final numBgSelected =
-        Theme.of(context).colorScheme.primary.withOpacity(0.6);
     for (var i = 0; i < pi.displays.length; ++i) {
       children.add(InkWell(
           onTap: () {
@@ -1312,9 +1314,12 @@ void showOptions(
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                  border: Border.all(color: Theme.of(context).hintColor),
-                  borderRadius: BorderRadius.circular(2),
-                  color: i == cur ? numBgSelected : null),
+                  border: Border.all(
+                      color: i == cur
+                          ? SrColors.primary
+                          : Theme.of(context).hintColor.withOpacity(0.4)),
+                  borderRadius: BorderRadius.circular(9),
+                  color: i == cur ? SrColors.primary : null),
               child: Center(
                   child: Text((i + 1).toString(),
                       style: TextStyle(
@@ -1331,7 +1336,7 @@ void showOptions(
         )));
   }
   if (displays.isNotEmpty) {
-    displays.add(const Divider(color: MyTheme.border));
+    displays.add(const Divider(color: Color(0x33888888)));
   }
 
   List<TRadioMenu<String>> viewStyleRadios =
@@ -1383,7 +1388,7 @@ void showOptions(
       Obx(() => viewStyle.value == kRemoteViewStyleCustom
           ? MobileCustomScaleControls(ffi: gFFI)
           : const SizedBox.shrink()),
-      const Divider(color: MyTheme.border),
+      const Divider(color: Color(0x33888888)),
       for (var e in imageQualityRadios)
         Obx(() => getRadio<String>(
             e.child,
@@ -1395,7 +1400,7 @@ void showOptions(
                     if (v != null) imageQuality.value = v;
                   }
                 : null)),
-      const Divider(color: MyTheme.border),
+      const Divider(color: Color(0x33888888)),
       for (var e in codecRadios)
         Obx(() => getRadio<String>(
             e.child,
@@ -1407,7 +1412,7 @@ void showOptions(
                     if (v != null) codec.value = v;
                   }
                 : null)),
-      if (codecRadios.isNotEmpty) const Divider(color: MyTheme.border),
+      if (codecRadios.isNotEmpty) const Divider(color: Color(0x33888888)),
     ];
     final rxCursorToggleValues = cursorToggles.map((e) => e.value.obs).toList();
     final cursorTogglesList = cursorToggles
@@ -1444,7 +1449,7 @@ void showOptions(
         .toList();
     final toggles = [
       ...cursorTogglesList,
-      if (cursorToggles.isNotEmpty) const Divider(color: MyTheme.border),
+      if (cursorToggles.isNotEmpty) const Divider(color: Color(0x33888888)),
       ...displayTogglesList,
     ];
 
@@ -1485,7 +1490,7 @@ void showOptions(
       ));
     }
     if (popupDialogMenus.isNotEmpty) {
-      popupDialogMenus.add(const Divider(color: MyTheme.border));
+      popupDialogMenus.add(const Divider(color: Color(0x33888888)));
     }
 
     return CustomAlertDialog(

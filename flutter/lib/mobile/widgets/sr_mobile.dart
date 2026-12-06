@@ -101,6 +101,17 @@ BoxDecoration srFloatingBarDecoration({double radius = 16}) => BoxDecoration(
       ],
     );
 
+/// A session's bottom bar: the row of actions in a floating dark bar, white icons.
+Widget srSessionBar(Widget row) => Padding(
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: srFloatingBarDecoration(),
+        child: IconTheme.merge(
+            data: const IconThemeData(color: Colors.white), child: row),
+      ),
+    );
+
 // --- Settings ---
 //
 // The settings pages keep settings_ui's tiles (every option, callback and value as it was);

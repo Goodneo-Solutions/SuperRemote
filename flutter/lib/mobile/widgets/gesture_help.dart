@@ -4,6 +4,7 @@ import 'package:flutter_hbb/models/input_model.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:get/get.dart';
 import 'package:toggle_switch/toggle_switch.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 
 class GestureIcons {
   static const String _family = 'gestureicons';
@@ -97,9 +98,11 @@ class _GestureHelpState extends State<GestureHelp> {
                       ToggleSwitch(
                         initialLabelIndex: _selectedIndex,
                         activeFgColor: Colors.white,
-                        inactiveFgColor: Colors.white60,
-                        activeBgColor: [MyTheme.accent],
-                        inactiveBgColor: Theme.of(context).hintColor,
+                        activeBgColor: const [SrColors.primary],
+                        inactiveFgColor: srMuted(context),
+                        inactiveBgColor: srTint(context),
+                        cornerRadius: 10,
+                        radiusStyle: true,
                         totalSwitches: 2,
                         minWidth: 150,
                         fontSize: 15,
@@ -108,7 +111,7 @@ class _GestureHelpState extends State<GestureHelp> {
                           translate("Mouse mode"),
                           translate("Touch mode")
                         ],
-                        icons: [Icons.mouse, Icons.touch_app],
+                        icons: [Icons.mouse_rounded, Icons.touch_app_rounded],
                         onToggle: (index) {
                           setState(() {
                             if (_selectedIndex != index) {
@@ -360,8 +363,6 @@ class GestureInfo extends StatelessWidget {
   final IconData icon;
   final double width;
 
-  final iconSize = 35.0;
-  final iconColor = MyTheme.accent;
 
   @override
   Widget build(BuildContext context) {
@@ -369,21 +370,17 @@ class GestureInfo extends StatelessWidget {
         width: width,
         child: Column(
           children: [
-            Icon(
-              icon,
-              size: iconSize,
-              color: iconColor,
-            ),
+            SrIconBadge(icon, size: 46),
             SizedBox(height: 6),
             Text(fromText,
                 textAlign: TextAlign.center,
-                style:
-                    TextStyle(fontSize: 9, color: Theme.of(context).hintColor)),
+                style: TextStyle(fontSize: 10, color: srMuted(context))),
             SizedBox(height: 3),
             Text(toText,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                     fontSize: 12,
+                    fontWeight: FontWeight.w600,
                     color: Theme.of(context).textTheme.bodySmall?.color))
           ],
         ));
