@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:path/path.dart' as path;
 
@@ -40,8 +41,12 @@ Future<bool> _showDirectoryDialog(BuildContext context, String message,
     context: context,
     builder: (dialogContext) => AlertDialog(
       scrollable: true,
-      title: Text(translate(isError ? 'Error' : 'Warning')),
-      content: SelectableText(message),
+      title: SrDialogTitle(
+          isError ? Icons.error_outline_rounded : Icons.warning_amber_rounded,
+          translate(isError ? 'Error' : 'Warning'),
+          color: isError ? SrColors.danger : SrColors.orange),
+      content: SelectableText(message,
+          style: const TextStyle(fontSize: 14, height: 1.45)),
       actions: [
         dialogButton(isError ? 'OK' : 'Cancel',
             isOutline: !isError,
@@ -81,14 +86,14 @@ class _InstallDirectoryWarningState extends State<InstallDirectoryWarning> {
         }
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: _spacing),
-          child: Text(
+          child: SrNotice(
               snapshot.hasError
                   ? '${translate('Error')}: ${snapshot.error}'
                   : translate(_nonemptyDirectoryWarning),
-              style: TextStyle(
-                  color: snapshot.hasError
-                      ? Theme.of(context).colorScheme.error
-                      : Colors.orange.shade700)),
+              icon: snapshot.hasError
+                  ? Icons.error_outline_rounded
+                  : Icons.warning_amber_rounded,
+              color: snapshot.hasError ? SrColors.danger : SrColors.orange),
         );
       },
     );
