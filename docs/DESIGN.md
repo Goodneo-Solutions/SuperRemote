@@ -46,7 +46,8 @@ permissions from Superroute, audit, post-quantum security, device operations and
 - **SRM20 — Using one app of a remote machine (settled 2026-12-04: both forms wanted).** Besides the whole
   desktop, a person can use a single app of a machine, Claude for example. Two forms (§3.1): a terminal session
   that starts a named command (Claude Code), and a single-app session that shows and controls one application's
-  windows only (the Claude desktop app).
+  windows only (the Claude desktop app). **Amended 2026-12-06** (product owner: "算了也不做"): the single-app
+  session is not built; only the terminal shortcut stays (§3.1).
 
 - **SRM21 — A web client in Superroute (settled 2026-12-04).** Superroute's own pages offer a client in the
   browser: a signed-in person opens a machine from its page without installing anything (§3.2).
@@ -62,6 +63,22 @@ permissions from Superroute, audit, post-quantum security, device operations and
   Only this direction is built; the controller's disk shown on the device is a second step, and it shares a
   chosen folder, never a whole disk, with the controller's consent. A browser cannot mount a disk: the web
   client keeps to transferring files.
+- **SRM25 — No software update check (product owner 2026-12-06: "去掉").** The app never asks anyone whether a
+  newer version exists: RustDesk's check posted the OS, its version, the architecture and a machine fingerprint
+  to api.rustdesk.com and pointed at RustDesk's own builds, and its Windows automatic update installed them. Both
+  are gone and their two settings are not shown. New versions come from the stores and the Superroute download
+  center.
+- **SRM26 — STUN on SuperRemote's own host (product owner 2026-12-06: "STUN也换成我们自己的").** sQRTC learns a
+  device's public address from `stun:remote.srsr.ca:3479` only (§5.2), so no third party learns which addresses
+  run SuperRemote. STUN itself is not post-quantum and need not be: an answer carries nothing secret, and a forged
+  one cannot impersonate a peer (§5.2). The host is reached over IPv4 and IPv6 (`remote.srsr.ca` A
+  66.70.176.224, AAAA 2607:5300:203:19e0::1, added 2026-12-06).
+- **SRM27 — One switch for sQRTC (product owner 2026-12-06: "同意").** The setting RustDesk calls "Enable WebRTC" is
+  named "sQRTC peer-to-peer": in SuperRemote WebRTC is only ever sQRTC (never used with RustDesk devices, and
+  controllers without the post-quantum layer are refused), so a second, plain WebRTC switch would do nothing. Under
+  it, other STUN / TURN servers can be named (option `ice-servers`).
+- **Not built (product owner 2026-12-06).** Operations run on many machines at once ("先不做这个功能") and the
+  single-app session ("算了也不做").
 
 ## 2. What RustDesk gives us (the base)
 
@@ -90,7 +107,7 @@ our changes (a monthly merge of upstream releases, reviewed).
 | SRM14 | Assisted support (later): an assistant reads the screen and the device logs and proposes steps; any action it takes is confirmed by the person first | Faster first-line support |
 | SRM15 | White label: a client may offer SuperRemote under its own brand for its own devices and customers | As Superroute's other white-label apps |
 
-### 3.1 One app of a remote machine (SRM20, proposal for the build)
+### 3.1 One app of a remote machine (SRM20; the single-app session withdrawn 2026-12-06, not built)
 
 - **Terminal shortcut.** RustDesk already has terminal sessions. A machine's entry in the device list gets shortcuts,
   each a name and a command (for example "Claude Code" → `claude`): opening one starts a terminal session and runs
@@ -354,6 +371,16 @@ shown as not post-quantum.
 Code: `libs/hbb_common/src/webrtc.rs` (`set_post_quantum_key`, the layer in `send_bytes_inner` / `next`),
 `Stream::set_post_quantum_key`; tests on a real WebRTC loopback in `webrtc::tests` and `client::kx_tests`.
 
+**STUN (SRM26).** ICE asks a STUN server for the address a device's packets leave its network with. The default
+is SuperRemote's own server only, `stun:remote.srsr.ca:3479`, answered by `hbbs` itself (`server/src/stun.rs`:
+Binding requests only, XOR-MAPPED-ADDRESS, no state, IPv4 and IPv6 on one socket; `SUPERREMOTE_STUN_PORT`, default
+3479 because the host's LiveKit holds 3478; `0` turns it off). Nothing in it is encrypted, on purpose: the answer
+is the source address every router on the path already sees; a forged answer can only make a direct path fail
+(the session then takes the relay), because ICE's checks are keyed by credentials exchanged over the post-quantum
+signalling and the session by sQRTC's own exchange; and the WebRTC library has no STUN over DTLS. The server must
+answer before a client with this default is released, or every such client goes through the relay. Other STUN or
+TURN servers: option `ice-servers` (a TURN-only list still gets the default STUN first).
+
 ### 5.3 The client and the server (built 2026-12-04)
 
 RustDesk's open-source rendezvous server has no key exchange with its clients (the commercial one has): what a
@@ -605,10 +632,26 @@ programs:
 - 2026-12-05 — ML-DSA-65 identities of servers and devices (SRM7, §5.4), on branch `ml-dsa-identity`: checked by
   the tests named there; not run between two machines, not deployed, the default server's pin not set.
 - Next: the same checks in the browser's controller; the session window, settings and dialogs laid out anew.
+- 2026-12-06 — No software update check (SRM25), branch `drop-update-check`: `check_software_update` /
+  `do_check_software_update` make no request, the Windows automatic update is not started, the settings "Check for
+  software update on startup" and "Auto update" are not shown (desktop and mobile). Compiled; app not run.
+- 2026-12-06 — STUN on the server (SRM26), branch `own-stun`: `server/src/stun.rs` with the RFC 5769 samples and a
+  real socket in its tests; the client's `DEFAULT_ICE_SERVERS` is `stun:remote.srsr.ca:3479`; `webrtc::tests` pass.
+  Not deployed: the server goes first (UDP 3479 checked from outside over IPv4 and IPv6), then the client, both in
+  0.1.8 with the redesigned interface. `remote.srsr.ca` checked over IPv6 the same day: TCP 21115–21117 open,
+  21118 / 21119 closed, `wss://remote.srsr.ca/ws/id` upgrades, as over IPv4.
 
 Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.
 
 ## 11. Open questions
+
+- Several people watching one machine (asked 2026-12-06): capture and encoding already happen once per display
+  and the encoded frame is shared by every viewer's connection (`video_service.rs`, `send_video_frame`); what grows
+  with the viewers is the device's upload (one copy each) and the picture's quality, which follows the slowest
+  viewer. A relay that takes one upload and copies it to each viewer would save the upload; to keep the relay
+  blind it needs a group key (the frame sealed once, the key given to each viewer under that viewer's session
+  key, renewed when a viewer leaves), for watch-only viewers. Proposal only, not decided: worth it when a
+  device's upload is small or many watch at once.
 
 - Does Superroute's hosted server take devices without an account (SRM4), or only enrolled devices, leaving
   account-less use to self-hosted servers?
