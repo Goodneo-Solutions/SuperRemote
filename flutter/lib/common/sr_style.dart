@@ -440,3 +440,26 @@ String srGroupId(String id) {
   }
   return out.toString();
 }
+
+/// A dialog's title with its icon on the tint, as every dialog with an icon shows it.
+class SrDialogTitle extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final Color? color;
+
+  const SrDialogTitle(this.icon, this.text, {Key? key, this.color})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          SrIconBadge(icon, size: 36, color: color),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(text,
+                style: const TextStyle(
+                    fontSize: 18, fontWeight: FontWeight.w700, height: 1.3)),
+          ),
+        ],
+      );
+}

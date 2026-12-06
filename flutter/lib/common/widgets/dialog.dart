@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
@@ -163,12 +164,16 @@ void changeIdDialog() {
                             e.name,
                             style: TextStyle(
                                 color: checked
-                                    ? const Color(0xFF0A9471)
-                                    : Color.fromARGB(255, 198, 86, 157)),
+                                    ? SrColors.online
+                                    : SrColors.orange),
                           ),
-                          backgroundColor: checked
-                              ? const Color(0xFFD0F7ED)
-                              : Color.fromARGB(255, 247, 205, 232));
+                          side: BorderSide.none,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                          backgroundColor: (checked
+                                  ? SrColors.online
+                                  : SrColors.orange)
+                              .withOpacity(0.12));
                     }).toList(),
                   )).marginOnly(bottom: 8)
               : SizedBox.shrink(),
@@ -879,7 +884,7 @@ class _PasswordWidgetState extends State<PasswordWidget> {
         icon: Icon(
             // Based on passwordVisible state choose the icon
             _passwordVisible ? Icons.visibility : Icons.visibility_off,
-            color: MyTheme.lightTheme.primaryColor),
+            color: srMuted(context)),
         onPressed: () {
           // Update the state i.e. toggle the state of passwordVisible variable
           setState(() {
@@ -1119,26 +1124,8 @@ _connectDialog(
     }
 
     return CustomAlertDialog(
-      title: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: MyTheme.accent.withOpacity(0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(Icons.lock_person_rounded,
-                color: Theme.of(context).colorScheme.primary, size: 24),
-          ),
-          Expanded(
-            child: Text(
-              translate('Password Required'),
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-            ).paddingOnly(left: 14),
-          ),
-        ],
-      ),
+      title: SrDialogTitle(
+          Icons.lock_person_rounded, translate('Password Required')),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         osAccountWidget(),
         osUsernameController == null || passwordController == null
@@ -1149,12 +1136,12 @@ _connectDialog(
           margin: const EdgeInsets.only(top: 8),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: const Color(0xFF3DD68C).withOpacity(0.10),
+            color: SrColors.online.withOpacity(0.10),
             borderRadius: BorderRadius.circular(10),
           ),
           child: Row(children: [
             const Icon(Icons.shield_rounded,
-                size: 16, color: Color(0xFF1FA86A)),
+                size: 16, color: SrColors.online),
             Expanded(
               child: Text(
                 translate('password_encrypted_tip'),
@@ -1277,15 +1264,14 @@ void showRequestElevationDialog(
   Widget UacNote = Container(
     padding: EdgeInsets.fromLTRB(10, 8, 8, 8),
     decoration: BoxDecoration(
-      color: MyTheme.currentThemeMode() == ThemeMode.dark
-          ? Color.fromARGB(135, 87, 87, 90)
-          : Colors.grey[100],
-      borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: Colors.grey),
+      color: SrColors.orange.withOpacity(0.09),
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: SrColors.orange.withOpacity(0.35)),
     ),
     child: Row(
       children: [
-        Icon(Icons.info_outline_rounded, size: 20).marginOnly(right: 10),
+        Icon(Icons.info_outline_rounded, size: 20, color: SrColors.orange)
+            .marginOnly(right: 10),
         Expanded(
           child: Text(
             translate('still_click_uac_tip'),
@@ -1449,12 +1435,9 @@ void showRestartRemoteDevice(PeerInfo pi, String id, SessionID sessionId,
     OverlayDialogManager dialogManager) async {
   final res = await dialogManager
       .show<bool>((setState, close, context) => CustomAlertDialog(
-            title: Row(children: [
-              Icon(Icons.warning_rounded, color: Colors.redAccent, size: 28),
-              Flexible(
-                  child: Text(translate("Restart remote device"))
-                      .paddingOnly(left: 10)),
-            ]),
+            title: SrDialogTitle(
+                Icons.restart_alt_rounded, translate("Restart remote device"),
+                color: SrColors.orange),
             content: Text(
                 "${translate('Are you sure you want to restart')} \n${pi.username}@${pi.hostname}($id) ?"),
             actions: [
@@ -1512,13 +1495,7 @@ showSetOSPassword(
     }
 
     return CustomAlertDialog(
-      title: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.password_rounded, color: MyTheme.accent),
-          Text(translate('OS Password')).paddingOnly(left: 10),
-        ],
-      ),
+      title: SrDialogTitle(Icons.password_rounded, translate('OS Password')),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1950,7 +1927,7 @@ int? _validateTrackpadSpeed(String text) {
     BotToast.showText(
       text:
           '${translate('Invalid format')}: $kMinTrackpadSpeed-$kMaxTrackpadSpeed',
-      contentColor: Colors.red,
+      contentColor: SrColors.danger,
     );
     return null;
   }
@@ -1975,7 +1952,7 @@ void _showTrackpadSpeedSaveError(Object error, StackTrace stackTrace) {
   debugPrintStack(stackTrace: stackTrace);
   BotToast.showText(
     text: translate('Failed'),
-    contentColor: Colors.red,
+    contentColor: SrColors.danger,
   );
 }
 
@@ -2030,10 +2007,7 @@ void trackpadSpeedDialog(SessionID sessionId, FFI ffi) {
     }
 
     return CustomAlertDialog(
-      title: Text(
-        translate('Trackpad speed'),
-        style: TextStyle(fontSize: 21),
-      ),
+      title: Text(translate('Trackpad speed')),
       content: TrackpadSpeedWidget(
         value: curSpeed,
         onTextChanged: (text) => speedText = text,
@@ -2059,20 +2033,8 @@ void deleteConfirmDialog(Function onSubmit, String title) async {
       }
 
       return CustomAlertDialog(
-        title: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.delete_rounded,
-              color: Colors.red,
-            ),
-            Expanded(
-              child: Text(title, overflow: TextOverflow.ellipsis).paddingOnly(
-                left: 10,
-              ),
-            ),
-          ],
-        ),
+        title: SrDialogTitle(Icons.delete_outline_rounded, title,
+            color: SrColors.danger),
         content: SizedBox.shrink(),
         actions: [
           dialogButton(
@@ -2216,13 +2178,7 @@ void renameDialog(
     }
 
     return CustomAlertDialog(
-      title: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.edit_rounded, color: MyTheme.accent),
-          Text(translate('Rename')).paddingOnly(left: 10),
-        ],
-      ),
+      title: SrDialogTitle(Icons.edit_rounded, translate('Rename')),
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2306,7 +2262,7 @@ void changeBot({Function()? callback}) async {
               .marginOnly(bottom: 12),
           Row(children: [Expanded(child: codeField)]),
           if (errorText != '')
-            Text(errorText, style: TextStyle(color: Colors.red))
+            Text(errorText, style: TextStyle(color: SrColors.danger))
                 .marginOnly(top: 12),
         ],
       ),
@@ -2524,7 +2480,7 @@ void addPeersToAbDialog(
       showToast(translate('Successful'));
       return true;
     } else {
-      BotToast.showText(text: errMsg, contentColor: Colors.red);
+      BotToast.showText(text: errMsg, contentColor: SrColors.danger);
       return false;
     }
   }
@@ -2555,7 +2511,7 @@ void addPeersToAbDialog(
       if (controller.text != gFFI.abModel.translatedName(currentName.value)) {
         BotToast.showText(
             text: 'illegal address book name: ${controller.text}',
-            contentColor: Colors.red);
+            contentColor: SrColors.danger);
         return;
       }
       isInProgress.value = true;
@@ -2570,13 +2526,8 @@ void addPeersToAbDialog(
     }
 
     return CustomAlertDialog(
-      title: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(IconFont.addressBook, color: MyTheme.accent),
-          Text(translate('Add to address book')).paddingOnly(left: 10),
-        ],
-      ),
+      title: SrDialogTitle(
+          IconFont.addressBook, translate('Add to address book')),
       content: Obx(() => Column(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -2645,16 +2596,11 @@ void setSharedAbPasswordDialog(String abName, Peer peer) {
     }
 
     return CustomAlertDialog(
-      title: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.key, color: MyTheme.accent),
-          Text(translate(peer.password.isEmpty
-                  ? 'Set shared password'
-                  : 'Change Password'))
-              .paddingOnly(left: 10),
-        ],
-      ),
+      title: SrDialogTitle(
+          Icons.key_rounded,
+          translate(peer.password.isEmpty
+              ? 'Set shared password'
+              : 'Change Password')),
       content: Obx(() => Column(children: [
             TextField(
               controller: controller,
@@ -2664,7 +2610,7 @@ void setSharedAbPasswordDialog(String abName, Peer peer) {
                 suffixIcon: IconButton(
                   icon: Icon(
                       passwordVisible ? Icons.visibility : Icons.visibility_off,
-                      color: MyTheme.lightTheme.primaryColor),
+                      color: srMuted(context)),
                   onPressed: () {
                     setState(() {
                       passwordVisible = !passwordVisible;
@@ -2675,7 +2621,7 @@ void setSharedAbPasswordDialog(String abName, Peer peer) {
             ).workaroundFreezeLinuxMint(),
             if (!gFFI.abModel.current.isPersonal())
               Row(children: [
-                Icon(Icons.info, color: Colors.amber).marginOnly(right: 4),
+                Icon(Icons.info_outline_rounded, color: SrColors.orange, size: 18).marginOnly(right: 6),
                 Text(
                   translate('share_warning_tip'),
                   style: TextStyle(fontSize: 12),
@@ -2697,7 +2643,7 @@ void setSharedAbPasswordDialog(String abName, Peer peer) {
             icon: Icon(Icons.delete_outline_rounded),
             onPressed: () => change(''),
             buttonStyle: ButtonStyle(
-                backgroundColor: MaterialStatePropertyAll(Colors.red)),
+                backgroundColor: MaterialStatePropertyAll(SrColors.danger)),
           ),
         Obx(() => dialogButton(
               "OK",

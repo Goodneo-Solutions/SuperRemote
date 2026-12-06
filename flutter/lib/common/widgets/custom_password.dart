@@ -1,5 +1,6 @@
 // https://github.com/rodrigobastosv/fancy_password_field
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:get/get.dart';
 import 'package:password_strength/password_strength.dart';
@@ -119,11 +120,11 @@ class PasswordStrengthIndicator extends StatelessWidget {
 
   Color _getColor(double strength) {
     if (strength < weakMedium) {
-      return Colors.yellow;
+      return SrColors.orange;
     } else if (strength < mediumStrong) {
-      return MyTheme.accent;
+      return SrColors.light;
     } else {
-      return Colors.green;
+      return SrColors.online;
     }
   }
 }
