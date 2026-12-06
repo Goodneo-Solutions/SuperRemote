@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/superroute.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:get/get.dart';
 
 import 'home_page.dart';
@@ -61,15 +62,9 @@ class _MachinesPageState extends State<MachinesPage> {
     });
   }
 
-  Color get _muted =>
-      (Theme.of(context).textTheme.bodyMedium?.color ?? Colors.black)
-          .withOpacity(0.55);
+  Color get _muted => srMuted(context);
 
-  BoxDecoration get _card => BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Theme.of(context).dividerColor),
-      );
+  BoxDecoration get _card => srCardDecoration(context);
 
   IconData _platformIcon(String platform) {
     final p = platform.toLowerCase();
@@ -92,7 +87,7 @@ class _MachinesPageState extends State<MachinesPage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
               child: Text(_message,
-                  style: const TextStyle(color: MyTheme.attention)),
+                  style: const TextStyle(color: SrColors.orange)),
             ),
           Expanded(child: signedIn ? _machines() : _signIn()),
         ],
@@ -109,6 +104,10 @@ class _MachinesPageState extends State<MachinesPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            const Align(
+                alignment: Alignment.centerLeft,
+                child: SrIconBadge(Icons.account_circle_rounded, size: 38)),
+            const SizedBox(height: 12),
             Text(translate('Sign in with Superroute'),
                 style:
                     const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
@@ -128,7 +127,8 @@ class _MachinesPageState extends State<MachinesPage> {
               decoration: InputDecoration(labelText: translate('Password')),
             ),
             const SizedBox(height: 18),
-            ElevatedButton(
+            FilledButton(
+              style: srPrimaryButtonStyle(),
               onPressed: _busy
                   ? null
                   : () => _run(() async {
@@ -139,7 +139,7 @@ class _MachinesPageState extends State<MachinesPage> {
                         return _account.loadDevices();
                       }),
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
+                padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Text(translate('Sign in')),
               ),
             ),
@@ -156,13 +156,14 @@ class _MachinesPageState extends State<MachinesPage> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 20),
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+            child: Text(translate('My machines'), style: srTitleStyle),
+          ),
           if (devices.isEmpty && !_busy)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 40),
-              child: Center(
-                  child: Text(translate('No machines'),
-                      style: TextStyle(color: _muted))),
-            ),
+            SrEmptyState(
+                icon: Icons.devices_other_rounded,
+                text: translate('No machines')),
           ...devices.map(_machine),
           const SizedBox(height: 8),
           Container(
@@ -176,11 +177,15 @@ class _MachinesPageState extends State<MachinesPage> {
                     textCapitalization: TextCapitalization.characters,
                     decoration: InputDecoration(
                       border: InputBorder.none,
+                      filled: false,
+                      icon: Icon(Icons.add_link_rounded, color: _muted),
                       hintText: translate('Pairing code'),
                     ),
                   ),
                 ),
                 TextButton(
+                  style: TextButton.styleFrom(
+                      foregroundColor: srAccent(context)),
                   onPressed: _busy
                       ? null
                       : () => _run(() async {
@@ -196,6 +201,8 @@ class _MachinesPageState extends State<MachinesPage> {
           const SizedBox(height: 10),
           Row(
             children: [
+              Icon(Icons.account_circle_rounded, size: 18, color: _muted),
+              const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   [_account.name.value, _account.email.value]
@@ -230,16 +237,7 @@ class _MachinesPageState extends State<MachinesPage> {
         children: [
           Row(
             children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: MyTheme.accentLight.withOpacity(0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(_platformIcon(device.platform),
-                    size: 21, color: MyTheme.accent),
-              ),
+              SrIconBadge(_platformIcon(device.platform), size: 38),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -252,7 +250,7 @@ class _MachinesPageState extends State<MachinesPage> {
                             fontSize: 15.5, fontWeight: FontWeight.w600)),
                     Text(
                       device.reachable
-                          ? device.remoteId
+                          ? srGroupId(device.remoteId)
                           : translate('Not announced yet'),
                       style: TextStyle(fontSize: 12.5, color: _muted),
                     ),
@@ -260,14 +258,10 @@ class _MachinesPageState extends State<MachinesPage> {
                 ),
               ),
               if (device.status != null)
-                Container(
-                  width: 9,
-                  height: 9,
-                  margin: const EdgeInsets.only(right: 8),
-                  decoration: BoxDecoration(
-                    color: online ? const Color(0xFF22B573) : Colors.grey,
-                    shape: BoxShape.circle,
-                  ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: SrStatusDot(online ? SrColors.online : Colors.grey,
+                      size: 9),
                 ),
             ],
           ),
@@ -275,7 +269,9 @@ class _MachinesPageState extends State<MachinesPage> {
           Row(
             children: [
               Expanded(
-                child: ElevatedButton(
+                child: FilledButton(
+                  style: srPrimaryButtonStyle(
+                      padding: const EdgeInsets.symmetric(vertical: 11)),
                   onPressed: enabled ? () => open() : null,
                   child: Text(translate('Desktop')),
                 ),
@@ -283,16 +279,46 @@ class _MachinesPageState extends State<MachinesPage> {
               const SizedBox(width: 8),
               PopupMenuButton<TerminalShortcut?>(
                 enabled: enabled,
-                icon: Icon(Icons.terminal_rounded,
-                    color: enabled
-                        ? MyTheme.accent
-                        : Theme.of(context).disabledColor),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                        color: enabled
+                            ? srAccent(context)
+                            : Theme.of(context).disabledColor),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.terminal_rounded,
+                        size: 18,
+                        color: enabled
+                            ? srAccent(context)
+                            : Theme.of(context).disabledColor),
+                    Icon(Icons.arrow_drop_down_rounded,
+                        size: 18,
+                        color: enabled
+                            ? srAccent(context)
+                            : Theme.of(context).disabledColor),
+                  ]),
+                ),
                 itemBuilder: (_) => [
                   PopupMenuItem<TerminalShortcut?>(
-                      value: null, child: Text(translate('Terminal'))),
+                      value: null,
+                      child: Row(children: [
+                        const Icon(Icons.terminal_rounded, size: 17),
+                        const SizedBox(width: 8),
+                        Text(translate('Terminal')),
+                      ])),
                   ...TerminalShortcut.load().map((s) =>
                       PopupMenuItem<TerminalShortcut?>(
-                          value: s, child: Text(s.name))),
+                          value: s,
+                          child: Row(children: [
+                            const Icon(Icons.bolt_rounded,
+                                size: 17, color: SrColors.orange),
+                            const SizedBox(width: 8),
+                            Text(s.name),
+                          ]))),
                 ],
                 onSelected: (shortcut) =>
                     open(shortcut: shortcut, terminal: true),
