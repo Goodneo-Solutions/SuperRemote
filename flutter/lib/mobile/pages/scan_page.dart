@@ -8,6 +8,8 @@ import 'package:qr_code_scanner_plus/qr_code_scanner_plus.dart';
 import 'package:zxing2/qrcode.dart';
 
 import '../../common.dart';
+import '../../common/sr_style.dart';
+import '../widgets/sr_mobile.dart';
 import '../../models/platform_model.dart';
 import '../widgets/dialog.dart';
 
@@ -34,8 +36,8 @@ class _ScanPageState extends State<ScanPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Scan QR'),
+      appBar: srAppBar(
+        title: Text(translate('Scan QR')),
         actions: [
           _buildImagePickerButton(),
           _buildFlashToggleButton(),
@@ -55,10 +57,12 @@ class _ScanPageState extends State<ScanPage> {
       key: qrKey,
       onQRViewCreated: _onQRViewCreated,
       overlay: QrScannerOverlayShape(
-        borderColor: Colors.red,
-        borderRadius: 10,
-        borderLength: 30,
-        borderWidth: 10,
+        // SuperRemote: the frame in the brand's light blue, rounded.
+        borderColor: SrColors.light,
+        borderRadius: 18,
+        borderLength: 34,
+        borderWidth: 6,
+        overlayColor: SrColors.deep.withOpacity(0.55),
         cutOutSize: scanArea,
       ),
       onPermissionSet: (ctrl, p) => _onPermissionSet(context, ctrl, p),
@@ -111,17 +115,17 @@ class _ScanPageState extends State<ScanPage> {
   Widget _buildImagePickerButton() {
     return IconButton(
       color: Colors.white,
-      icon: Icon(Icons.image_search),
-      iconSize: 32.0,
+      icon: Icon(Icons.image_search_rounded),
+      iconSize: 26.0,
       onPressed: _pickImage,
     );
   }
 
   Widget _buildFlashToggleButton() {
     return IconButton(
-      color: Colors.yellow,
-      icon: Icon(Icons.flash_on),
-      iconSize: 32.0,
+      color: SrColors.orange,
+      icon: Icon(Icons.flash_on_rounded),
+      iconSize: 26.0,
       onPressed: () async {
         await controller?.toggleFlash();
       },
@@ -131,8 +135,8 @@ class _ScanPageState extends State<ScanPage> {
   Widget _buildCameraSwitchButton() {
     return IconButton(
       color: Colors.white,
-      icon: Icon(Icons.switch_camera),
-      iconSize: 32.0,
+      icon: Icon(Icons.cameraswitch_rounded),
+      iconSize: 26.0,
       onPressed: () async {
         await controller?.flipCamera();
       },

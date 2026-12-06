@@ -8,6 +8,8 @@ import 'package:get/get.dart';
 import 'package:toggle_switch/toggle_switch.dart';
 
 import '../../common.dart';
+import '../../common/sr_style.dart';
+import '../widgets/sr_mobile.dart';
 import '../../common/widgets/dialog.dart';
 import '../../consts.dart';
 import '../../utils/android_documents.dart';
@@ -110,7 +112,7 @@ class _FileManagerPageState extends State<FileManagerPage> {
           continue;
         }
         final destination =
-          PathUtil.join(importDirectory, name, importIsWindows);
+            PathUtil.join(importDirectory, name, importIsWindows);
         var overwrite = false;
         if (await File(destination).exists()) {
           final overwriteResult = await model.showFileConfirmDialog(
@@ -120,8 +122,7 @@ class _FileManagerPageState extends State<FileManagerPage> {
           overwrite = true;
         }
         try {
-          final success = await gFFI.invokeMethod(
-              AndroidChannel.kImportFile,
+          final success = await gFFI.invokeMethod(AndroidChannel.kImportFile,
               {'uri': uri, 'path': destination, 'overwrite': overwrite});
           if (success == true) {
             imported++;
@@ -170,8 +171,8 @@ class _FileManagerPageState extends State<FileManagerPage> {
 
   Future<void> _exportFile(Entry entry) async {
     try {
-      final exported = await _runAndroidDocumentPicker(() => gFFI
-          .invokeMethod(AndroidChannel.kExportFile, {'path': entry.path}));
+      final exported = await _runAndroidDocumentPicker(() =>
+          gFFI.invokeMethod(AndroidChannel.kExportFile, {'path': entry.path}));
       if (exported == true) {
         showToast(translate('Successful'));
       }
@@ -313,29 +314,33 @@ class _FileManagerPageState extends State<FileManagerPage> {
         return false;
       },
       child: Scaffold(
-        // backgroundColor: MyTheme.grayBg,
+        backgroundColor: srPageColor(context),
         appBar: AppBar(
+          flexibleSpace: srAppBarBackground(),
+          foregroundColor: Colors.white,
+          iconTheme: const IconThemeData(color: Colors.white),
+          actionsIconTheme: const IconThemeData(color: Colors.white),
           leading: Row(children: [
             IconButton(
-                icon: Icon(Icons.close),
+                icon: Icon(Icons.close_rounded),
                 onPressed: () => clientClose(gFFI.sessionId, gFFI)),
           ]),
           centerTitle: true,
+          // SuperRemote: this side / the other side as a white choice on the brand bar.
           title: ToggleSwitch(
             initialLabelIndex: showLocal ? 0 : 1,
-            activeBgColor: [MyTheme.idColor],
-            inactiveBgColor: Theme.of(context).brightness == Brightness.light
-                ? MyTheme.grayBg
-                : null,
-            inactiveFgColor: Theme.of(context).brightness == Brightness.light
-                ? Colors.black54
-                : null,
+            activeBgColor: const [Colors.white],
+            activeFgColor: SrColors.primary,
+            inactiveBgColor: Colors.white.withOpacity(0.16),
+            inactiveFgColor: Colors.white,
+            cornerRadius: 10,
+            radiusStyle: true,
             totalSwitches: 2,
             minWidth: 100,
             fontSize: 15,
             iconSize: 18,
             labels: [translate("Local"), translate("Remote")],
-            icons: [Icons.phone_android_sharp, Icons.screen_share],
+            icons: [Icons.phone_android_rounded, Icons.computer_rounded],
             onToggle: (index) {
               final current = showLocal ? 0 : 1;
               if (index != current) {
@@ -357,7 +362,7 @@ class _FileManagerPageState extends State<FileManagerPage> {
                             Icon(Icons.storage_outlined,
                                 color: Theme.of(context).iconTheme.color),
                             SizedBox(width: 5),
-                            Text(translate('RustDesk storage')),
+                            Text(translate('App storage')),
                           ],
                         ),
                       ),
@@ -582,8 +587,7 @@ class _FileManagerPageState extends State<FileManagerPage> {
                     IconButton(
                       tooltip: translate("Save as"),
                       icon: Icon(Icons.save_alt),
-                      onPressed: () =>
-                          _exportFile(selectedItems!.items.single),
+                      onPressed: () => _exportFile(selectedItems!.items.single),
                     )
                   else
                     IconButton(
@@ -763,8 +767,13 @@ class _FileManagerViewState extends State<FileManagerView> {
               return widget.selectMode.value != SelectMode.none &&
                   widget.selectMode.value.eq(controller.selectedItems.isLocal);
             }();
-            return Card(
+            // SuperRemote: each entry a row of an sr card, folders in the brand blue.
+            return Container(
+              margin: const EdgeInsets.fromLTRB(10, 3, 10, 3),
+              decoration: srCardDecoration(context, radius: 12),
+              clipBehavior: Clip.antiAlias,
               child: ListTile(
+                selectedTileColor: srTint(context),
                 leading: entries[index].isDrive
                     ? Padding(
                         padding: EdgeInsets.symmetric(vertical: 8),
@@ -775,18 +784,19 @@ class _FileManagerViewState extends State<FileManagerView> {
                                 .iconTheme
                                 .color
                                 ?.withOpacity(0.7)))
-                    : Icon(
+                    : SrIconBadge(
                         entries[index].isFile
-                            ? Icons.feed_outlined
-                            : Icons.folder,
-                        size: 40),
+                            ? Icons.insert_drive_file_outlined
+                            : Icons.folder_rounded,
+                        size: 40,
+                        color: entries[index].isFile ? Colors.grey : null),
                 title: Text(entries[index].name),
                 selected: selected,
                 subtitle: entries[index].isDrive
                     ? null
                     : Text(
                         "${entries[index].lastModified().toString().replaceAll(".000", "")}   $sizeStr",
-                        style: TextStyle(fontSize: 12, color: MyTheme.darkGray),
+                        style: TextStyle(fontSize: 12, color: srMuted(context)),
                       ),
                 trailing: entries[index].isDrive
                     ? null
@@ -890,7 +900,10 @@ class _FileManagerViewState extends State<FileManagerView> {
   }
 
   Widget headTools() => Container(
-          child: Row(
+      margin: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+      padding: const EdgeInsets.only(left: 4),
+      decoration: srCardDecoration(context, radius: 12),
+      child: Row(
         children: [
           Expanded(child: Obx(() {
             final home = controller.options.value.home;
@@ -912,23 +925,24 @@ class _FileManagerViewState extends State<FileManagerView> {
                 }
                 controller.openDirectory(path);
               }),
-              divider: Icon(Icons.chevron_right),
+              divider: Icon(Icons.chevron_right_rounded,
+                  size: 18, color: srMuted(context)),
               overflow: ScrollableOverflow(controller: _breadCrumbScroller),
             );
           })),
           Row(
             children: [
               IconButton(
-                icon: Icon(Icons.arrow_back),
+                icon: Icon(Icons.arrow_back_rounded),
                 onPressed: controller.goBack,
               ),
               IconButton(
-                icon: Icon(Icons.arrow_upward),
+                icon: Icon(Icons.arrow_upward_rounded),
                 onPressed: controller.goToParentDirectory,
               ),
               PopupMenuButton<SortBy>(
                   tooltip: "",
-                  icon: Icon(Icons.sort),
+                  icon: Icon(Icons.sort_rounded),
                   itemBuilder: (context) {
                     return SortBy.values
                         .map((e) => PopupMenuItem(
@@ -961,14 +975,14 @@ class _FileManagerViewState extends State<FileManagerView> {
               padding: EdgeInsets.fromLTRB(30, 5, 30, 0),
               child: Text(
                 AndroidDocuments.displayPath(controller.directory.value.path),
-                style: TextStyle(color: MyTheme.darkGray),
+                style: TextStyle(color: srMuted(context)),
               ),
             ),
             Padding(
               padding: EdgeInsets.all(2),
               child: Text(
                 "${translate("Total")}: ${controller.directory.value.entries.length} ${translate("items")}",
-                style: TextStyle(color: MyTheme.darkGray),
+                style: TextStyle(color: srMuted(context)),
               ),
             )
           ],
@@ -981,7 +995,7 @@ class _FileManagerViewState extends State<FileManagerView> {
     final breadCrumbList = [
       BreadCrumbItem(
           content: IconButton(
-        icon: Icon(Icons.home_filled),
+        icon: Icon(Icons.home_rounded, color: srAccent(context)),
         onPressed: onHome,
       ))
     ];
@@ -1019,38 +1033,46 @@ class BottomSheetBody extends StatelessWidget {
             height: 65,
             alignment: Alignment.centerLeft,
             decoration: BoxDecoration(
-                color: MyTheme.accent50,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(10))),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 15),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
+                gradient: SrColors.brandAcross,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+            child: IconTheme.merge(
+                data: const IconThemeData(color: Colors.white),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 15),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      leading,
-                      SizedBox(width: 16),
-                      Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      Row(
                         children: [
-                          Text(title, style: TextStyle(fontSize: 18)),
-                          Text(text,
-                              style: TextStyle(fontSize: 14)) // TODO color
+                          leading,
+                          SizedBox(width: 16),
+                          Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(title,
+                                  style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white)),
+                              Text(text,
+                                  style: TextStyle(
+                                      fontSize: 13, color: Colors.white70))
+                            ],
+                          )
                         ],
-                      )
+                      ),
+                      Row(children: () {
+                        _actions.add(IconButton(
+                          color: Colors.white,
+                          icon: Icon(Icons.cancel_outlined),
+                          onPressed: onCanceled,
+                        ));
+                        return _actions;
+                      }())
                     ],
                   ),
-                  Row(children: () {
-                    _actions.add(IconButton(
-                      icon: Icon(Icons.cancel_outlined),
-                      onPressed: onCanceled,
-                    ));
-                    return _actions;
-                  }())
-                ],
-              ),
-            ));
+                )));
       },
       onClosing: () {},
       // backgroundColor: MyTheme.grayBg,

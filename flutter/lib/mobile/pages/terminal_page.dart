@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/models/input_modifier_utils.dart';
 import 'package:flutter_hbb/models/model.dart';
@@ -547,7 +548,7 @@ class _TerminalPageState extends State<TerminalPage>
             width: 44, // iOS standard tap target size
             height: 44,
             decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.5), // Half transparency
+              color: SrColors.deep.withOpacity(0.7), // Half transparency
               shape: BoxShape.circle,
             ),
             child: Material(
@@ -583,8 +584,12 @@ class _TerminalPageState extends State<TerminalPage>
       bottom: _sysKeyboardHeight,
       child: Container(
         key: _keyboardKey,
-        color: Theme.of(context).scaffoldBackgroundColor,
-        padding: EdgeInsets.zero,
+        // SuperRemote: the extra keys on a card-coloured strip with a thin line on top.
+        decoration: BoxDecoration(
+          color: srCardColor(context),
+          border: Border(top: BorderSide(color: srLineColor(context))),
+        ),
+        padding: const EdgeInsets.only(top: 4, bottom: 2),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
@@ -681,6 +686,9 @@ class _TerminalPageState extends State<TerminalPage>
         style: ElevatedButton.styleFrom(
           minimumSize: const Size(terminalKeyboardKeyWidth, 32),
           padding: EdgeInsets.zero,
+          elevation: 0,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           textStyle: const TextStyle(fontSize: 12),
           backgroundColor:
               Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -720,9 +728,12 @@ class _TerminalPageState extends State<TerminalPage>
         style: ElevatedButton.styleFrom(
           minimumSize: const Size(terminalKeyboardKeyWidth, 32),
           padding: EdgeInsets.zero,
+          elevation: 0,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           textStyle: const TextStyle(fontSize: 12),
           backgroundColor: isLocked
-              ? MyTheme.accent
+              ? SrColors.primary
               : Theme.of(context).colorScheme.surfaceContainerHighest,
           foregroundColor: isLocked
               ? Colors.white
@@ -744,6 +755,8 @@ class _TerminalPageState extends State<TerminalPage>
       style: ElevatedButton.styleFrom(
         minimumSize: const Size(terminalKeyboardKeyWidth, 32),
         padding: EdgeInsets.zero,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         textStyle: const TextStyle(fontSize: 12),
         backgroundColor:
             Theme.of(context).colorScheme.surfaceContainerHighest,
