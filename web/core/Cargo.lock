@@ -2521,6 +2521,7 @@ dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.4.3",
  "hbb_common",
+ "ml-dsa",
  "ml-kem",
  "protobuf",
  "protobuf-codegen",

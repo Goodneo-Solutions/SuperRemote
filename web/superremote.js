@@ -70,6 +70,9 @@ class Session {
     await load(this.o.wasm);
     this.core = await this._core();
     if (this.over) return;
+    // The pin of the server's ML-DSA-65 identity key (SuperRemote's network): with it the server and
+    // the device prove who they are with ML-DSA-65 too, and 'connected' says pq_authenticated.
+    if (this.o.serverPqPin && this.o.network !== 'rustdesk') this.core.pinServer(String(this.o.serverPqPin));
     this._state('connecting');
     this.rendezvous = this._socket(this.o.rendezvous, (frame) => this.core.rendezvousIn(frame), true);
     // A SuperRemote server speaks first and this sends nothing; a RustDesk server waits for the request.

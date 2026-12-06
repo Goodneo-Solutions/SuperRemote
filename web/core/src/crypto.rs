@@ -207,3 +207,47 @@ pub fn uuid_v4() -> String {
         &hex[20..32]
     )
 }
+
+// --- ML-DSA-65 identities (docs/DESIGN.md SRM7, §5.4), as hbb_common::pq_sign ---
+
+/// A device signs its identity message of one connection.
+pub const DEVICE_IDENTITY_DOMAIN: &[u8] = b"superremote-device-identity-v1\n";
+/// A server signs its key exchange offer of one connection.
+pub const SERVER_KX_DOMAIN: &[u8] = b"superremote-server-kx-v1\n";
+const PQ_PIN_CONTEXT: &[u8] = b"superremote-mldsa65-pin-v1";
+pub const PQ_PIN_LEN: usize = 32;
+const PQ_PUBLIC_KEY_LEN: usize = 1952;
+
+/// Whether `signature` is the ML-DSA-65 key's signature of `message` under `domain`: pure
+/// ML-DSA-65, empty context, over the domain line followed by the message.
+pub fn pq_verify(public_key: &[u8], domain: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa65, Signature, VerifyingKey};
+    let Ok(key) = EncodedVerifyingKey::<MlDsa65>::try_from(public_key) else {
+        return false;
+    };
+    let Some(signature) = EncodedSignature::<MlDsa65>::try_from(signature)
+        .ok()
+        .and_then(|s| Signature::<MlDsa65>::decode(&s))
+    else {
+        return false;
+    };
+    let mut signed = Vec::with_capacity(domain.len() + message.len());
+    signed.extend_from_slice(domain);
+    signed.extend_from_slice(message);
+    VerifyingKey::<MlDsa65>::decode(&key).verify_with_context(&signed, &[], &signature)
+}
+
+/// Whether `public_key` is the ML-DSA-65 key a pin names: the pin is the keyed BLAKE2b-256 of
+/// the key, as the application and the server make it.
+pub fn pq_pinned(pin: &[u8], public_key: &[u8]) -> bool {
+    use blake2::digest::{consts::U32, KeyInit, Mac};
+    if pin.len() != PQ_PIN_LEN || public_key.len() != PQ_PUBLIC_KEY_LEN {
+        return false;
+    }
+    let Ok(mut mac) = <blake2::Blake2bMac<U32> as KeyInit>::new_from_slice(PQ_PIN_CONTEXT) else {
+        return false;
+    };
+    Mac::update(&mut mac, public_key);
+    // Constant time: `verify_slice` compares so.
+    mac.verify_slice(pin).is_ok()
+}

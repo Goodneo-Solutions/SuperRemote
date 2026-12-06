@@ -202,6 +202,25 @@ reaches a device through the relay only, and until now the hosted server relayed
 Tested in the server's and the browser core's own tests. Not run: a server deployed with these rules, and a
 session with a real device.
 
+### 3.2c The browser checks the ML-DSA-65 identities (SRM7; built 2026-12-05 on branch `ml-dsa-identity`)
+
+The browser's controller made the post-quantum exchanges and knew both ends by their Ed25519 signatures
+alone. It now checks what the application checks (§5.4):
+
+- **The server.** A page that holds the pin of the server's ML-DSA-65 key (`serverPqPin` on a session,
+  `WebController.pinServer`; the pin is what the server writes to `id_mldsa65.pin`) takes an offer of the
+  rendezvous server or the relay only with that key and its signature of the signed parameters. Without a pin
+  the server is known by its Ed25519 key, as before.
+- **The device.** When the server's word for the device carries an ML-DSA-65 key, the device's identity message
+  must carry that key's signature, pin or no pin: a device with a registered key always signs.
+- **What the page is told.** `connected` says `pq_authenticated: true` when the pinned server signed and the
+  device proved its key — the chain pin → server → device's key → device's signature. In every other case it is
+  false and the session is what it was.
+- RustDesk's network has no such keys: a pin is refused there and nothing is checked.
+
+Tested against the application's own signer and pin (`web/core/tests/interop.rs`). Not run: against a deployed
+server, whose pin a page must be given first.
+
 ## 4. Access: without an account, or through a sign-in provider
 
 ### 4.1 Without signing in (SRM4)

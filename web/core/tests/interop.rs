@@ -240,7 +240,8 @@ fn a_whole_session_against_the_application_s_code() {
             hostname: "host".into(),
             username: "user".into(),
             platform: "Linux".into(),
-            post_quantum: true
+            post_quantum: true,
+            pq_authenticated: false
         }
     );
 
@@ -927,4 +928,213 @@ fn a_grant_s_session_never_turns_to_a_password() {
     refused.set_login_response(lresp);
     let actions = controller.relay_in(&device.enc(&refused.write_to_bytes().unwrap()));
     assert!(matches!(actions[..], [Action::Failed(_)]));
+}
+
+// --- ML-DSA-65 identities (SRM7) ---
+
+#[derive(Clone, Copy, PartialEq)]
+enum DeviceSigns {
+    Itself,
+    Nothing,
+    AnotherMessage,
+    WithAnotherKey,
+}
+
+/// A session up to the device's admission, with the server pinned or not, the device's
+/// ML-DSA-65 key registered on the server or not, and what the device signs. Answers whether
+/// the page is told both ends proved themselves, or what the controller refused with.
+#[derive(Clone, Copy, PartialEq)]
+enum Pin {
+    None,
+    TheServer,
+    AnotherServer,
+}
+
+fn identity_session(
+    pin: Pin,
+    registered: bool,
+    device: DeviceSigns,
+) -> Result<bool, String> {
+    use hbb_common::pq_sign;
+    let failed = |actions: &[Action]| match actions {
+        [Action::Failed(text)] => Some(text.clone()),
+        _ => None,
+    };
+    let (server_pk, server_sk) = sign::gen_keypair();
+    let (device_pk, device_sk) = sign::gen_keypair();
+    let device_identity = pq_sign::Identity::from_ed25519(&device_sk.0).unwrap();
+    let id = "123456789".to_owned();
+    let mut controller = Controller::new(Config {
+        server_key: b64(&server_pk.0),
+        device_id: id.clone(),
+        grant: "srg1.test".to_owned(),
+        ..Default::default()
+    })
+    .unwrap();
+    if pin != Pin::None {
+        let pinned = if pin == Pin::TheServer { server_sk.clone() } else { sign::gen_keypair().1 };
+        let identity = pq_sign::Identity::from_ed25519(&pinned.0).unwrap();
+        controller.pin_server(&b64(&pq_sign::pin(identity.public_key()))).unwrap();
+    }
+
+    let (offer_msg, offer) = hbb_common::rendezvous_kx::offer(&server_sk);
+    let mut out = app::RendezvousMessage::new();
+    out.set_key_exchange(offer_msg);
+    let actions = controller.rendezvous_in(&out.write_to_bytes().unwrap());
+    if let Some(text) = failed(&actions) {
+        return Err(text);
+    }
+    let answer = app::RendezvousMessage::parse_from_bytes(&frame(&actions[0])).unwrap();
+    let Some(app::rendezvous_message::Union::KeyExchange(answer)) = answer.union else {
+        panic!("no answer to the key exchange");
+    };
+    let mut keys = offer.accept(&answer, true).unwrap();
+
+    let vouched = sign::sign(
+        &app::IdPk {
+            id: id.clone(),
+            pk: device_pk.0.to_vec().into(),
+            pq_sign_pk: if registered {
+                device_identity.public_key().to_vec().into()
+            } else {
+                Default::default()
+            },
+            ..Default::default()
+        }
+        .write_to_bytes()
+        .unwrap(),
+        &server_sk,
+    );
+    let mut rr = app::RelayResponse {
+        uuid: "0b0f6a52-6f0b-4f43-9a55-6a2b8f3f8a11".to_owned(),
+        relay_server: "relay.example.test:21117".to_owned(),
+        ..Default::default()
+    };
+    rr.set_pk(vouched.into());
+    let mut out = app::RendezvousMessage::new();
+    out.set_relay_response(rr);
+    controller.rendezvous_in(&keys.send.enc(&out.write_to_bytes().unwrap()));
+    let _ = server_exchange(&server_sk, |f| controller.relay_in(f));
+
+    let (box_pk, box_sk) = box_::gen_keypair();
+    let responder = pq_kx::Responder::new();
+    let signed_id = sign::sign(
+        &app::IdPk {
+            id: id.clone(),
+            pk: box_pk.0.to_vec().into(),
+            kx_version: KX_VERSION_LATEST,
+            pq_kem_pk: responder.encapsulation_key().to_vec().into(),
+            ..Default::default()
+        }
+        .write_to_bytes()
+        .unwrap(),
+        &device_sk,
+    );
+    let pq_signature = match device {
+        DeviceSigns::Itself => device_identity.sign(pq_sign::DEVICE_IDENTITY_DOMAIN, &signed_id),
+        DeviceSigns::Nothing => Vec::new(),
+        DeviceSigns::AnotherMessage => device_identity.sign(pq_sign::DEVICE_IDENTITY_DOMAIN, b"another"),
+        DeviceSigns::WithAnotherKey => pq_sign::Identity::from_ed25519(&sign::gen_keypair().1 .0)
+            .unwrap()
+            .sign(pq_sign::DEVICE_IDENTITY_DOMAIN, &signed_id),
+    };
+    let mut hello = web_msg::Message::new();
+    hello.set_signed_id(web_msg::SignedId {
+        id: signed_id,
+        pq_signature,
+        ..Default::default()
+    });
+    let actions = controller.relay_in(&hello.write_to_bytes().unwrap());
+    if let Some(text) = failed(&actions) {
+        return Err(text);
+    }
+    let reply = web_msg::Message::parse_from_bytes(&frame(&actions[0])).unwrap();
+    let pk = reply.public_key();
+    let classic = Encrypt::decode(&pk.symmetric_value, &pk.asymmetric_value, &box_sk).unwrap();
+    let key = responder.session_key(&classic, &pk.pq_ciphertext).unwrap();
+    let mut session = Encrypt::new_split(
+        key,
+        false,
+        &KxTranscript {
+            initiator_pk: &pk.asymmetric_value,
+            responder_pk: &box_pk.0,
+            advertised: KX_VERSION_LATEST,
+            picked: pk.kx_version,
+        },
+    )
+    .unwrap();
+    let mut challenge = web_msg::Message::new();
+    challenge.set_hash(web_msg::Hash { salt: "s".into(), challenge: "c".into(), ..Default::default() });
+    controller.relay_in(&session.enc(&challenge.write_to_bytes().unwrap()));
+    match &admit(&mut controller, &mut session, web_msg::PeerInfo::default())[0] {
+        Action::Connected { post_quantum: true, pq_authenticated, .. } => Ok(*pq_authenticated),
+        other => panic!("not connected: {other:?}"),
+    }
+}
+
+#[test]
+fn a_pinned_server_and_a_device_that_signs_are_both_proved_with_ml_dsa() {
+    assert_eq!(identity_session(Pin::TheServer, true, DeviceSigns::Itself), Ok(true));
+    // A device from before, with no ML-DSA-65 key on the pinned server: taken, and not proved.
+    assert_eq!(identity_session(Pin::TheServer, false, DeviceSigns::Nothing), Ok(false));
+    // A pin of another server's key: whoever answers is not the pinned server.
+    assert!(identity_session(Pin::AnotherServer, true, DeviceSigns::Itself)
+        .unwrap_err()
+        .contains("post-quantum identity key"));
+    // Without a pin nothing says whose ML-DSA-65 key the server's would be: the session is
+    // post-quantum and its ends are known by their Ed25519 keys alone.
+    assert_eq!(identity_session(Pin::None, true, DeviceSigns::Itself), Ok(false));
+    assert_eq!(identity_session(Pin::None, false, DeviceSigns::Nothing), Ok(false));
+}
+
+#[test]
+fn a_device_with_a_registered_ml_dsa_key_always_signs_with_it() {
+    for wrong in [DeviceSigns::Nothing, DeviceSigns::AnotherMessage, DeviceSigns::WithAnotherKey] {
+        assert!(identity_session(Pin::None, true, wrong)
+            .unwrap_err()
+            .contains("did not prove its post-quantum identity key"));
+    }
+    // A device from before, without a key on the server: a signature it sends says nothing.
+    assert_eq!(identity_session(Pin::None, false, DeviceSigns::Itself), Ok(false));
+}
+
+#[test]
+fn the_pin_and_the_signatures_are_the_application_s() {
+    use hbb_common::pq_sign;
+    let (_, sk) = sign::gen_keypair();
+    let identity = pq_sign::Identity::from_ed25519(&sk.0).unwrap();
+    let pin = pq_sign::pin(identity.public_key());
+    assert!(superremote_web_core::crypto::pq_pinned(&pin, identity.public_key()));
+    let other = pq_sign::Identity::from_ed25519(&sign::gen_keypair().1 .0).unwrap();
+    assert!(!superremote_web_core::crypto::pq_pinned(&pin, other.public_key()));
+    assert!(!superremote_web_core::crypto::pq_pinned(&pin[..16], identity.public_key()));
+    assert!(!superremote_web_core::crypto::pq_pinned(&pin, &identity.public_key()[..100]));
+
+    let signature = identity.sign(pq_sign::SERVER_KX_DOMAIN, b"message");
+    assert!(superremote_web_core::crypto::pq_verify(identity.public_key(), superremote_web_core::crypto::SERVER_KX_DOMAIN, b"message", &signature));
+    assert!(!superremote_web_core::crypto::pq_verify(identity.public_key(), superremote_web_core::crypto::DEVICE_IDENTITY_DOMAIN, b"message", &signature));
+    assert!(!superremote_web_core::crypto::pq_verify(other.public_key(), superremote_web_core::crypto::SERVER_KX_DOMAIN, b"message", &signature));
+    assert!(!superremote_web_core::crypto::pq_verify(identity.public_key(), superremote_web_core::crypto::SERVER_KX_DOMAIN, b"message", &[]));
+    assert_eq!(superremote_web_core::crypto::SERVER_KX_DOMAIN, pq_sign::SERVER_KX_DOMAIN);
+    assert_eq!(superremote_web_core::crypto::DEVICE_IDENTITY_DOMAIN, pq_sign::DEVICE_IDENTITY_DOMAIN);
+}
+
+#[test]
+fn a_pin_is_taken_before_the_session_and_never_for_rustdesk() {
+    let (server_pk, _) = sign::gen_keypair();
+    let config = || Config { server_key: b64(&server_pk.0), device_id: "1".into(), ..Default::default() };
+    let mut controller = Controller::new(config()).unwrap();
+    assert!(controller.pin_server("not a pin").is_err());
+    assert!(controller.pin_server(&b64(&[1u8; 16])).is_err());
+    assert!(controller.pin_server(&b64(&[1u8; 32])).is_ok());
+    // A pinned controller refuses a server that shows no ML-DSA-65 key (RustDesk's, or a stripped offer).
+    let (mut offer, _) = hbb_common::rendezvous_kx::offer(&sign::gen_keypair().1);
+    offer.pq_sign_pk = Default::default();
+    offer.pq_signature = Default::default();
+    let mut out = app::RendezvousMessage::new();
+    out.set_key_exchange(offer);
+    assert!(matches!(controller.rendezvous_in(&out.write_to_bytes().unwrap())[..], [Action::Failed(_)]));
+    assert!(controller.pin_server(&b64(&[1u8; 32])).is_err(), "the session has started");
+    let mut rustdesk = Controller::new(Config { network: Network::RustDesk, ..config() }).unwrap();
+    assert!(rustdesk.pin_server(&b64(&[1u8; 32])).is_err());
 }

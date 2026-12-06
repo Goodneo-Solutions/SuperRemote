@@ -45,14 +45,16 @@ fn pack(actions: Vec<Action>) -> Vec<u8> {
                 username,
                 platform,
                 post_quantum,
+                pq_authenticated,
             } => (
                 5,
                 format!(
-                    "{{\"hostname\":{},\"username\":{},\"platform\":{},\"post_quantum\":{}}}",
+                    "{{\"hostname\":{},\"username\":{},\"platform\":{},\"post_quantum\":{},\"pq_authenticated\":{}}}",
                     json_text(&hostname),
                     json_text(&username),
                     json_text(&platform),
-                    post_quantum
+                    post_quantum,
+                    pq_authenticated
                 )
                 .into_bytes(),
             ),
@@ -275,6 +277,14 @@ impl WebController {
         })
         .map(WebController)
         .map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// Holds the server to its ML-DSA-65 identity key: `pin` is base64 of the key's pin. Before
+    /// the session starts; a session then says `pq_authenticated` when the device proved its
+    /// key too.
+    #[wasm_bindgen(js_name = pinServer)]
+    pub fn pin_server(&mut self, pin: String) -> Result<(), JsValue> {
+        self.0.pin_server(&pin).map_err(|e| JsValue::from_str(&e))
     }
 
     /// The rendezvous socket opened: what to say first, if this network's server waits for it.

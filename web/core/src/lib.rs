@@ -53,6 +53,10 @@ pub enum Action {
         username: String,
         platform: String,
         post_quantum: bool,
+        /// Both ends proved who they are with ML-DSA-65 as well: the server its pinned key, and
+        /// the device the key that server holds for it. Without it the ends are known by their
+        /// Ed25519 keys alone.
+        pq_authenticated: bool,
     },
     /// A terminal opened (or did not).
     TerminalOpened {
@@ -239,6 +243,12 @@ pub struct Controller {
     uuid: String,
     signed_id_pk: Vec<u8>,
     post_quantum: bool,
+    /// The pin of the server's ML-DSA-65 key, if the page has one (SRM7).
+    server_pq_pin: Option<Vec<u8>>,
+    /// The pinned server signed the offer that vouched for the device.
+    server_proved: bool,
+    /// The device signed its identity message with the ML-DSA-65 key the server holds for it.
+    device_proved: bool,
     /// RustDesk's network: the device's challenge, kept for a second try at the password.
     challenge: Option<(String, String)>,
     session_id: u64,
@@ -262,9 +272,28 @@ struct ServerAnswer {
 
 /// The controller's answer to a server's signed key exchange offer, and the keys it gives.
 /// A SuperRemote server always signs an ML-KEM-768 key; one that does not is refused.
-fn answer_server(offer: &KeyExchange, server_pk: &[u8; 32]) -> Result<ServerAnswer, String> {
+fn answer_server(
+    offer: &KeyExchange,
+    server_pk: &[u8; 32],
+    pq_pin: Option<&[u8]>,
+) -> Result<ServerAnswer, String> {
     if offer.keys.len() != 1 {
         return Err("invalid key exchange message".into());
+    }
+    // With a pin the offer must carry the pinned ML-DSA-65 key and that key's signature of the
+    // signed parameters (SRM7): a forged Ed25519 signature alone does not pass for the server.
+    if let Some(pin) = pq_pin {
+        if !crypto::pq_pinned(pin, &offer.pq_sign_pk) {
+            return Err("the server did not show its post-quantum identity key".into());
+        }
+        if !crypto::pq_verify(
+            &offer.pq_sign_pk,
+            crypto::SERVER_KX_DOMAIN,
+            &offer.signed_params,
+            &offer.pq_signature,
+        ) {
+            return Err("the server's post-quantum signature does not verify".into());
+        }
     }
     let their_pk = crypto::sign_open(&offer.keys[0], server_pk)
         .map_err(|_| "Signature mismatch in key exchange".to_string())?;
@@ -331,10 +360,34 @@ impl Controller {
             uuid: String::new(),
             signed_id_pk: Vec::new(),
             post_quantum: false,
+            server_pq_pin: None,
+            server_proved: false,
+            device_proved: false,
             session_id: u64::from_le_bytes(crypto::random::<8>()) >> 1,
             displays: Vec::new(),
             current_display: 0,
         })
+    }
+
+    /// Holds the server to its ML-DSA-65 key (SRM7): `pin` is base64 of the key's pin, as the
+    /// server writes it at start. From then on an offer of the rendezvous server or the relay
+    /// that does not carry that key and its signature is refused. Before anything was received
+    /// only; RustDesk's network has no such key and takes no pin.
+    pub fn pin_server(&mut self, pin: &str) -> Result<(), String> {
+        use base64::Engine;
+        if self.rustdesk() {
+            return Err("RustDesk's servers have no post-quantum identity key".into());
+        }
+        if !matches!(self.stage, Stage::ServerOffer) {
+            return Err("the session has started".into());
+        }
+        let pin = base64::engine::general_purpose::STANDARD
+            .decode(pin.trim())
+            .ok()
+            .filter(|p| p.len() == crypto::PQ_PIN_LEN)
+            .ok_or("invalid server pin")?;
+        self.server_pq_pin = Some(pin);
+        Ok(())
     }
 
     fn conn_type(&self) -> ConnType {
@@ -419,10 +472,13 @@ impl Controller {
                     Some(rendezvous_message::Union::KeyExchange(offer)) => offer,
                     _ => return self.fail("the server did not start the key exchange"),
                 };
-                let mut answered = match answer_server(&offer, &self.server_pk) {
-                    Ok(a) => a,
-                    Err(e) => return self.fail(e),
-                };
+                let mut answered =
+                    match answer_server(&offer, &self.server_pk, self.server_pq_pin.as_deref()) {
+                        Ok(a) => a,
+                        Err(e) => return self.fail(e),
+                    };
+                // The server that will vouch for the device's keys is the pinned one.
+                self.server_proved = self.server_pq_pin.is_some();
                 let mut msg = RendezvousMessage::new();
                 msg.set_punch_hole_request(PunchHoleRequest {
                     id: self.config.device_id.clone(),
@@ -542,7 +598,7 @@ impl Controller {
                     Some(rendezvous_message::Union::KeyExchange(offer)) => offer,
                     _ => return self.fail("the relay did not start the key exchange"),
                 };
-                let mut answered = match answer_server(&offer, &self.server_pk) {
+                let mut answered = match answer_server(&offer, &self.server_pk, self.server_pq_pin.as_deref()) {
                     Ok(a) => a,
                     Err(e) => return self.fail(e),
                 };
@@ -579,10 +635,24 @@ impl Controller {
             _ => return self.fail("the server's word for the device's key does not verify"),
         };
         let device_sign_pk: [u8; 32] = id_pk.pk[..].try_into().unwrap_or([0u8; 32]);
-        let signed = match Message::parse_from_bytes(frame).ok().and_then(|m| m.union) {
-            Some(message::Union::SignedId(si)) => si.id,
+        let (signed, pq_signature) = match Message::parse_from_bytes(frame).ok().and_then(|m| m.union) {
+            Some(message::Union::SignedId(si)) => (si.id, si.pq_signature),
             _ => return self.fail("the device did not send its key"),
         };
+        // The server holds an ML-DSA-65 key for the device (SRM7): the device signs its identity
+        // message with it, always. One that does not is not that device, or something between
+        // took the signature out.
+        if !self.rustdesk() && !id_pk.pq_sign_pk.is_empty() {
+            if !crypto::pq_verify(
+                &id_pk.pq_sign_pk,
+                crypto::DEVICE_IDENTITY_DOMAIN,
+                &signed,
+                &pq_signature,
+            ) {
+                return self.fail("the device did not prove its post-quantum identity key");
+            }
+            self.device_proved = true;
+        }
         let theirs = match crypto::sign_open(&signed, &device_sign_pk)
             .ok()
             .and_then(|b| IdPk::parse_from_bytes(&b).ok())
@@ -746,6 +816,7 @@ impl Controller {
                     username: pi.username.clone(),
                     platform: pi.platform.clone(),
                     post_quantum: self.post_quantum,
+                    pq_authenticated: self.post_quantum && self.server_proved && self.device_proved,
                 }];
                 if self.config.kind == Kind::Desktop {
                     self.displays = pi.displays.iter().map(display).collect();
