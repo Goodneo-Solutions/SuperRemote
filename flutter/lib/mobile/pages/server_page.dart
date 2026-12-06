@@ -9,6 +9,7 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../common.dart';
+import '../../common/sr_style.dart';
 import '../../common/widgets/dialog.dart';
 import '../../consts.dart';
 import '../../models/platform_model.dart';
@@ -21,7 +22,7 @@ class ServerPage extends StatefulWidget implements PageShape {
   final title = translate("Share screen");
 
   @override
-  final icon = const Icon(Icons.mobile_screen_share);
+  final icon = const Icon(Icons.mobile_screen_share_rounded);
 
   @override
   final appBarActions = (!bind.isDisableSettings() &&
@@ -42,7 +43,7 @@ class _DropDownAction extends StatelessWidget {
   final actions = [
     PopupMenuButton<String>(
         tooltip: "",
-        icon: const Icon(Icons.more_vert),
+        icon: const Icon(Icons.more_vert_rounded),
         itemBuilder: (context) {
           listTile(String text, bool checked) {
             return ListTile(
@@ -237,17 +238,18 @@ class ServiceNotRunningNotification extends StatelessWidget {
 
     return PaddingCard(
         title: translate("Service is not running"),
-        titleIcon:
-            const Icon(Icons.warning_amber_sharp, color: Colors.redAccent),
+        titleIcon: const Icon(Icons.warning_amber_rounded,
+            color: SrColors.orange),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(translate("android_start_service_tip"),
-                    style:
-                        const TextStyle(fontSize: 12, color: MyTheme.darkGray))
-                .marginOnly(bottom: 8),
-            ElevatedButton.icon(
-                icon: const Icon(Icons.play_arrow),
+                    style: TextStyle(
+                        fontSize: 13, height: 1.4, color: srMuted(context)))
+                .marginOnly(bottom: 12),
+            FilledButton.icon(
+                style: srPrimaryButtonStyle(),
+                icon: const Icon(Icons.play_arrow_rounded),
                 onPressed: () {
                   if (gFFI.userModel.userName.value.isEmpty &&
                       bind.mainGetLocalOption(key: "show-scam-warning") !=
@@ -312,16 +314,8 @@ class ScamWarningDialogState extends State<ScamWarningDialog> {
         borderRadius: BorderRadius.circular(20.0),
         child: SingleChildScrollView(
           child: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topRight,
-                end: Alignment.bottomLeft,
-                colors: [
-                  Color(0xffe242bc),
-                  Color(0xfff4727c),
-                ],
-              ),
-            ),
+            // SuperRemote: the warning on the brand gradient, its sign in orange.
+            decoration: const BoxDecoration(gradient: SrColors.brand),
             padding: EdgeInsets.all(25.0),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -330,8 +324,8 @@ class ScamWarningDialogState extends State<ScamWarningDialog> {
                 Row(
                   children: [
                     Icon(
-                      Icons.warning_amber_sharp,
-                      color: Colors.white,
+                      Icons.warning_amber_rounded,
+                      color: SrColors.orange,
                     ),
                     SizedBox(width: 10),
                     Text(
@@ -373,6 +367,8 @@ class ScamWarningDialogState extends State<ScamWarningDialog> {
                 Row(
                   children: <Widget>[
                     Checkbox(
+                      activeColor: SrColors.orange,
+                      side: const BorderSide(color: Colors.white, width: 1.5),
                       value: show_warning,
                       onChanged: (value) {
                         setState(() {
@@ -407,7 +403,10 @@ class ScamWarningDialogState extends State<ScamWarningDialog> {
                                 }
                               },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.blueAccent,
+                          backgroundColor: SrColors.orange,
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor: Colors.white24,
+                          disabledForegroundColor: Colors.white70,
                         ),
                         child: Text(
                           isButtonLocked
@@ -430,7 +429,8 @@ class ScamWarningDialogState extends State<ScamWarningDialog> {
                           Navigator.of(context).pop();
                         },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.blueAccent,
+                          backgroundColor: Colors.white,
+                          foregroundColor: SrColors.primary,
                         ),
                         child: Text(
                           translate("Decline"),
@@ -465,102 +465,105 @@ class ServerInfo extends StatelessWidget {
   Widget build(BuildContext context) {
     final serverModel = Provider.of<ServerModel>(context);
 
-    const Color colorPositive = Colors.green;
-    const Color colorNegative = Colors.red;
-    const double iconMarginRight = 15;
-    const double iconSize = 24;
-    const TextStyle textStyleHeading = TextStyle(
-        fontSize: 16.0, fontWeight: FontWeight.bold, color: Colors.grey);
-    const TextStyle textStyleValue =
-        TextStyle(fontSize: 25.0, fontWeight: FontWeight.bold);
-
     void copyToClipboard(String value) {
       Clipboard.setData(ClipboardData(text: value));
       showToast(translate('Copied'));
     }
 
+    // SuperRemote: as "This machine" on the desktop — the state on top, the ID in large
+    // grouped figures, the one-time password under it.
     Widget ConnectionStateNotification() {
+      final Color tone;
+      final String text;
       if (serverModel.connectStatus == -1) {
-        return Row(children: [
-          const Icon(Icons.warning_amber_sharp,
-                  color: colorNegative, size: iconSize)
-              .marginOnly(right: iconMarginRight),
-          Expanded(child: Text(translate('not_ready_status')))
-        ]);
+        tone = SrColors.danger;
+        text = translate('not_ready_status');
       } else if (serverModel.connectStatus == 0) {
-        return Row(children: [
-          SizedBox(width: 20, height: 20, child: CircularProgressIndicator())
-              .marginOnly(left: 4, right: iconMarginRight),
-          Expanded(child: Text(translate('connecting_status')))
-        ]);
+        tone = SrColors.orange;
+        text = translate('connecting_status');
       } else {
-        return Row(children: [
-          const Icon(Icons.check, color: colorPositive, size: iconSize)
-              .marginOnly(right: iconMarginRight),
-          Expanded(child: Text(translate('Ready')))
-        ]);
+        tone = SrColors.online;
+        text = translate('Ready');
       }
+      return Row(children: [
+        if (serverModel.connectStatus == 0)
+          SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(strokeWidth: 2, color: tone))
+        else
+          SrStatusDot(tone, size: 9),
+        const SizedBox(width: 8),
+        Expanded(
+            child: Text(text,
+                style: TextStyle(fontSize: 13, color: srMuted(context))))
+      ]);
     }
+
+    Widget label(String text) => Text(text.toUpperCase(),
+        style: TextStyle(
+            fontSize: 11.5,
+            letterSpacing: 1.5,
+            fontWeight: FontWeight.w600,
+            color: srMuted(context)));
 
     final showOneTime = serverModel.approveMode != 'click' &&
         serverModel.verificationMethod != kUsePermanentPassword;
+    final id = model.serverId.value.text;
     return PaddingCard(
         title: translate('Your Device'),
+        titleIcon: const Icon(Icons.smartphone_rounded),
         child: Column(
-          // ID
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            ConnectionStateNotification(),
+            const SizedBox(height: 16),
+            label(translate('ID')),
             Row(children: [
-              const Icon(Icons.perm_identity,
-                      color: Colors.grey, size: iconSize)
-                  .marginOnly(right: iconMarginRight),
-              Text(
-                translate('ID'),
-                style: textStyleHeading,
-              )
-            ]),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text(
-                model.serverId.value.text,
-                style: textStyleValue,
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: SelectableText(
+                    srGroupId(id.replaceAll(' ', '')),
+                    maxLines: 1,
+                    style: const TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.2),
+                  ),
+                ),
               ),
-              IconButton(
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(Icons.copy_outlined),
-                  onPressed: () {
-                    copyToClipboard(model.serverId.value.text.trim());
-                  })
-            ]).marginOnly(left: 39, bottom: 10),
-            // Password
+              SrIconAction(Icons.copy_rounded,
+                  tooltip: translate('Copy'),
+                  size: 38,
+                  onTap: () => copyToClipboard(id.trim())),
+            ]),
+            Divider(height: 24, color: srLineColor(context)),
+            label(translate('One-time Password')),
             Row(children: [
-              const Icon(Icons.lock_outline, color: Colors.grey, size: iconSize)
-                  .marginOnly(right: iconMarginRight),
-              Text(
-                translate('One-time Password'),
-                style: textStyleHeading,
-              )
-            ]),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text(
-                !showOneTime ? '-' : model.serverPasswd.value.text,
-                style: textStyleValue,
+              Expanded(
+                child: SelectableText(
+                  !showOneTime ? '-' : model.serverPasswd.value.text,
+                  maxLines: 1,
+                  style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 2.5),
+                ),
               ),
-              !showOneTime
-                  ? SizedBox.shrink()
-                  : Row(children: [
-                      IconButton(
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.refresh),
-                          onPressed: () => bind.mainUpdateTemporaryPassword()),
-                      IconButton(
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(Icons.copy_outlined),
-                          onPressed: () {
-                            copyToClipboard(
-                                model.serverPasswd.value.text.trim());
-                          })
-                    ])
-            ]).marginOnly(left: 40, bottom: 15),
-            ConnectionStateNotification()
+              if (showOneTime) ...[
+                SrIconAction(Icons.refresh_rounded,
+                    tooltip: translate('Refresh Password'),
+                    size: 38,
+                    onTap: () => bind.mainUpdateTemporaryPassword()),
+                SrIconAction(Icons.copy_rounded,
+                    tooltip: translate('Copy'),
+                    size: 38,
+                    onTap: () =>
+                        copyToClipboard(model.serverPasswd.value.text.trim())),
+              ],
+            ]),
           ],
         ));
   }
@@ -583,7 +586,7 @@ class _PermissionCheckerState extends State<PermissionChecker> {
                 title: Text(translate('Change Path')),
                 content: Column(mainAxisSize: MainAxisSize.min, children: [
                   ListTile(
-                    title: Text(translate('RustDesk storage')),
+                    title: Text(translate('App storage')),
                     onTap: () => close(true),
                   ),
                   ListTile(
@@ -628,13 +631,14 @@ class _PermissionCheckerState extends State<PermissionChecker> {
         !allowPermChangeInAcceptWindow;
     return PaddingCard(
         title: translate("Permissions"),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        titleIcon: const Icon(Icons.verified_user_outlined),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           serverModel.mediaOk && !hideStopService
-              ? ElevatedButton.icon(
-                      style: ButtonStyle(
+              ? FilledButton.icon(
+                      style: srPrimaryButtonStyle().copyWith(
                           backgroundColor:
-                              MaterialStateProperty.all(Colors.red)),
-                      icon: const Icon(Icons.stop),
+                              const MaterialStatePropertyAll(SrColors.danger)),
+                      icon: const Icon(Icons.stop_rounded),
                       onPressed: serverModel.toggleService,
                       label: Text(translate("Stop service")))
                   .marginOnly(bottom: 8)
@@ -668,7 +672,8 @@ class _PermissionCheckerState extends State<PermissionChecker> {
               contentPadding:
                   const EdgeInsetsDirectional.only(start: _folderOptionIndent),
               title: Text(translate('Change Path')),
-              trailing: const Icon(Icons.chevron_right),
+              trailing: Icon(Icons.chevron_right_rounded,
+                  color: srMuted(context)),
               enabled: !permissionChangeLocked,
               onTap: _selectFolder,
             ),
@@ -677,13 +682,15 @@ class _PermissionCheckerState extends State<PermissionChecker> {
                   serverModel.toggleAudio,
                   enabled: !permissionChangeLocked)
               : Row(children: [
-                  Icon(Icons.info_outline).marginOnly(right: 15),
+                  Icon(Icons.info_outline_rounded,
+                          size: 18, color: srMuted(context))
+                      .marginOnly(right: 10),
                   Expanded(
                       child: Text(
                     translate("android_version_audio_tip"),
-                    style: const TextStyle(color: MyTheme.darkGray),
+                    style: TextStyle(fontSize: 13, color: srMuted(context)),
                   ))
-                ]),
+                ]).marginSymmetric(vertical: 8),
           PermissionRow(
             translate("Enable clipboard"),
             serverModel.clipboardOk,
@@ -709,7 +716,9 @@ class PermissionRow extends StatelessWidget {
     return SwitchListTile(
         visualDensity: VisualDensity.compact,
         contentPadding: EdgeInsets.all(0),
-        title: Text(name),
+        activeColor: Colors.white,
+        activeTrackColor: SrColors.primary,
+        title: Text(name, style: const TextStyle(fontSize: 15)),
         value: isOk,
         onChanged: enabled
             ? (bool value) {
@@ -732,7 +741,7 @@ class ConnectionManager extends StatelessWidget {
                     client.isFileTransfer ? "Transfer file" : "Share screen"),
                 titleIcon: client.isFileTransfer
                     ? Icon(Icons.folder_outlined)
-                    : Icon(Icons.mobile_screen_share),
+                    : Icon(Icons.mobile_screen_share_rounded),
                 child: Column(children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -772,9 +781,10 @@ class ConnectionManager extends StatelessWidget {
   }
 
   Widget _buildDisconnectButton(Client client) {
-    final disconnectButton = ElevatedButton.icon(
-      style: ButtonStyle(backgroundColor: MaterialStatePropertyAll(Colors.red)),
-      icon: const Icon(Icons.close),
+    final disconnectButton = FilledButton.icon(
+      style: srPrimaryButtonStyle().copyWith(
+          backgroundColor: const MaterialStatePropertyAll(SrColors.danger)),
+      icon: const Icon(Icons.close_rounded),
       onPressed: () {
         bind.cmCloseConnection(connId: client.id);
         gFFI.invokeMethod("cancel_notification", client.id);
@@ -785,10 +795,10 @@ class ConnectionManager extends StatelessWidget {
     if (client.inVoiceCall) {
       buttons.insert(
         0,
-        ElevatedButton.icon(
-          style: ButtonStyle(
-              backgroundColor: MaterialStatePropertyAll(Colors.red)),
-          icon: const Icon(Icons.phone),
+        FilledButton.icon(
+          style: srPrimaryButtonStyle().copyWith(
+              backgroundColor: const MaterialStatePropertyAll(SrColors.danger)),
+          icon: const Icon(Icons.phone_rounded),
           label: Text(translate("Stop")),
           onPressed: () {
             bind.cmCloseVoiceCall(id: client.id);
@@ -819,8 +829,9 @@ class ConnectionManager extends StatelessWidget {
             serverModel.sendLoginResponse(client, false);
           }).marginOnly(right: 15),
       if (serverModel.approveMode != 'password')
-        ElevatedButton.icon(
-            icon: const Icon(Icons.check),
+        FilledButton.icon(
+            style: srPrimaryButtonStyle(),
+            icon: const Icon(Icons.check_rounded),
             label: Text(translate("Accept")),
             onPressed: () {
               serverModel.sendLoginResponse(client, true);
@@ -842,8 +853,9 @@ class ConnectionManager extends StatelessWidget {
               serverModel.handleVoiceCall(client, false);
             }).marginOnly(right: 15),
         if (serverModel.approveMode != 'password')
-          ElevatedButton.icon(
-              icon: const Icon(Icons.check),
+          FilledButton.icon(
+              style: srPrimaryButtonStyle(),
+              icon: const Icon(Icons.check_rounded),
               label: Text(translate("Accept")),
               onPressed: () {
                 serverModel.handleVoiceCall(client, true);
@@ -863,40 +875,36 @@ class PaddingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // SuperRemote: an sr card — the icon on its tint, a bold title, the content under it.
     final children = [child];
     if (title != null) {
       children.insert(
           0,
           Padding(
-              padding: const EdgeInsets.fromLTRB(0, 5, 0, 8),
+              padding: const EdgeInsets.only(bottom: 12),
               child: Row(
                 children: [
-                  titleIcon?.marginOnly(right: 10) ?? const SizedBox.shrink(),
+                  if (titleIcon != null) ...[
+                    SrIconBadge(titleIcon!.icon ?? Icons.circle,
+                        size: 32, color: titleIcon!.color),
+                    const SizedBox(width: 10),
+                  ],
                   Expanded(
-                    child: Text(title!,
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleLarge
-                            ?.merge(TextStyle(fontWeight: FontWeight.bold))),
+                    child: Text(title!, style: srSectionStyle),
                   )
                 ],
               )));
     }
-    return SizedBox(
-        width: double.maxFinite,
-        child: Card(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(13),
-          ),
-          margin: const EdgeInsets.fromLTRB(12.0, 10.0, 12.0, 0),
-          child: Padding(
-            padding:
-                const EdgeInsets.symmetric(vertical: 15.0, horizontal: 20.0),
-            child: Column(
-              children: children,
-            ),
-          ),
-        ));
+    return Container(
+      width: double.maxFinite,
+      margin: const EdgeInsets.fromLTRB(14.0, 12.0, 14.0, 0),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: srCardDecoration(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
   }
 }
 
@@ -920,9 +928,13 @@ class ClientInfo extends StatelessWidget {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    Text(client.name, style: const TextStyle(fontSize: 18)),
-                    const SizedBox(width: 8),
-                    Text(client.peerId, style: const TextStyle(fontSize: 10))
+                    Text(client.name,
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 2),
+                    Text(srGroupId(client.peerId),
+                        style:
+                            TextStyle(fontSize: 12.5, color: srMuted(context)))
                   ]))
             ],
           ),
@@ -931,9 +943,10 @@ class ClientInfo extends StatelessWidget {
 
   Widget _buildAvatar(BuildContext context) {
     final fallback = CircleAvatar(
-      backgroundColor: str2color(client.name,
-          Theme.of(context).brightness == Brightness.light ? 255 : 150),
-      child: Text(client.name.isNotEmpty ? client.name[0] : '?'),
+      backgroundColor: SrColors.primary,
+      foregroundColor: Colors.white,
+      child: Text(client.name.isNotEmpty ? client.name[0] : '?',
+          style: const TextStyle(fontWeight: FontWeight.w700)),
     );
     return buildAvatarWidget(
           avatar: client.avatar,
