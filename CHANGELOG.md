@@ -1,3 +1,13 @@
+# 0.1.9
+
+## Account
+
+- **Stay signed in**: the Superroute sign-in has a "Stay signed in" box, ticked by default. Unticked, the sign-in ends when the app is closed and nothing of it is kept on the machine.
+
+## Mobile
+
+- **Pairing code on This device**: a phone or tablet shows its Superroute pairing code, or that it is registered, as the desktop does, so it can be registered with an account.
+
 # 0.1.8
 
 ## Interface
