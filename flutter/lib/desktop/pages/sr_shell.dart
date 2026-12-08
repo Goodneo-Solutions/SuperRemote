@@ -222,6 +222,7 @@ class _MachinesPageState extends State<_MachinesPage> {
   final _password = TextEditingController();
   String _message = '';
   bool _busy = false;
+  bool _remember = true;
   Timer? _drives;
 
   @override
@@ -261,7 +262,8 @@ class _MachinesPageState extends State<_MachinesPage> {
   }
 
   void _signIn() => _run(() async {
-        final error = await _account.signIn(_email.text, _password.text);
+        final error = await _account.signIn(_email.text, _password.text,
+            remember: _remember);
         if (error != null) return error;
         _password.clear();
         return _account.loadDevices();
@@ -400,7 +402,11 @@ class _MachinesPageState extends State<_MachinesPage> {
                 decoration: InputDecoration(labelText: translate('Password')),
                 onSubmitted: (_) => _signIn(),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 10),
+              SuperrouteRememberBox(
+                  value: _remember,
+                  onChanged: (v) => setState(() => _remember = v)),
+              const SizedBox(height: 12),
               FilledButton(
                 style: FilledButton.styleFrom(
                     backgroundColor: SrColors.primary,

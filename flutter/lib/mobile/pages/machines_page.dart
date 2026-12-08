@@ -32,6 +32,7 @@ class _MachinesPageState extends State<MachinesPage> {
   final _code = TextEditingController();
   String _message = '';
   bool _busy = false;
+  bool _remember = true;
 
   @override
   void initState() {
@@ -126,14 +127,19 @@ class _MachinesPageState extends State<MachinesPage> {
               obscureText: true,
               decoration: InputDecoration(labelText: translate('Password')),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 8),
+            SuperrouteRememberBox(
+                value: _remember,
+                onChanged: (v) => setState(() => _remember = v)),
+            const SizedBox(height: 12),
             FilledButton(
               style: srPrimaryButtonStyle(),
               onPressed: _busy
                   ? null
                   : () => _run(() async {
                         final error =
-                            await _account.signIn(_email.text, _password.text);
+                            await _account.signIn(_email.text, _password.text,
+                                remember: _remember);
                         if (error != null) return error;
                         _password.clear();
                         return _account.loadDevices();

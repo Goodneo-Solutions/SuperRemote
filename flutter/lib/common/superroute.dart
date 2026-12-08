@@ -106,7 +106,15 @@ class SuperrouteAccount {
   final RxList<SuperrouteDevice> devices = <SuperrouteDevice>[].obs;
   final RxBool loading = false.obs;
 
-  String get _token => bind.mainGetLocalOption(key: _kLocalToken);
+  // A sign-in that is not remembered lives here only: nothing of it is written to this
+  // machine, and it ends when the app is closed.
+  String _sessionToken = '';
+  String _sessionName = '';
+  String _sessionEmail = '';
+
+  String get _token => _sessionToken.isNotEmpty
+      ? _sessionToken
+      : bind.mainGetLocalOption(key: _kLocalToken);
 
   String get api {
     final configured = bind.mainGetOptionSync(key: _kOptionApi);
@@ -121,6 +129,11 @@ class SuperrouteAccount {
 
   void restore() {
     signedIn.value = _token.isNotEmpty;
+    if (_sessionToken.isNotEmpty) {
+      name.value = _sessionName;
+      email.value = _sessionEmail;
+      return;
+    }
     name.value = bind.mainGetLocalOption(key: _kLocalName);
     email.value = bind.mainGetLocalOption(key: _kLocalEmail);
   }
@@ -163,7 +176,10 @@ class SuperrouteAccount {
     }
   }
 
-  Future<String?> signIn(String emailText, String password) async {
+  /// `remember` keeps the sign-in on this machine until Sign out; without it the sign-in ends
+  /// when the app is closed.
+  Future<String?> signIn(String emailText, String password,
+      {bool remember = true}) async {
     final result = await _call('POST', '/api/v1/user/login',
         authorized: false,
         body: {
@@ -176,17 +192,25 @@ class SuperrouteAccount {
     if (!result.ok || token.isEmpty) {
       return result.error ?? translate('Wrong credentials');
     }
-    await bind.mainSetLocalOption(key: _kLocalToken, value: token);
+    final accountName = (result.body?['name'] ?? '').toString();
+    final accountEmail = (result.body?['email'] ?? emailText.trim()).toString();
+    _sessionToken = remember ? '' : token;
+    _sessionName = remember ? '' : accountName;
+    _sessionEmail = remember ? '' : accountEmail;
     await bind.mainSetLocalOption(
-        key: _kLocalName, value: (result.body?['name'] ?? '').toString());
+        key: _kLocalToken, value: remember ? token : '');
     await bind.mainSetLocalOption(
-        key: _kLocalEmail,
-        value: (result.body?['email'] ?? emailText.trim()).toString());
+        key: _kLocalName, value: remember ? accountName : '');
+    await bind.mainSetLocalOption(
+        key: _kLocalEmail, value: remember ? accountEmail : '');
     restore();
     return null;
   }
 
   Future<void> signOut() async {
+    _sessionToken = '';
+    _sessionName = '';
+    _sessionEmail = '';
     for (final key in [_kLocalToken, _kLocalName, _kLocalEmail]) {
       await bind.mainSetLocalOption(key: key, value: '');
     }
@@ -281,6 +305,44 @@ class SuperrouteAccount {
       connect(context, device.remoteId, isTerminal: isTerminal);
     }
     return null;
+  }
+}
+
+/// The sign-in form's choice to stay signed in after the app is closed.
+class SuperrouteRememberBox extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  const SuperrouteRememberBox(
+      {Key? key, required this.value, required this.onChanged})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: () => onChanged(!value),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: Checkbox(
+                value: value,
+                activeColor: const Color(0xFF1A55C6),
+                onChanged: (v) => onChanged(v ?? false),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(translate('Stay signed in'),
+                  style: const TextStyle(fontSize: 13)),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -406,6 +468,7 @@ void showSuperrouteDialog() {
   String message = '';
   bool busy = false;
   bool asked = false;
+  bool remember = true;
 
   gFFI.dialogManager.show((setState, close, context) {
     Future<void> run(Future<String?> Function() action) async {
@@ -441,6 +504,10 @@ void showSuperrouteDialog() {
               autofocus: emailController.text.isNotEmpty,
               decoration: InputDecoration(labelText: translate('Password')),
             ),
+            const SizedBox(height: 8),
+            SuperrouteRememberBox(
+                value: remember,
+                onChanged: (v) => setState(() => remember = v)),
           ],
         );
 
@@ -571,7 +638,8 @@ void showSuperrouteDialog() {
                     ? null
                     : () => run(() => account
                             .signIn(emailController.text,
-                                passwordController.text)
+                                passwordController.text,
+                                remember: remember)
                             .then((error) {
                           if (error == null) {
                             passwordController.clear();

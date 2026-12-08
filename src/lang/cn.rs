@@ -843,6 +843,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Register a machine", "注册机器"),
         ("register_machine_tip", "输入要注册的机器上显示的配对码。"),
         ("Sign in with Superroute", "用 Superroute 账号登录"),
+        ("Stay signed in", "记住登录状态"),
         ("sign_in_superroute_tip", "登录后显示你有权访问的机器。按 ID 连接不需要账号。"),
         ("No machines found", "没有匹配的机器"),
         ("Not announced yet", "尚未上报"),
