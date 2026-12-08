@@ -24,7 +24,8 @@ environment:
   # as flutter_rust_bridge 1.80.1 needs) is not valid Dart at language version 3.14
   # ("Can't have modifier 'final' here" on `required final` factory parameters).
   sdk: '^3.1.0'
-  flutter: '>=3.50.2'
+  # Windows is built with 3.47.9, see .github/workflows/superremote-windows.yml; every other platform with 3.50.2.
+  flutter: '>=3.47.9'
 
 dependencies:
   flutter:
@@ -62,10 +63,10 @@ dependencies:
     git:
       url: https://github.com/rustdesk-org/window_manager
       ref: cf4aef0512092fad9344a27ffe1c47ad83269dfc
+  # Vendored from https://github.com/rustdesk-org/rustdesk_desktop_multi_window at cddc2e64: on
+  # Windows its windows' engines are made without Impeller, see third_party/desktop_multi_window/pubspec.yaml.
   desktop_multi_window:
-    git:
-      url: https://github.com/rustdesk-org/rustdesk_desktop_multi_window
-      ref: cddc2e64f8fefce4f80db87b20bcda2dd019bed6
+    path: third_party/desktop_multi_window
   freezed_annotation: ^2.0.3
   flutter_custom_cursor:
     git:

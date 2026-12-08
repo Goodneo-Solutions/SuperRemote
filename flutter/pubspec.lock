@@ -333,11 +333,9 @@ packages:
   desktop_multi_window:
     dependency: "direct main"
     description:
-      path: "."
-      ref: cddc2e64f8fefce4f80db87b20bcda2dd019bed6
-      resolved-ref: cddc2e64f8fefce4f80db87b20bcda2dd019bed6
-      url: "https://github.com/rustdesk-org/rustdesk_desktop_multi_window"
-    source: git
+      path: "third_party/desktop_multi_window"
+      relative: true
+    source: path
     version: "0.1.0"
   device_info_plus:
     dependency: "direct main"

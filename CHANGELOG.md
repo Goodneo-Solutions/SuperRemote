@@ -9,6 +9,7 @@
 ## Fixes
 
 - **Mapped drive left idle**: a mapped drive no longer disconnects after half a minute without use.
+- **Windows closing during a session**: the Windows application no longer closes by itself a few seconds after a remote session opens. The Windows downloads of 0.1.10 were replaced on 2026-12-08 with builds that carry this fix.
 
 # 0.1.9
 

@@ -1,0 +1,31 @@
+# Vendored copy of https://github.com/rustdesk-org/rustdesk_desktop_multi_window (commit cddc2e64,
+# Apache-2.0, see LICENSE), without its example and tests. One change: windows/flutter_window.cc
+# makes each window's engine with Impeller disabled, as the runner does for the main window.
+name: desktop_multi_window
+description: A flutter plugin that create and manager multi window in desktop.
+version: 0.1.0
+homepage: https://github.com/MixinNetwork/flutter-plugins/tree/main/packages/desktop_multi_window
+
+environment:
+  sdk: ">=2.17.0 <3.0.0"
+  flutter: ">=3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^2.0.0
+
+# The following section is specific to Flutter.
+flutter:
+  plugin:
+    platforms:
+      macos:
+        pluginClass: FlutterMultiWindowPlugin
+      windows:
+        pluginClass: DesktopMultiWindowPlugin
+      linux:
+        pluginClass: DesktopMultiWindowPlugin

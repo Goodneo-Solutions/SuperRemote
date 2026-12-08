@@ -18,7 +18,12 @@ on:
 env:
   RUST_VERSION: "1.98.1"
   LLVM_VERSION: "15.0.6"
-  FLUTTER_VERSION: "3.50.2"
+  # Windows stays one step behind the other platforms (3.50.2). Since 3.50.0 the engine's graphics
+  # library lets one window's context switch run while another window draws: with a session window
+  # beside the main window the application crashes inside flutter_windows.dll
+  # (https://github.com/flutter/flutter/issues/196618, open). 3.47.9 is the last release before it.
+  # The bridge is still generated with 3.50.2 (bridge.yml); its output compiles on both.
+  FLUTTER_VERSION: "3.47.9"
   VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
 

@@ -140,6 +140,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
   flutter::DartProject project(L"data");
+  // Skia, not Impeller, as the application has always drawn on Windows; the session windows'
+  // engines are made in third_party/desktop_multi_window with the same switch.
+  project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
   // connection manager hide icon from taskbar
   bool is_cm_page = false;
   auto cmParam = std::string("--cm");
