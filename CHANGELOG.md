@@ -1,3 +1,15 @@
+# 0.1.10
+
+## Drives
+
+- **Share a folder with a device**: a folder of this computer or phone can be offered to the device being reached, which shows it as a drive of its own, read and write or read only. The folder is taken back from the same menu, and goes away when the session ends.
+- **Phones and tablets**: the files of a computer are reached from an Android phone in the system's Files app, under SuperRemote, and read and written there without being copied to the phone. An Android device's shared folder can be mapped as a drive on a computer.
+- **Without an account**: Map drive and Share a folder are in the menu of every device under "Recent and saved devices", and use the password remembered for the device.
+
+## Fixes
+
+- **Mapped drive left idle**: a mapped drive no longer disconnects after half a minute without use.
+
 # 0.1.9
 
 ## Account
