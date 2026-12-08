@@ -223,6 +223,9 @@ openssl = { version = "0.10", features = ["vendored"] }
 android_logger = "0.13"
 jni = "0.21"
 android-wakelock = { git = "https://github.com/rustdesk-org/android-wakelock" }
+# A device's files in the Android Files app: the same session and files as a mapped drive's.
+dav-server = { version = "0.12", default-features = false }
+futures-util = "0.3"
 
 [workspace]
 members = ["libs/scrap", "libs/hbb_common", "libs/base", "libs/enigo", "libs/clipboard", "libs/virtual_display", "libs/virtual_display/dylib", "libs/portable", "libs/remote_printer"]

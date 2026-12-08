@@ -290,6 +290,26 @@ class MainActivity : FlutterActivity() {
             if (documentPicker.handle(call, result)) return@setMethodCallHandler
             // make sure result will be invoked, otherwise flutter will await forever
             when (call.method) {
+                // SuperRemote (SRM28): other machines' files in the system's Files app.
+                "drive_roots_changed" -> {
+                    RemoteDocumentsProvider.placesChanged(this)
+                    result.success(true)
+                }
+                "drive_show" -> {
+                    RemoteDocumentsProvider.placesChanged(this)
+                    val shown = try {
+                        val root = android.provider.DocumentsContract.buildRootUri(
+                            RemoteDocumentsProvider.authority(this), call.arguments as String)
+                        startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(root, "vnd.android.document/root")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        })
+                        true
+                    } catch (error: Exception) {
+                        false
+                    }
+                    result.success(shown)
+                }
                 "init_service" -> {
                     Intent(activity, MainService::class.java).also {
                         bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)

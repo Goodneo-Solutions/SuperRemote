@@ -114,6 +114,7 @@ class MainService : Service() {
     @Keep
     fun rustSetByName(name: String, arg1: String, arg2: String) {
         when (name) {
+            "drive_roots_changed" -> RemoteDocumentsProvider.placesChanged(this)
             "add_connection" -> {
                 try {
                     val jsonObject = JSONObject(arg1)

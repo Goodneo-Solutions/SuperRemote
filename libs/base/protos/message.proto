@@ -481,6 +481,21 @@ message DriveResponse {
   }
 }
 
+// The controller's folder offered to the device, which mounts it as a drive of its own. The
+// device then asks with `FileResponse.drive_ask` and is answered with `FileAction.drive_told`;
+// paths are `/` for the folder and below it. The drive ends with the session.
+message DriveOffer {
+  // What the drive is called on the device.
+  string name = 1;
+  bool read_only = 2;
+}
+
+// Where the device mounted an offered folder, or why it did not.
+message DriveOffered {
+  string place = 1;
+  string error = 2;
+}
+
 message FileAction {
   oneof union {
     ReadDir read_dir = 1;
@@ -495,6 +510,8 @@ message FileAction {
     FileRename rename = 10;
     ReadEmptyDirs read_empty_dirs = 11;
     DriveRequest drive = 12;
+    DriveOffer drive_offer = 13;
+    DriveResponse drive_told = 14;
   }
 }
 
@@ -509,6 +526,8 @@ message FileResponse {
     FileTransferDigest digest = 5;
     ReadEmptyDirsResponse empty_dirs = 6;
     DriveResponse drive = 7;
+    DriveRequest drive_ask = 8;
+    DriveOffered drive_offered = 9;
   }
 }
 

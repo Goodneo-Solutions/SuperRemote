@@ -365,6 +365,10 @@ pub struct Connection {
     timer: crate::RustDeskInterval,
     file_timer: crate::RustDeskInterval,
     file_transfer: Option<(String, bool)>,
+    /// A folder the controller offers, mounted here as a drive for as long as the session (on
+    /// Android, a place in the Files app).
+    #[cfg(not(target_os = "ios"))]
+    offered_drive: Option<crate::drive::Guest>,
     view_camera: bool,
     terminal: bool,
     port_forward_socket: Option<Framed<TcpStream, BytesCodec>>,
@@ -583,6 +587,8 @@ impl Connection {
             timer: crate::rustdesk_interval(time::interval(SEC30)),
             file_timer: crate::rustdesk_interval(time::interval(SEC30)),
             file_transfer: None,
+            #[cfg(not(target_os = "ios"))]
+            offered_drive: None,
             view_camera: false,
             terminal: false,
             port_forward_socket: None,
@@ -2027,6 +2033,15 @@ impl Connection {
         // Its files can be mounted as a drive by the controller.
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         platform_additions.insert("drive".into(), json!(true));
+        // And it mounts a folder the controller offers.
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        platform_additions.insert("drive_offer".into(), json!(true));
+
+        // An Android device's drive is its shared folder.
+        #[cfg(target_os = "android")]
+        {
+            pi.platform_additions = json!({ "drive": true, "drive_offer": true }).to_string();
+        }
 
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         if !platform_additions.is_empty() {
@@ -3566,9 +3581,43 @@ impl Connection {
                         }
                     }
                     if handle_fa {
+                        // A folder the controller offers: mounted here, and its answers.
+                        #[cfg(not(target_os = "ios"))]
+                        match fa.union {
+                            Some(file_action::Union::DriveOffer(offer)) => {
+                                if let Some(tx) = self.inner.tx.clone() {
+                                    let send = move |msg: Message| tx.send((Instant::now(), Arc::new(msg))).is_ok();
+                                    // A device that only sends files takes none in: a mounted
+                                    // folder would be read here.
+                                    if crate::get_builtin_option(keys::OPTION_ONE_WAY_FILE_TRANSFER) == "Y" {
+                                        let mut response = FileResponse::new();
+                                        response.set_drive_offered(DriveOffered {
+                                            error: "one-way-file-transfer-tip".to_owned(),
+                                            ..Default::default()
+                                        });
+                                        let mut msg = Message::new();
+                                        msg.set_file_response(response);
+                                        send(msg);
+                                    } else {
+                                        // One folder a session: a second offer replaces the first.
+                                        self.offered_drive = None;
+                                        self.offered_drive =
+                                            Some(crate::drive::Guest::mount(offer, &self.lr.my_id, send));
+                                    }
+                                }
+                                return true;
+                            }
+                            Some(file_action::Union::DriveTold(told)) => {
+                                if let Some(drive) = self.offered_drive.as_ref() {
+                                    drive.told(told);
+                                }
+                                return true;
+                            }
+                            _ => {}
+                        }
                         // A mapped drive: answered off this thread, each request on its own.
                         if let Some(file_action::Union::Drive(request)) = fa.union {
-                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                            #[cfg(not(target_os = "ios"))]
                             if let Some(tx) = self.inner.tx.clone() {
                                 let read_only =
                                     crate::get_builtin_option(keys::OPTION_ONE_WAY_FILE_TRANSFER)
@@ -3578,7 +3627,7 @@ impl Connection {
                                     tx.send((Instant::now(), Arc::new(answer))).ok();
                                 });
                             }
-                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                            #[cfg(target_os = "ios")]
                             let _ = request;
                             return true;
                         }
@@ -5395,6 +5444,8 @@ impl Connection {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let data = ipc::Data::Close;
         self.tx_to_cm.send(data).ok();
+        #[cfg(not(target_os = "ios"))]
+        self.offered_drive.take();
         self.port_forward_socket.take();
         if let Some(mut mux) = self.port_forward_mux.take() {
             mux.close_all();

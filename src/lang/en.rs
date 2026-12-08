@@ -306,5 +306,11 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Show drive", "Show drive"),
         ("Disconnect drive", "Disconnect drive"),
         ("drive-unsupported-tip", "The SuperRemote on this device is older and its files cannot be mapped as a drive. Update it on the device."),
+        ("Share a folder", "Share a folder"),
+        ("Share a folder, read only", "Share a folder, read only"),
+        ("Shared folder", "Shared folder"),
+        ("Stop sharing", "Stop sharing"),
+        ("drive-offer-unsupported-tip", "This device cannot mount a folder of this computer as a drive: its SuperRemote is older, or it is a phone. Update it on the device."),
+        ("drive-files-app-tip", "The machine's files are in the Files app, under SuperRemote."),
     ].iter().cloned().collect();
 }

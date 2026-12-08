@@ -2497,11 +2497,16 @@ pub fn main_account_auth_result() -> String {
 /// `{"error": …}`. It waits for the session and the mount.
 pub fn main_drive_map(id: String) -> String {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let answer = match crate::drive::map(&id) {
+    let mapped = crate::drive::map(&id);
+    // Android mounts nothing: the device becomes a place in the system's Files app.
+    #[cfg(target_os = "android")]
+    let mapped = crate::drive::files_app::map(&id);
+    #[cfg(not(target_os = "ios"))]
+    let answer = match mapped {
         Ok(place) => serde_json::json!({ "place": place }),
         Err(err) => serde_json::json!({ "error": err.to_string() }),
     };
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(target_os = "ios")]
     let answer = serde_json::json!({ "error": format!("No drive on this system for {id}") });
     answer.to_string()
 }
@@ -2509,7 +2514,9 @@ pub fn main_drive_map(id: String) -> String {
 pub fn main_drive_unmap(id: String) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     crate::drive::unmap(&id);
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    crate::drive::files_app::unmap(&id);
+    #[cfg(target_os = "ios")]
     let _ = id;
 }
 
@@ -2517,7 +2524,9 @@ pub fn main_drive_unmap(id: String) {
 pub fn main_drive_list() -> SyncReturn<String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     return SyncReturn(crate::drive::mapped());
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    return SyncReturn(crate::drive::files_app::mapped());
+    #[cfg(target_os = "ios")]
     return SyncReturn("[]".to_owned());
 }
 
@@ -2527,6 +2536,35 @@ pub fn main_drive_show(place: String) {
     crate::drive::show(&place);
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let _ = place;
+}
+
+/// Offers a folder of this machine to a device, which mounts it as a drive of its own. Answers
+/// JSON: `{"place": …}` (where it is on the device) or `{"error": …}`. It waits for the session
+/// and the device's mount.
+pub fn main_drive_offer(id: String, folder: String, read_only: bool) -> String {
+    #[cfg(not(target_os = "ios"))]
+    let answer = match crate::drive::offer(&id, &folder, read_only) {
+        Ok(place) => serde_json::json!({ "place": place }),
+        Err(err) => serde_json::json!({ "error": err.to_string() }),
+    };
+    #[cfg(target_os = "ios")]
+    let answer = serde_json::json!({ "error": format!("No folder of this system for {id}: {folder} {read_only}") });
+    answer.to_string()
+}
+
+pub fn main_drive_withdraw(id: String) {
+    #[cfg(not(target_os = "ios"))]
+    crate::drive::withdraw(&id);
+    #[cfg(target_os = "ios")]
+    let _ = id;
+}
+
+/// The folders offered now, as JSON: `[{"id": …, "folder": …, "place": …, "read_only": …}]`.
+pub fn main_drive_offers() -> SyncReturn<String> {
+    #[cfg(not(target_os = "ios"))]
+    return SyncReturn(crate::drive::offers());
+    #[cfg(target_os = "ios")]
+    return SyncReturn("[]".to_owned());
 }
 
 pub fn main_on_main_window_close() {
@@ -3147,6 +3185,66 @@ pub mod server_side {
         config::Config::set_option("stop-service".into(), "".into());
         crate::rendezvous_mediator::reset_needs_deploy_notification();
         crate::rendezvous_mediator::RendezvousMediator::restart();
+    }
+
+    // The document provider's questions about a reached device's files (SRM28).
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_driveAsk(
+        env: JNIEnv,
+        _class: JClass,
+        request: JString,
+    ) -> jstring {
+        let mut env = env;
+        let answer = match env.get_string(&request) {
+            Ok(request) => {
+                let request: String = request.into();
+                crate::drive::files_app::ask(&request)
+            }
+            Err(_) => r#"{"error":"bad_request"}"#.to_owned(),
+        };
+        return env.new_string(answer).unwrap_or_default().into_raw();
+    }
+
+    /// The bytes read, or null when the device did not answer with them.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_driveRead(
+        env: JNIEnv,
+        _class: JClass,
+        id: JString,
+        path: JString,
+        offset: jni::sys::jlong,
+        length: jni::sys::jint,
+    ) -> jni::sys::jbyteArray {
+        let mut env = env;
+        let (Ok(id), Ok(path)) = (env.get_string(&id), env.get_string(&path)) else {
+            return std::ptr::null_mut();
+        };
+        let (id, path): (String, String) = (id.into(), path.into());
+        match crate::drive::files_app::read(&id, &path, offset.max(0) as u64, length.max(0) as usize) {
+            Ok(data) => env
+                .byte_array_from_slice(&data)
+                .map(|array| array.into_raw())
+                .unwrap_or(std::ptr::null_mut()),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_driveWrite(
+        env: JNIEnv,
+        _class: JClass,
+        id: JString,
+        path: JString,
+        offset: jni::sys::jlong,
+        data: jni::objects::JByteArray,
+    ) -> jboolean {
+        let mut env = env;
+        let (Ok(id), Ok(path)) = (env.get_string(&id), env.get_string(&path)) else {
+            return 0;
+        };
+        let (id, path): (String, String) = (id.into(), path.into());
+        let Ok(data) = env.convert_byte_array(&data) else { return 0 };
+        crate::drive::files_app::write(&id, &path, offset.max(0) as u64, &data).is_ok() as jboolean
     }
 
     #[no_mangle]

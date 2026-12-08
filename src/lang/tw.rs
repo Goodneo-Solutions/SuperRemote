@@ -872,5 +872,11 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Show drive", "顯示磁碟"),
         ("Disconnect drive", "中斷磁碟"),
         ("drive-unsupported-tip", "此裝置上的 SuperRemote 版本較舊，無法將其檔案對應為磁碟。請在裝置上更新。"),
+        ("Share a folder", "共用資料夾"),
+        ("Share a folder, read only", "共用資料夾（唯讀）"),
+        ("Shared folder", "已共用的資料夾"),
+        ("Stop sharing", "停止共用"),
+        ("drive-offer-unsupported-tip", "此裝置無法將本機的資料夾掛載為磁碟：裝置上的 SuperRemote 版本較舊，或者它是手機。請在裝置上更新。"),
+        ("drive-files-app-tip", "這台機器的檔案在「檔案」應用程式中的 SuperRemote 下。"),
     ].iter().cloned().collect();
 }

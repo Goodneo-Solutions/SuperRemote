@@ -251,6 +251,48 @@ class SuperrouteAccount {
       }
     } catch (_) {}
     if (!mapEquals(found, drives.value)) drives.value = found;
+    final offered = <String, String>{};
+    try {
+      for (final offer in jsonDecode(bind.mainDriveOffers()) as List) {
+        offered[offer['id'].toString()] = offer['folder'].toString();
+      }
+    } catch (_) {}
+    if (!mapEquals(offered, offers.value)) offers.value = offered;
+  }
+
+  /// The folders of this machine offered to devices now: remote ID to the folder. An offer
+  /// goes away by itself when its session ends.
+  final ValueNotifier<Map<String, String>> offers = ValueNotifier({});
+
+  /// Offers a folder of this machine to a device, which mounts it as a drive of its own. The
+  /// session behind it is opened with a grant, as a desktop is.
+  Future<String?> offerFolder(
+      SuperrouteDevice device, String folder, bool readOnly) async {
+    final result = await _call(
+        'POST', '/api/v1/remote-devices/${device.id}/grants',
+        body: {'purpose': 'desktop'});
+    final grant = result.body?['grant']?.toString() ?? '';
+    if (!result.ok || grant.isEmpty) {
+      return result.error ?? translate('Failed');
+    }
+    await bind.mainSetLocalOption(
+        key: '$_kLocalGrantPrefix${device.remoteId}', value: grant);
+    Map answer = {};
+    try {
+      answer = jsonDecode(await bind.mainDriveOffer(
+          id: device.remoteId, folder: folder, readOnly: readOnly)) as Map;
+    } catch (_) {}
+    loadDrives();
+    if ((answer['place']?.toString() ?? '').isEmpty) {
+      return translate(answer['error']?.toString() ?? 'Failed');
+    }
+    return null;
+  }
+
+  Future<String?> withdrawFolder(SuperrouteDevice device) async {
+    await bind.mainDriveWithdraw(id: device.remoteId);
+    loadDrives();
+    return null;
   }
 
   /// Mounts a device's files as a drive of this machine and shows it. The session behind the
@@ -274,12 +316,69 @@ class SuperrouteAccount {
     if (place.isEmpty) {
       return translate(answer['error']?.toString() ?? 'Failed');
     }
-    await bind.mainDriveShow(place: place);
+    await showDrive(device, place);
     return null;
+  }
+
+  /// The same for a device reached by its ID, with no account: the session logs in with the
+  /// password this machine remembers for the device, or waits for the person at the device.
+  Future<String?> mapDriveById(String id) async {
+    Map answer = {};
+    try {
+      answer = jsonDecode(await bind.mainDriveMap(id: id)) as Map;
+    } catch (_) {}
+    loadDrives();
+    final place = answer['place']?.toString() ?? '';
+    if (place.isEmpty) {
+      return translate(answer['error']?.toString() ?? 'Failed');
+    }
+    if (isAndroid) {
+      final shown = await gFFI.invokeMethod('drive_show', id);
+      if (!shown) showToast(translate('drive-files-app-tip'));
+    } else {
+      await bind.mainDriveShow(place: place);
+    }
+    return null;
+  }
+
+  Future<void> unmapDriveById(String id) async {
+    await bind.mainDriveUnmap(id: id);
+    if (isAndroid) await gFFI.invokeMethod('drive_roots_changed');
+    loadDrives();
+  }
+
+  Future<String?> offerFolderById(String id, String folder, bool readOnly) async {
+    Map answer = {};
+    try {
+      answer = jsonDecode(await bind.mainDriveOffer(
+          id: id, folder: folder, readOnly: readOnly)) as Map;
+    } catch (_) {}
+    loadDrives();
+    if ((answer['place']?.toString() ?? '').isEmpty) {
+      return translate(answer['error']?.toString() ?? 'Failed');
+    }
+    return null;
+  }
+
+  Future<void> withdrawFolderById(String id) async {
+    await bind.mainDriveWithdraw(id: id);
+    loadDrives();
+  }
+
+  /// Shows a mounted drive in the system's file browser. Android mounts nothing: the device
+  /// is a place in its Files app, which is opened there.
+  Future<void> showDrive(SuperrouteDevice device, String place) async {
+    if (isAndroid) {
+      final shown = await gFFI.invokeMethod('drive_show', device.remoteId);
+      if (!shown) showToast(translate('drive-files-app-tip'));
+    } else {
+      await bind.mainDriveShow(place: place);
+    }
   }
 
   Future<String?> unmapDrive(SuperrouteDevice device) async {
     await bind.mainDriveUnmap(id: device.remoteId);
+    if (isAndroid) await gFFI.invokeMethod('drive_roots_changed');
     loadDrives();
     return null;
   }

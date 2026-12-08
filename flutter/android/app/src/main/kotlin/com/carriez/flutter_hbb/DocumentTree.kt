@@ -91,6 +91,50 @@ internal class DocumentTree(
     fun open(path: String): JSONObject = descriptors.open(
         resolver.openFileDescriptor(uri(path), "r") ?: throw IOException("Unable to open document"))
 
+    // A mapped drive (SRM28) reads and writes a document in place, at any offset.
+    fun openWrite(path: String): JSONObject = descriptors.open(
+        resolver.openFileDescriptor(uri(path), "rw") ?: throw IOException("Unable to open document"))
+
+    // Makes the file when it is not there; `newOnly` refuses one that is, `truncate` empties it.
+    fun create(path: String, newOnly: Boolean, truncate: Boolean) {
+        require(relative(path).isNotEmpty()) { "Cannot replace a shared root" }
+        val existing = resolve(path)
+        if (existing != null) {
+            if (newOnly) throw IOException(EXISTS_MESSAGE)
+            require(metadata(existing)?.getBoolean("directory") == false) {
+                "Cannot replace a folder with a file"
+            }
+            if (truncate) {
+                (resolver.openFileDescriptor(existing, "wt")
+                    ?: throw IOException("Unable to open document")).close()
+            }
+            return
+        }
+        val parent = resolve(path.substringBeforeLast('/'))
+            ?: throw FileNotFoundException("Document does not exist: ${path.substringBeforeLast('/')}")
+        val name = checkDocumentName(path.substringAfterLast('/'))
+        val created = DocumentsContract.createDocument(resolver, parent, mime(name), name)
+            ?: throw IOException("Unable to create the file")
+        if (metadata(created)?.getString("name") != name) {
+            // Some providers add an extension of their own: keep the name that was asked for.
+            renameChecked(created, name)
+        }
+    }
+
+    // Moves a document into another folder of the same tree, under `name`.
+    fun move(path: String, parentPath: String, name: String) {
+        require(relative(path).isNotEmpty()) { "Cannot move a shared root" }
+        val source = uri(path)
+        val from = resolve(path.substringBeforeLast('/'))
+            ?: throw FileNotFoundException("Document does not exist: $path")
+        val to = resolve(parentPath)
+            ?: throw FileNotFoundException("Document does not exist: $parentPath")
+        if (resolve("$parentPath/$name") != null) throw IOException(EXISTS_MESSAGE)
+        val moved = DocumentsContract.moveDocument(resolver, source, from, to)
+            ?: throw IOException("Unable to move document")
+        if (metadata(moved)?.getString("name") != name) renameChecked(moved, name)
+    }
+
     fun begin(path: String, overwrite: Boolean): JSONObject {
         val original = resolve(path)
         check(original == null || overwrite) { "Document overwrite requires confirmation" }

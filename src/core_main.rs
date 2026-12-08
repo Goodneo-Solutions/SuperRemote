@@ -698,6 +698,18 @@ pub fn core_main() -> Option<CoreMainAction> {
                 }
             }
             return None;
+        } else if args[0] == "--drive-mount" || args[0] == "--drive-unmount" {
+            // The service's helper, run as the person at the machine: a controller's offered
+            // folder is mounted where that person sees it.
+            #[cfg(target_os = "windows")]
+            {
+                if args[0] == "--drive-mount" && args.len() == 3 {
+                    crate::drive::helper_mount(&args[1], &args[2]);
+                } else if args[0] == "--drive-unmount" && args.len() == 2 {
+                    crate::drive::helper_unmount(&args[1]);
+                }
+            }
+            return None;
         } else if args[0] == "--cm" {
             // call connection manager to establish connections
             // meanwhile, return true to call flutter window to show control panel

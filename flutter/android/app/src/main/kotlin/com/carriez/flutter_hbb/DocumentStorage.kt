@@ -118,6 +118,11 @@ internal class DocumentStorage(private val context: Context) {
             "delete" -> backend.delete(path).let { true }
             "mkdir" -> backend.mkdir(path).let { true }
             "rename" -> backend.rename(path, checkDocumentName(request.getString("name"))).let { true }
+            "open_rw" -> backend.openWrite(path)
+            "create" -> backend.create(path, request.getBoolean("new_only"),
+                request.getBoolean("truncate")).let { true }
+            "move" -> backend.move(path, request.getString("parent"),
+                checkDocumentName(request.getString("name"))).let { true }
             else -> throw IOException("Unsupported document operation: $operation")
         }
     }

@@ -79,6 +79,12 @@ permissions from Superroute, audit, post-quantum security, device operations and
   it, other STUN / TURN servers can be named (option `ice-servers`).
 - **Not built (product owner 2026-12-06).** Operations run on many machines at once ("先不做这个功能") and the
   single-app session ("算了也不做").
+- **SRM28 — Drives in every direction (product owner 2026-12-07: "两个方向都想要，pc和mac也要补被控端挂载控制端硬盘").**
+  Three additions to SRM24, each a drive that lives as long as its session (§3.4a): a folder of the controller
+  mounted on a macOS, Windows or Linux device (the folder is chosen by the person at the controller, never a
+  whole disk without that choice — SRM24's rule); an Android device's shared folder mounted on a desktop
+  controller; and a device's files reached from an Android controller in the system's Files app, since Android
+  mounts no disk for an app.
 
 ## 2. What RustDesk gives us (the base)
 
@@ -170,6 +176,69 @@ our changes (a monthly merge of upstream releases, reviewed).
 - **Not yet:** a device reached by password rather than a grant; a part of the device instead of all of it;
   Windows and Linux were not run (macOS was, both ends); on a Windows device the files are those the service's
   account sees.
+
+### 3.4a Drives in every direction (SRM28)
+
+**A folder of the controller, mounted on the device (built 2026-12-07 on branch `drive-both-ways`).**
+
+- **The offer.** On a file transfer session without a window, as a mapped drive's, the controller sends
+  `DriveOffer` (a name, read only or not). The device mounts it as SRM24's controller does — its own loopback
+  WebDAV server under a secret path, mounted by the system — and answers `DriveOffered` with the place or the
+  reason there is none. A device says it can in `platform_additions.drive_offer`.
+- **The files.** The device asks with `FileResponse.drive_ask` (a `DriveRequest`) and the controller answers
+  with `FileAction.drive_told`, from the same code a device answers a mapped drive with (`server/drive.rs`),
+  with the offered folder as the root: `/` is the folder, a name that is `.` or `..` is refused, and so is a
+  place that a link leads out of the folder. Offered read only, every change is refused by the controller.
+- **Who may.** Whoever may transfer files to the device. A device that only sends files
+  (`one-way-file-transfer`) mounts none: a mounted folder would be read there.
+- **Its life.** One folder a session. The drive ends when the folder is taken back on the machine's card, when
+  the session ends, and when either app ends.
+- **Windows.** The service is another account than the person at the machine, whose drive letters that person
+  does not see. There the service starts the app as that person (`--drive-mount`), which mounts and tells the
+  service where through the loopback server; `--drive-unmount` takes it away.
+- **A device reached by its password.** A drive's session (either direction) logs in with the password the
+  controller remembers for the device, where no grant waits; with neither, it waits for the person at the
+  device. The peer cards of "connect by ID" have the two actions too (Map drive, Share a folder), so a drive
+  needs no account.
+- **Kept alive.** The device measures the delay from the first moment of a session and asks again only once
+  it was answered. A drive's session now answers during its login too: before, an idle drive ended after half
+  a minute (SRM24's drives as well, where the system's own polling of a mounted disk hid it).
+
+**Android (built 2026-12-07 on branch `drive-both-ways`).** Android gives an app no disk to mount and no
+path into the device's files, so both ends differ from a computer's:
+
+- **An Android device's drive is its shared folder** — the one of "Transfer file" in its permissions: the
+  app's own storage, read and written by path, or a folder the person chose in the system's file picker,
+  reached as documents (`server/drive/documents.rs`; the document side gained opening a file to write in
+  place, making a file, and moving one between folders). A file being read or written stays open between two
+  requests for the same file. A document folder does not say how much room it has.
+- **On an Android controller a device is a place in the system's Files app**
+  (`RemoteDocumentsProvider`, authority `<application id>.remote.documents`). Nothing is copied to the phone:
+  a file is opened through the system's proxy file descriptor and read and written on the device part by
+  part (Android 8 or newer). The session and the files are the mapped drive's own (`drive::files_app`); the
+  provider asks the core through three native entry points. A place is gone when its session ends.
+- **A folder offered to an Android device** is such a place too, for as long as the session.
+- **An Android controller offers** the folder it shares for file transfer.
+- **Not built:** iOS (a controller only: a device in its Files app needs a File Provider extension).
+
+**Run (2026-12-07, this Mac, a second SuperRemote under a name of its own, an Android 16 emulator, a local
+server; the phone's sessions through the relay):**
+
+- macOS ↔ macOS, both directions: read, a 700 000 byte file written and compared, move, remove; offered read
+  only, a write refused; the drive gone when the folder is taken back.
+- The emulator as the device, mounted on the Mac: its shared folder as the app's own storage, and as a
+  document folder (Documents) — written, read back and compared, renamed, moved between folders, copied,
+  removed.
+- A folder of the Mac offered to the emulator: a place in its Files app, listed, a file opened and read, a
+  folder made from the phone, idle for a minute.
+- The emulator as the controller: the Mac's files as a place in its Files app, from the peer card of a device
+  reached by ID with its remembered password; its shared folder offered to the Mac, mounted there, written and
+  read back.
+
+**Not run:** Windows and Linux, either end; a real phone; the two buttons on a machine's card with an account
+(the sessions behind them are the ones run above). **Known:** a controller that is killed leaves its mount
+behind (it is taken away only when the app ends in order); on a Mac, the system writes its `._` companion
+files into a drive.
 
 ### 3.2 The web client and the iOS client (SRM21, SRM22; proposals for the build)
 

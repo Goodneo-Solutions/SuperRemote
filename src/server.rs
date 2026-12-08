@@ -71,8 +71,8 @@ pub mod input_service {
 }
 
 mod connection;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-mod drive;
+#[cfg(not(target_os = "ios"))]
+pub(crate) mod drive;
 mod login_failure_check;
 pub(crate) mod port_forward_mux;
 pub mod display_service;

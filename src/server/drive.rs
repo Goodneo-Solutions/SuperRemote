@@ -5,6 +5,9 @@
 //!
 //! Every request names its file by path and stands alone: nothing stays open between two of
 //! them, so a session that ends leaves nothing behind.
+//!
+//! The same answers serve the other direction (SRM28): a controller that offers a folder of its
+//! own to the device answers the device's requests from here, with that folder as the root.
 
 use base::message_proto::*;
 use std::{
@@ -14,16 +17,52 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+#[cfg(target_os = "android")]
+mod documents;
+
 /// The most a read answers at once. The controller asks again for the rest.
 pub const READ_LIMIT: u32 = 256 * 1024;
 
+/// Where a request's path is inside an offered folder. A name that is no plain name is
+/// refused, and so is a place that a link leads out of the folder.
+fn within(root: &Path, path: &str) -> Result<PathBuf, &'static str> {
+    let mut found = root.to_path_buf();
+    for name in path.split('/').filter(|name| !name.is_empty()) {
+        if name == "." || name == ".." || name.contains('\\') || (cfg!(windows) && name.contains(':')) {
+            return Err("bad_path");
+        }
+        found.push(name);
+    }
+    // What is there already is looked at where it really is; of what is not there yet, the
+    // nearest folder that is.
+    let mut probe = found.as_path();
+    loop {
+        if let Ok(real) = fs::canonicalize(probe) {
+            if !real.starts_with(root) {
+                return Err("denied");
+            }
+            break;
+        }
+        match probe.parent() {
+            Some(parent) => probe = parent,
+            None => return Err("denied"),
+        }
+    }
+    Ok(found)
+}
+
 /// Where a request's path is on this machine. `None` is the list of drives on Windows.
-fn local(path: &str) -> Result<Option<PathBuf>, &'static str> {
+/// `root`: the folder the paths are inside, already resolved; without one they are the
+/// machine's own.
+fn local(root: Option<&Path>, path: &str) -> Result<Option<PathBuf>, &'static str> {
     if !path.starts_with('/') || path.contains('\0') {
         return Err("bad_path");
     }
     if path.split('/').any(|name| name == "..") {
         return Err("bad_path");
+    }
+    if let Some(root) = root {
+        return within(root, path).map(Some);
     }
     #[cfg(windows)]
     {
@@ -56,8 +95,8 @@ fn local(path: &str) -> Result<Option<PathBuf>, &'static str> {
     }
 }
 
-fn named(path: &str) -> Result<PathBuf, String> {
-    match local(path) {
+fn named(root: Option<&Path>, path: &str) -> Result<PathBuf, String> {
+    match local(root, path) {
         Ok(Some(found)) => Ok(found),
         // The list of drives is no file and no folder to change.
         Ok(None) => Err("denied".to_owned()),
@@ -65,7 +104,7 @@ fn named(path: &str) -> Result<PathBuf, String> {
     }
 }
 
-fn told(err: io::Error) -> String {
+fn told_err(err: io::Error) -> String {
     match err.kind() {
         io::ErrorKind::NotFound => "not_found".to_owned(),
         io::ErrorKind::AlreadyExists => "exists".to_owned(),
@@ -90,17 +129,17 @@ fn entry(name: String, meta: &fs::Metadata) -> FileEntry {
     }
 }
 
-fn stat(path: &str) -> Result<FileEntry, String> {
-    let Some(found) = local(path)? else {
+fn stat(root: Option<&Path>, path: &str) -> Result<FileEntry, String> {
+    let Some(found) = local(root, path)? else {
         return Ok(FileEntry { entry_type: FileType::Dir.into(), ..Default::default() });
     };
     // A link is told as what it leads to; one that leads nowhere is not there.
-    let meta = fs::metadata(&found).map_err(told)?;
+    let meta = fs::metadata(&found).map_err(told_err)?;
     Ok(entry(base::fs::get_file_name(&found), &meta))
 }
 
-fn list(path: &str) -> Result<Vec<FileEntry>, String> {
-    let Some(found) = local(path)? else {
+fn list(root: Option<&Path>, path: &str) -> Result<Vec<FileEntry>, String> {
+    let Some(found) = local(root, path)? else {
         // Windows: the drives.
         return Ok(base::fs::read_dir(Path::new("/"), true)
             .map_err(|err| err.to_string())?
@@ -113,31 +152,37 @@ fn list(path: &str) -> Result<Vec<FileEntry>, String> {
             .collect());
     };
     let mut entries = Vec::new();
-    for item in fs::read_dir(&found).map_err(told)? {
+    for item in fs::read_dir(&found).map_err(told_err)? {
         let Ok(item) = item else { continue };
         let Some(name) = item.file_name().to_str().map(str::to_owned) else { continue };
-        // A link that leads nowhere is left out.
+        // A link that leads nowhere is left out, and in an offered folder one that leads out
+        // of it.
         let Ok(meta) = fs::metadata(item.path()) else { continue };
+        if let Some(root) = root {
+            if !fs::canonicalize(item.path()).map_or(false, |real| real.starts_with(root)) {
+                continue;
+            }
+        }
         entries.push(entry(name, &meta));
     }
     Ok(entries)
 }
 
-fn read(read: &DriveRead) -> Result<Vec<u8>, String> {
-    let mut file = fs::File::open(named(&read.path)?).map_err(told)?;
-    file.seek(SeekFrom::Start(read.offset)).map_err(told)?;
+fn read(root: Option<&Path>, read: &DriveRead) -> Result<Vec<u8>, String> {
+    let mut file = fs::File::open(named(root, &read.path)?).map_err(told_err)?;
+    file.seek(SeekFrom::Start(read.offset)).map_err(told_err)?;
     let mut data = Vec::new();
-    file.take(read.length.min(READ_LIMIT) as u64).read_to_end(&mut data).map_err(told)?;
+    file.take(read.length.min(READ_LIMIT) as u64).read_to_end(&mut data).map_err(told_err)?;
     Ok(data)
 }
 
-fn write(write: &DriveWrite) -> Result<(), String> {
-    let mut file = fs::OpenOptions::new().write(true).open(named(&write.path)?).map_err(told)?;
-    file.seek(SeekFrom::Start(write.offset)).map_err(told)?;
-    file.write_all(&write.data).map_err(told)
+fn write(root: Option<&Path>, write: &DriveWrite) -> Result<(), String> {
+    let mut file = fs::OpenOptions::new().write(true).open(named(root, &write.path)?).map_err(told_err)?;
+    file.seek(SeekFrom::Start(write.offset)).map_err(told_err)?;
+    file.write_all(&write.data).map_err(told_err)
 }
 
-fn create(create: &DriveCreate) -> Result<(), String> {
+fn create(root: Option<&Path>, create: &DriveCreate) -> Result<(), String> {
     let mut options = fs::OpenOptions::new();
     options.write(true);
     if create.new_only {
@@ -145,7 +190,7 @@ fn create(create: &DriveCreate) -> Result<(), String> {
     } else {
         options.create(true).truncate(create.truncate);
     }
-    options.open(named(&create.path)?).map(|_| ()).map_err(told)
+    options.open(named(root, &create.path)?).map(|_| ()).map_err(told_err)
 }
 
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
@@ -167,7 +212,7 @@ fn space(path: &Path) -> Result<DriveSpace, String> {
     let name = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| "bad_path")?;
     let mut found: hbb_common::libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { hbb_common::libc::statvfs(name.as_ptr(), &mut found) } != 0 {
-        return Err(told(io::Error::last_os_error()));
+        return Err(told_err(io::Error::last_os_error()));
     }
     let block = found.f_frsize as u64;
     Ok(DriveSpace {
@@ -191,7 +236,7 @@ fn space(path: &Path) -> Result<DriveSpace, String> {
         )
     };
     if done == 0 {
-        return Err(told(io::Error::last_os_error()));
+        return Err(told_err(io::Error::last_os_error()));
     }
     Ok(DriveSpace { free, total, ..Default::default() })
 }
@@ -202,56 +247,121 @@ fn changes(request: &drive_request::Union) -> bool {
 }
 
 /// Answers one request. It may wait on the disk: call it off the session's own thread.
-/// `read_only`: the device only sends files, so nothing of it is changed.
-pub fn answer(request: DriveRequest, read_only: bool) -> Message {
+/// `read_only`: nothing is changed. `root`: the folder the paths are inside (resolved, see
+/// [`offered`]); without one they are the machine's own.
+pub fn told(request: &DriveRequest, read_only: bool, root: Option<&Path>) -> DriveResponse {
     use drive_request::Union as Asked;
     use drive_response::Union as Told;
     let told_done = |done: Result<(), String>| done.map(|_| Told::Done(true));
     let answer = match &request.union {
         Some(asked) if read_only && changes(asked) => Err("read_only".to_owned()),
-        Some(Asked::Stat(path)) => stat(path).map(Told::Entry),
+        Some(Asked::Stat(path)) => stat(root, path).map(Told::Entry),
         Some(Asked::List(path)) => {
-            list(path).map(|entries| Told::Entries(DriveEntries { entries, ..Default::default() }))
+            list(root, path).map(|entries| Told::Entries(DriveEntries { entries, ..Default::default() }))
         }
-        Some(Asked::Read(asked)) => read(asked).map(|data| Told::Data(data.into())),
-        Some(Asked::Write(asked)) => told_done(write(asked)),
-        Some(Asked::Create(asked)) => told_done(create(asked)),
+        Some(Asked::Read(asked)) => read(root, asked).map(|data| Told::Data(data.into())),
+        Some(Asked::Write(asked)) => told_done(write(root, asked)),
+        Some(Asked::Create(asked)) => told_done(create(root, asked)),
         Some(Asked::CreateDir(path)) => {
-            told_done(named(path).and_then(|found| fs::create_dir(found).map_err(told)))
+            told_done(named(root, path).and_then(|found| fs::create_dir(found).map_err(told_err)))
         }
         Some(Asked::RemoveFile(path)) => {
-            told_done(named(path).and_then(|found| fs::remove_file(found).map_err(told)))
+            told_done(named(root, path).and_then(|found| fs::remove_file(found).map_err(told_err)))
         }
-        Some(Asked::RemoveDir(path)) => {
-            told_done(named(path).and_then(|found| fs::remove_dir(found).map_err(told)))
-        }
-        Some(Asked::Rename(moved)) => told_done(named(&moved.from).and_then(|from| {
-            named(&moved.to).and_then(|to| fs::rename(from, to).map_err(told))
+        Some(Asked::RemoveDir(path)) => told_done(named(root, path).and_then(|found| {
+            // The offered folder itself stays.
+            if root == Some(found.as_path()) {
+                return Err("denied".to_owned());
+            }
+            fs::remove_dir(found).map_err(told_err)
         })),
-        Some(Asked::Copy(moved)) => told_done(named(&moved.from).and_then(|from| {
-            named(&moved.to).and_then(|to| copy(&from, &to).map_err(told))
+        Some(Asked::Rename(moved)) => told_done(named(root, &moved.from).and_then(|from| {
+            named(root, &moved.to).and_then(|to| fs::rename(from, to).map_err(told_err))
         })),
-        Some(Asked::SetLen(asked)) => told_done(named(&asked.path).and_then(|found| {
+        Some(Asked::Copy(moved)) => told_done(named(root, &moved.from).and_then(|from| {
+            named(root, &moved.to).and_then(|to| copy(&from, &to).map_err(told_err))
+        })),
+        Some(Asked::SetLen(asked)) => told_done(named(root, &asked.path).and_then(|found| {
             fs::OpenOptions::new()
                 .write(true)
                 .open(found)
                 .and_then(|file| file.set_len(asked.length))
-                .map_err(told)
+                .map_err(told_err)
         })),
         Some(Asked::Space(path)) => {
-            named(path).and_then(|found| space(&found)).map(Told::Space)
+            named(root, path).and_then(|found| space(&found)).map(Told::Space)
         }
         _ => Err("bad_request".to_owned()),
     };
-    let mut response = FileResponse::new();
-    response.set_drive(DriveResponse {
+    DriveResponse {
         id: request.id,
         union: Some(answer.unwrap_or_else(Told::Error)),
         ..Default::default()
-    });
+    }
+}
+
+/// What this device shows as its drive. A computer shows all of its files. An Android device
+/// shows its shared folder (the one of "Transfer file" in its permissions), which is all of the
+/// device an app is let into.
+fn told_here(request: &DriveRequest, read_only: bool) -> DriveResponse {
+    #[cfg(target_os = "android")]
+    {
+        let home = base::fs::get_home_as_string();
+        return match offered(&home) {
+            Ok(root) => root.told(request, read_only),
+            Err(err) => DriveResponse {
+                id: request.id,
+                union: Some(drive_response::Union::Error(err)),
+                ..Default::default()
+            },
+        };
+    }
+    #[cfg(not(target_os = "android"))]
+    told(request, read_only, None)
+}
+
+/// Answers one request about this device's own files, as the device of a mapped drive does.
+pub fn answer(request: DriveRequest, read_only: bool) -> Message {
+    let mut response = FileResponse::new();
+    response.set_drive(told_here(&request, read_only));
     let mut msg = Message::new();
     msg.set_file_response(response);
     msg
+}
+
+/// A folder to offer, resolved. On Android it may be one the person chose in the system's file
+/// picker, reached as documents and not by path.
+pub enum Offered {
+    Folder(PathBuf),
+    #[cfg(target_os = "android")]
+    Documents(String),
+}
+
+impl Offered {
+    /// Answers one request about the folder, its paths kept inside it.
+    pub fn told(&self, request: &DriveRequest, read_only: bool) -> DriveResponse {
+        match self {
+            Offered::Folder(root) => told(request, read_only, Some(root)),
+            #[cfg(target_os = "android")]
+            Offered::Documents(home) => documents::told(request, read_only, home),
+        }
+    }
+}
+
+pub fn offered(folder: &str) -> Result<Offered, String> {
+    #[cfg(target_os = "android")]
+    if base::fs::android::is_path(Path::new(folder)) {
+        return match base::fs::android::stat(folder) {
+            Ok(Some(_)) => Ok(Offered::Documents(folder.to_owned())),
+            Ok(None) => Err("not_found".to_owned()),
+            Err(err) => Err(err.to_string()),
+        };
+    }
+    let root = fs::canonicalize(folder).map_err(told_err)?;
+    if !fs::metadata(&root).map_err(told_err)?.is_dir() {
+        return Err("not_a_folder".to_owned());
+    }
+    Ok(Offered::Folder(root))
 }
 
 #[cfg(test)]
@@ -396,5 +506,65 @@ mod tests {
             other => panic!("{other:?}"),
         }
         fs::remove_file(&file).unwrap();
+    }
+    fn ask_in(root: &Path, asked: drive_request::Union, read_only: bool) -> drive_response::Union {
+        let request = DriveRequest { id: 9, union: Some(asked), ..Default::default() };
+        let told = told(&request, read_only, Some(root));
+        assert_eq!(told.id, 9);
+        told.union.expect("an answer")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_offered_folder_is_the_root_and_nothing_outside_it_is_reached() {
+        use drive_request::Union as Asked;
+        let base = std::env::temp_dir().join(format!("sr-offer-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("shared/inner")).unwrap();
+        fs::write(base.join("secret.txt"), b"outside").unwrap();
+        fs::write(base.join("shared/inner/a.txt"), b"inside").unwrap();
+        std::os::unix::fs::symlink(base.join("secret.txt"), base.join("shared/link.txt")).unwrap();
+        std::os::unix::fs::symlink(&base, base.join("shared/up")).unwrap();
+        let Ok(Offered::Folder(root)) = offered(base.join("shared").to_str().unwrap()) else {
+            panic!("no folder");
+        };
+
+        // `/` is the folder itself.
+        match ask_in(&root, Asked::List("/".to_owned()), false) {
+            drive_response::Union::Entries(listed) => {
+                let mut names: Vec<_> = listed.entries.iter().map(|e| e.name.clone()).collect();
+                names.sort();
+                // The links that lead out of the folder are not shown.
+                assert_eq!(names, ["inner"]);
+            }
+            other => panic!("{other:?}"),
+        }
+        match ask_in(
+            &root,
+            Asked::Read(DriveRead { path: "/inner/a.txt".to_owned(), offset: 2, length: 3, ..Default::default() }),
+            false,
+        ) {
+            drive_response::Union::Data(data) => assert_eq!(&data[..], b"sid"),
+            other => panic!("{other:?}"),
+        }
+        // Names that climb, and links that lead out, are refused.
+        refused(ask_in(&root, Asked::Stat("/../secret.txt".to_owned()), false), "bad_path");
+        refused(ask_in(&root, Asked::Stat("/inner/./a.txt".to_owned()), false), "bad_path");
+        let read_link = Asked::Read(DriveRead { path: "/link.txt".to_owned(), length: 10, ..Default::default() });
+        refused(ask_in(&root, read_link, false), "denied");
+        refused(ask_in(&root, Asked::List("/up".to_owned()), false), "denied");
+        let through = DriveCreate { path: "/up/made.txt".to_owned(), ..Default::default() };
+        refused(ask_in(&root, Asked::Create(through), false), "denied");
+        assert!(!base.join("made.txt").exists());
+        // What is made is made inside, and the folder itself stays.
+        done(ask_in(&root, Asked::Create(DriveCreate { path: "/new.txt".to_owned(), ..Default::default() }), false));
+        assert!(base.join("shared/new.txt").exists());
+        refused(ask_in(&root, Asked::RemoveDir("/".to_owned()), false), "denied");
+        // Offered to be read only, nothing is changed.
+        refused(ask_in(&root, Asked::RemoveFile("/new.txt".to_owned()), true), "read_only");
+        assert!(base.join("shared/new.txt").exists());
+
+        assert_eq!(offered(base.join("secret.txt").to_str().unwrap()).err().unwrap(), "not_a_folder");
+        fs::remove_dir_all(&base).unwrap();
     }
 }

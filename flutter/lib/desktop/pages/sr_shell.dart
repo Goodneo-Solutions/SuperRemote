@@ -8,6 +8,7 @@ import 'package:flutter_hbb/models/state_model.dart';
 
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
@@ -464,6 +465,13 @@ class _MachinesPageState extends State<_MachinesPage> {
                 shortcut: shortcut, terminal: terminal)),
         onMapDrive: () => _run(() => _account.mapDrive(devices[i])),
         onUnmapDrive: () => _run(() => _account.unmapDrive(devices[i])),
+        onOfferFolder: (readOnly) async {
+          final folder = await FilePicker.platform.getDirectoryPath();
+          if (folder == null || folder.isEmpty) return;
+          _run(() => _account.offerFolder(devices[i], folder, readOnly));
+        },
+        onWithdrawFolder: () =>
+            _run(() => _account.withdrawFolder(devices[i])),
       ),
     );
   }
@@ -508,13 +516,17 @@ class _MachineCard extends StatefulWidget {
   final _OpenMachine onOpen;
   final VoidCallback onMapDrive;
   final VoidCallback onUnmapDrive;
+  final void Function(bool readOnly) onOfferFolder;
+  final VoidCallback onWithdrawFolder;
 
   const _MachineCard(
       {required this.device,
       required this.busy,
       required this.onOpen,
       required this.onMapDrive,
-      required this.onUnmapDrive});
+      required this.onUnmapDrive,
+      required this.onOfferFolder,
+      required this.onWithdrawFolder});
 
   @override
   State<_MachineCard> createState() => _MachineCardState();
@@ -584,6 +596,61 @@ class _MachineCardState extends State<_MachineCard> {
           onSelected: (show) => show
               ? bind.mainDriveShow(place: place)
               : widget.onUnmapDrive(),
+          child: face,
+        );
+      },
+    );
+  }
+
+  /// A folder of this machine as a drive of that one: chosen here and offered, and once it is
+  /// offered taken back.
+  Widget _folder(BuildContext context, bool enabled) {
+    return ValueListenableBuilder<Map<String, String>>(
+      valueListenable: SuperrouteAccount.instance.offers,
+      builder: (context, offers, _) {
+        final folder = offers[widget.device.remoteId];
+        final color =
+            enabled ? SrColors.primary : Theme.of(context).disabledColor;
+        final face = Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: folder != null ? SrColors.primary : null,
+            borderRadius: BorderRadius.circular(9),
+            border:
+                Border.all(color: folder != null ? SrColors.primary : color),
+          ),
+          child: Icon(Icons.drive_folder_upload_rounded,
+              size: 17, color: folder != null ? Colors.white : color),
+        );
+        item(int value, IconData icon, String text) => PopupMenuItem<int>(
+            value: value,
+            child: Row(children: [
+              Icon(icon, size: 17),
+              const SizedBox(width: 8),
+              Flexible(child: Text(text, overflow: TextOverflow.ellipsis)),
+            ]));
+        return PopupMenuButton<int>(
+          tooltip: translate(
+              folder == null ? 'Share a folder' : 'Shared folder'),
+          position: PopupMenuPosition.under,
+          enabled: enabled || folder != null,
+          itemBuilder: (_) => folder == null
+              ? [
+                  item(0, Icons.folder_rounded, translate('Share a folder')),
+                  item(1, Icons.lock_outline_rounded,
+                      translate('Share a folder, read only')),
+                ]
+              : [
+                  PopupMenuItem<int>(
+                      enabled: false,
+                      child: Text(folder,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5))),
+                  item(2, Icons.eject_rounded, translate('Stop sharing')),
+                ],
+          onSelected: (chosen) => chosen == 2
+              ? widget.onWithdrawFolder()
+              : widget.onOfferFolder(chosen == 1),
           child: face,
         );
       },
@@ -724,6 +791,8 @@ class _MachineCardState extends State<_MachineCard> {
                 if (isDesktop) ...[
                   const SizedBox(width: 8),
                   _drive(context, enabled),
+                  const SizedBox(width: 8),
+                  _folder(context, enabled),
                 ],
               ],
             ),

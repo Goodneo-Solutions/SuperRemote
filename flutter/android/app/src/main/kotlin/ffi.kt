@@ -28,4 +28,8 @@ object FFI {
     external fun getBuildinOption(key: String): String
     external fun onClipboardUpdate(clips: ByteBuffer)
     external fun isServiceClipboardEnabled(): Boolean
+    // SuperRemote (SRM28): the document provider's questions about another machine's files.
+    external fun driveAsk(request: String): String
+    external fun driveRead(id: String, path: String, offset: Long, length: Int): ByteArray?
+    external fun driveWrite(id: String, path: String, offset: Long, data: ByteArray): Boolean
 }

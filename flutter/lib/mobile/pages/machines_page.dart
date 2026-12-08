@@ -1,10 +1,13 @@
 // SuperRemote: the account's machines on a phone — the first page of the app
 // (docs/DESIGN.md §3.3).
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/superroute.dart';
 import 'package:flutter_hbb/common/sr_style.dart';
+import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:get/get.dart';
 
 import 'home_page.dart';
@@ -33,6 +36,7 @@ class _MachinesPageState extends State<MachinesPage> {
   String _message = '';
   bool _busy = false;
   bool _remember = true;
+  Timer? _drives;
 
   @override
   void initState() {
@@ -40,10 +44,18 @@ class _MachinesPageState extends State<MachinesPage> {
     _account.restore();
     _email.text = _account.email.value;
     if (_account.signedIn.value) _run(_account.loadDevices);
+    // A place in the Files app, and an offered folder, go away by themselves when their
+    // session ends.
+    if (isAndroid) {
+      _account.loadDrives();
+      _drives = Timer.periodic(
+          const Duration(seconds: 4), (_) => _account.loadDrives());
+    }
   }
 
   @override
   void dispose() {
+    _drives?.cancel();
     _email.dispose();
     _password.dispose();
     _code.dispose();
@@ -229,6 +241,81 @@ class _MachinesPageState extends State<MachinesPage> {
     );
   }
 
+  /// The machine's files in this phone's Files app, and this phone's shared folder as a drive
+  /// of the machine.
+  Widget _files(SuperrouteDevice device, bool enabled) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([_account.drives, _account.offers]),
+      builder: (context, _) {
+        final place = _account.drives.value[device.remoteId];
+        final offered = _account.offers.value[device.remoteId];
+        final active = place != null || offered != null;
+        final color = enabled || active
+            ? srAccent(context)
+            : Theme.of(context).disabledColor;
+        item(int value, IconData icon, String text) => PopupMenuItem<int>(
+            value: value,
+            child: Row(children: [
+              Icon(icon, size: 17),
+              const SizedBox(width: 8),
+              Flexible(child: Text(text, overflow: TextOverflow.ellipsis)),
+            ]));
+        return PopupMenuButton<int>(
+          enabled: enabled || active,
+          itemBuilder: (_) => [
+            if (place == null)
+              item(0, Icons.storage_rounded, translate('Map drive')),
+            if (place != null) ...[
+              item(1, Icons.folder_open_rounded, translate('Show drive')),
+              item(2, Icons.eject_rounded, translate('Disconnect drive')),
+            ],
+            if (offered == null) ...[
+              item(3, Icons.drive_folder_upload_rounded,
+                  translate('Share a folder')),
+              item(4, Icons.lock_outline_rounded,
+                  translate('Share a folder, read only')),
+            ],
+            if (offered != null)
+              item(5, Icons.eject_rounded, translate('Stop sharing')),
+          ],
+          onSelected: (chosen) async {
+            switch (chosen) {
+              case 0:
+                _run(() => _account.mapDrive(device));
+                break;
+              case 1:
+                _account.showDrive(device, place ?? '');
+                break;
+              case 2:
+                _run(() => _account.unmapDrive(device));
+                break;
+              case 3:
+              case 4:
+                // The folder this phone shares for file transfer.
+                final folder = await bind.mainGetHomeDir();
+                _run(() =>
+                    _account.offerFolder(device, folder, chosen == 4));
+                break;
+              case 5:
+                _run(() => _account.withdrawFolder(device));
+                break;
+            }
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: active ? srAccent(context) : null,
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: color),
+            ),
+            child: Icon(Icons.storage_rounded,
+                size: 18, color: active ? Colors.white : color),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _machine(SuperrouteDevice device) {
     final online = device.status == 'online';
     final enabled = device.reachable && !_busy;
@@ -329,6 +416,10 @@ class _MachinesPageState extends State<MachinesPage> {
                 onSelected: (shortcut) =>
                     open(shortcut: shortcut, terminal: true),
               ),
+              if (isAndroid) ...[
+                const SizedBox(width: 8),
+                _files(device, enabled),
+              ],
             ],
           ),
         ],

@@ -4,18 +4,20 @@
 //! machine's own WebDAV client from a loopback address, under a path nobody else knows, and the
 //! system mounts that: no driver is installed. The drive lives as long as its session; when
 //! either ends, so does the other.
+//!
+//! The other direction (SRM28) is here too. A controller offers a folder of its own on such a
+//! session ([`offer`]); the device mounts it the same way ([`Guest`]) and asks the controller
+//! for the files, which answers as a device does, inside that folder.
 
 use crate::client::{Client, Data, Interface, LoginConfigHandler};
 use async_trait::async_trait;
 use base::message_proto::*;
 use dav_server::{
     davpath::DavPath,
-    fakels::FakeLs,
     fs::{
         DavDirEntry, DavFile, DavFileSystem, DavMetaData, FsError, FsFuture, FsResult, FsStream,
         OpenOptions, ReadDirMeta,
     },
-    DavHandler,
 };
 use futures_util::FutureExt;
 use hbb_common::{
@@ -125,8 +127,31 @@ struct Device {
     hostname: String,
 }
 
+/// The remembered password as a login sends it: hashed once more with the device's challenge.
+/// `kept` is the password as it is remembered, hashed with the device's salt.
+fn remembered(kept: &[u8], hash: &Hash) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut kept = kept.to_vec();
+    // A live test names the password itself.
+    #[cfg(test)]
+    if let Ok(typed) = std::env::var("SR_LIVE_PASSWORD") {
+        let mut hasher = Sha256::new();
+        hasher.update(typed);
+        hasher.update(&hash.salt);
+        kept = hasher.finalize()[..].into();
+    }
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(&kept);
+    hasher.update(&hash.challenge);
+    hasher.finalize()[..].into()
+}
+
 /// Opens the session and logs in. A grant for the device is used if one waits for it.
-async fn connect(id: &str) -> ResultType<(Stream, Device)> {
+/// `able`: what the device must have said it can, `drive` or `drive_offer`.
+async fn connect(id: &str, able: &str) -> ResultType<(Stream, Device)> {
     let mut lc = LoginConfigHandler::default();
     lc.initialize(id.to_owned(), ConnType::FILE_TRANSFER, None, false, None, None, None, "");
     let ui = Ui { lc: Arc::new(RwLock::new(lc)) };
@@ -138,8 +163,12 @@ async fn connect(id: &str) -> ResultType<(Stream, Device)> {
             let Some(Ok(bytes)) = conn.next().await else { bail!("The connection was closed") };
             let Ok(msg) = Message::parse_from_bytes(&bytes) else { continue };
             match msg.union {
-                Some(message::Union::Hash(_)) => {
-                    let login = ui.lc.read().unwrap().create_login_msg(String::new(), String::new(), vec![]);
+                Some(message::Union::Hash(hash)) => {
+                    // A device reached by its password takes the one this controller remembers
+                    // for it; one that takes a grant looks at the grant alone.
+                    let kept = std::ops::Deref::deref(&*ui.lc.read().unwrap()).password.clone();
+                    let password = remembered(&kept, &hash);
+                    let login = ui.lc.read().unwrap().create_login_msg(String::new(), String::new(), password);
                     conn.send(&login).await?;
                 }
                 Some(message::Union::LoginResponse(answer)) => match answer.union {
@@ -147,6 +176,12 @@ async fn connect(id: &str) -> ResultType<(Stream, Device)> {
                     Some(login_response::Union::PeerInfo(info)) => return Ok(info),
                     _ => bail!("The device did not answer the login"),
                 },
+                // The device measures the delay from the start, and asks again only once it
+                // was answered: one left unanswered here is the last, and with nothing else
+                // said the device ends the session after half a minute.
+                Some(message::Union::TestDelay(delay)) => {
+                    crate::client::handle_test_delay(delay, &mut conn).await;
+                }
                 _ => {}
             }
         }
@@ -157,10 +192,10 @@ async fn connect(id: &str) -> ResultType<(Stream, Device)> {
     };
     let maps = serde_json::from_str::<serde_json::Value>(&info.platform_additions)
         .ok()
-        .and_then(|told| told.get("drive").and_then(|drive| drive.as_bool()))
+        .and_then(|told| told.get(able).and_then(|drive| drive.as_bool()))
         .unwrap_or(false);
     if !maps {
-        bail!("drive-unsupported-tip");
+        bail!(if able == "drive" { "drive-unsupported-tip" } else { "drive-offer-unsupported-tip" });
     }
     Ok((conn, Device { hostname: info.hostname }))
 }
@@ -565,115 +600,13 @@ impl DavFileSystem for Files {
     }
 }
 
-// --- served on this machine, and mounted ---
-
-/// Serves the files to this machine alone, under `prefix`. Answers the port.
-async fn serve(files: Files, prefix: String) -> ResultType<(u16, tokio::task::JoinHandle<()>)> {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
-    let port = listener.local_addr()?.port();
-    let handler = DavHandler::builder()
-        .filesystem(Box::new(files))
-        .locksystem(FakeLs::new())
-        .strip_prefix(prefix.clone())
-        .read_buf_size(CHUNK)
-        .build_handler();
-    let host = format!("127.0.0.1:{port}");
-    let task = tokio::spawn(async move {
-        loop {
-            let Ok((stream, _)) = listener.accept().await else { break };
-            let (handler, prefix, host) = (handler.clone(), prefix.clone(), host.clone());
-            tokio::spawn(async move {
-                let service = hyper::service::service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
-                    let (handler, prefix, host) = (handler.clone(), prefix.clone(), host.clone());
-                    async move {
-                        // Only who was told the path, and only by this machine's own name for
-                        // itself: a page in a browser is told neither.
-                        let named = request.headers().get(hyper::header::HOST).and_then(|h| h.to_str().ok()) == Some(host.as_str());
-                        let path = request.uri().path();
-                        let within = path == prefix || path.starts_with(&format!("{prefix}/"));
-                        if !named || !within {
-                            let mut refused = hyper::Response::new(dav_server::body::Body::empty());
-                            *refused.status_mut() = hyper::StatusCode::NOT_FOUND;
-                            return Ok::<_, std::convert::Infallible>(refused);
-                        }
-                        Ok(handler.handle(request).await)
-                    }
-                });
-                let io = hyper_util::rt::TokioIo::new(stream);
-                hyper::server::conn::http1::Builder::new().serve_connection(io, service).await.ok();
-            });
-        }
-    });
-    Ok((port, task))
-}
-
-fn run(program: &str, args: &[&str]) -> ResultType<String> {
-    let output = std::process::Command::new(program).args(args).output()?;
-    if !output.status.success() {
-        bail!("{program}: {}", String::from_utf8_lossy(&output.stderr).trim().to_owned());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-}
-
-/// Mounts what is served at `url`. Answers where it is on this machine.
-#[cfg(target_os = "macos")]
-fn mount(url: &str, name: &str) -> ResultType<String> {
-    let place = hbb_common::config::Config::get_home().join(crate::get_app_name()).join(name);
-    std::fs::create_dir_all(&place)?;
-    let at = place.to_string_lossy().to_string();
-    run("/sbin/mount_webdav", &["-S", "-v", name, url, &at])?;
-    Ok(at)
-}
-
-#[cfg(target_os = "macos")]
-fn unmount(place: &str) {
-    if run("/sbin/umount", &[place]).is_err() {
-        run("/usr/sbin/diskutil", &["unmount", "force", place]).ok();
-    }
-    std::fs::remove_dir(place).ok();
-}
-
-/// A free drive letter, from the end of the alphabet.
-#[cfg(windows)]
-fn free_letter() -> Option<char> {
-    let taken = unsafe { winapi::um::fileapi::GetLogicalDrives() };
-    (b'D'..=b'Z').rev().find(|letter| taken & (1 << (letter - b'A')) == 0).map(char::from)
-}
-
-#[cfg(windows)]
-fn mount(url: &str, _name: &str) -> ResultType<String> {
-    let Some(letter) = free_letter() else { bail!("No drive letter is free") };
-    let at = format!("{letter}:");
-    run("net", &["use", &at, url, "/persistent:no"])?;
-    Ok(at)
-}
-
-#[cfg(windows)]
-fn unmount(place: &str) {
-    run("net", &["use", place, "/delete", "/y"]).ok();
-}
-
-#[cfg(target_os = "linux")]
-fn mount(url: &str, _name: &str) -> ResultType<String> {
-    let location = url.replacen("http://", "dav://", 1);
-    run("gio", &["mount", &location])?;
-    Ok(location)
-}
-
-#[cfg(target_os = "linux")]
-fn unmount(place: &str) {
-    run("gio", &["mount", "-u", place]).ok();
-}
-
-/// Shows a mounted drive in the system's file browser.
-pub fn show(place: &str) {
-    #[cfg(target_os = "macos")]
-    let program = "/usr/bin/open";
-    #[cfg(windows)]
-    let program = "explorer";
-    #[cfg(target_os = "linux")]
-    let program = "xdg-open";
-    std::process::Command::new(program).arg(place).spawn().ok();
+lazy_static::lazy_static! {
+    static ref RUNTIME: tokio::runtime::Runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("drive")
+        .enable_all()
+        .build()
+        .expect("the drives' runtime");
 }
 
 /// A name for the drive that is one plain folder name.
@@ -690,106 +623,867 @@ fn drive_name(hostname: &str, id: &str) -> String {
     }
 }
 
-struct Mapped {
+// --- this machine's folder, offered to a device (SRM28) ---
+
+struct Offer {
+    folder: String,
     place: String,
-    name: String,
-    served: tokio::task::JoinHandle<()>,
+    read_only: bool,
     carried: tokio::task::JoinHandle<()>,
 }
 
 lazy_static::lazy_static! {
-    static ref RUNTIME: tokio::runtime::Runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("drive")
-        .enable_all()
-        .build()
-        .expect("the drives' runtime");
-    static ref DRIVES: Mutex<HashMap<String, Mapped>> = Default::default();
+    static ref OFFERS: Mutex<HashMap<String, Offer>> = Default::default();
 }
 
-async fn open(id: String) -> ResultType<String> {
-    let (conn, device) = connect(&id).await?;
-    let (tx, rx) = mpsc::unbounded_channel();
+/// Answers what the device asks about the offered folder, until either side is gone.
+/// `placed` is told where the device mounted it, or why it did not.
+async fn answer_asks(
+    mut conn: Stream,
+    root: crate::server::drive::Offered,
+    read_only: bool,
+    placed: oneshot::Sender<Result<String, String>>,
+) {
+    let mut placed = Some(placed);
+    let root = Arc::new(root);
+    let (tx, mut rx) = mpsc::unbounded_channel::<DriveResponse>();
+    loop {
+        tokio::select! {
+            received = conn.next() => {
+                let Some(Ok(bytes)) = received else { break };
+                let Ok(msg) = Message::parse_from_bytes(&bytes) else { continue };
+                match msg.union {
+                    Some(message::Union::TestDelay(delay)) => {
+                        crate::client::handle_test_delay(delay, &mut conn).await;
+                    }
+                    Some(message::Union::FileResponse(response)) => match response.union {
+                        Some(file_response::Union::DriveAsk(request)) => {
+                            let (tx, root) = (tx.clone(), root.clone());
+                            // It may wait on the disk.
+                            tokio::task::spawn_blocking(move || {
+                                tx.send(root.told(&request, read_only)).ok();
+                            });
+                        }
+                        Some(file_response::Union::DriveOffered(told)) => {
+                            if let Some(placed) = placed.take() {
+                                placed.send(if told.error.is_empty() { Ok(told.place) } else { Err(told.error) }).ok();
+                            }
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            Some(told) = rx.recv() => {
+                let mut action = FileAction::new();
+                action.set_drive_told(told);
+                let mut msg = Message::new();
+                msg.set_file_action(action);
+                if conn.send(&msg).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+async fn offering(id: String, folder: String, read_only: bool) -> ResultType<String> {
+    let root = match crate::server::drive::offered(&folder) {
+        Ok(root) => root,
+        Err(err) => bail!(err),
+    };
+    let (mut conn, _device) = connect(&id, "drive_offer").await?;
+    let mut action = FileAction::new();
+    action.set_drive_offer(DriveOffer { name: crate::common::hostname(), read_only, ..Default::default() });
+    let mut msg = Message::new();
+    msg.set_file_action(action);
+    conn.send(&msg).await?;
+    let (placed_tx, placed_rx) = oneshot::channel();
     let ended = id.clone();
     let carried = tokio::spawn(async move {
-        carry(conn, rx).await;
-        // The session is over: the drive goes with it.
-        tokio::task::spawn_blocking(move || unmap(&ended));
+        answer_asks(conn, root, read_only, placed_tx).await;
+        // The session is over: the folder is offered no more.
+        tokio::task::spawn_blocking(move || withdraw(&ended));
     });
-    let files = Files { remote: Remote { tx }, root: "/".to_owned(), kept: Default::default() };
-    let name = drive_name(&device.hostname, &id);
-    let secret: String = (0..32).map(|_| format!("{:x}", hbb_common::rand::random::<u8>() & 15)).collect();
-    let prefix = format!("/{secret}/{}", name.replace(' ', "-"));
-    let (port, served) = match serve(files, prefix.clone()).await {
-        Ok(served) => served,
-        Err(err) => {
+    // The device asks about the folder while it mounts it.
+    let place = match tokio::time::timeout(Duration::from_secs(90), placed_rx).await {
+        Ok(Ok(Ok(place))) => place,
+        Ok(Ok(Err(err))) => {
             carried.abort();
-            return Err(err);
+            bail!(err);
+        }
+        _ => {
+            carried.abort();
+            bail!("The device did not answer in time");
         }
     };
-    let url = format!("http://127.0.0.1:{port}{prefix}/");
-    let mounted = {
-        let name = name.clone();
-        tokio::task::spawn_blocking(move || mount(&url, &name)).await?
-    };
-    let place = match mounted {
-        Ok(place) => place,
-        Err(err) => {
-            served.abort();
-            carried.abort();
-            return Err(err);
-        }
-    };
-    DRIVES.lock().unwrap().insert(id, Mapped { place: place.clone(), name, served, carried });
+    OFFERS.lock().unwrap().insert(id, Offer { folder, place: place.clone(), read_only, carried });
     Ok(place)
 }
 
-extern "C" fn at_exit() {
-    unmap_all();
-}
-
-/// Mounts a device's files as a drive of this machine. Answers where the drive is. Not to be
-/// called from a thread of an async runtime.
-pub fn map(id: &str) -> ResultType<String> {
-    if let Some(mapped) = DRIVES.lock().unwrap().get(id) {
-        return Ok(mapped.place.clone());
+/// Offers a folder of this machine to a device, which mounts it as a drive of its own. Answers
+/// where the drive is on the device. Not to be called from a thread of an async runtime.
+pub fn offer(id: &str, folder: &str, read_only: bool) -> ResultType<String> {
+    if let Some(offered) = OFFERS.lock().unwrap().get(id) {
+        if offered.folder == folder && offered.read_only == read_only {
+            return Ok(offered.place.clone());
+        }
     }
-    // A drive whose server is gone hangs whoever looks at it: none outlives this process.
-    static AT_EXIT: std::sync::Once = std::sync::Once::new();
-    AT_EXIT.call_once(|| unsafe {
-        hbb_common::libc::atexit(at_exit);
-    });
-    RUNTIME.block_on(open(id.to_owned()))
+    withdraw(id);
+    RUNTIME.block_on(offering(id.to_owned(), folder.to_owned(), read_only))
 }
 
-/// Takes a device's drive away, and ends its session.
-pub fn unmap(id: &str) {
-    let Some(mapped) = DRIVES.lock().unwrap().remove(id) else { return };
-    unmount(&mapped.place);
-    mapped.served.abort();
-    mapped.carried.abort();
+/// Takes the offered folder back: its session ends, and the device's drive with it.
+pub fn withdraw(id: &str) {
+    let Some(offered) = OFFERS.lock().unwrap().remove(id) else { return };
+    offered.carried.abort();
 }
 
-/// Takes every drive away: the app is closing.
-pub fn unmap_all() {
-    let ids: Vec<String> = DRIVES.lock().unwrap().keys().cloned().collect();
-    for id in ids {
-        unmap(&id);
-    }
-}
-
-/// The drives there are, as JSON: `[{"id": …, "place": …, "name": …}]`.
-pub fn mapped() -> String {
-    let drives: Vec<serde_json::Value> = DRIVES
+/// The folders offered now, as JSON: `[{"id": …, "folder": …, "place": …, "read_only": …}]`.
+pub fn offers() -> String {
+    let offers: Vec<serde_json::Value> = OFFERS
         .lock()
         .unwrap()
         .iter()
-        .map(|(id, mapped)| serde_json::json!({ "id": id, "place": mapped.place, "name": mapped.name }))
+        .map(|(id, offered)| {
+            serde_json::json!({
+                "id": id,
+                "folder": offered.folder,
+                "place": offered.place,
+                "read_only": offered.read_only,
+            })
+        })
         .collect();
-    serde_json::Value::Array(drives).to_string()
+    serde_json::Value::Array(offers).to_string()
 }
 
-#[cfg(test)]
+// --- a controller's folder on this device: what both kinds of device share (SRM28) ---
+
+type Waiting = Arc<Mutex<HashMap<i32, oneshot::Sender<Told>>>>;
+
+/// The controller, asked about its offered folder through `send`, which carries a message to
+/// it and says whether it could. Answers who to ask, who waits for answers, and the task.
+fn asking(
+    send: Arc<dyn Fn(Message) -> bool + Send + Sync>,
+) -> (Remote, Waiting, tokio::task::JoinHandle<()>) {
+    let waiting = Waiting::default();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Question>();
+    let task = {
+        let waiting = waiting.clone();
+        RUNTIME.spawn(async move {
+            let mut next_id = 0i32;
+            while let Some((asked, answer)) = rx.recv().await {
+                next_id = next_id.wrapping_add(1);
+                waiting.lock().unwrap().insert(next_id, answer);
+                let mut response = FileResponse::new();
+                response.set_drive_ask(DriveRequest { id: next_id, union: Some(asked), ..Default::default() });
+                let mut msg = Message::new();
+                msg.set_file_response(response);
+                if !send(msg) {
+                    break;
+                }
+            }
+        })
+    };
+    (Remote { tx }, waiting, task)
+}
+
+fn tell_offered(send: &Arc<dyn Fn(Message) -> bool + Send + Sync>, told: DriveOffered) {
+    let mut response = FileResponse::new();
+    response.set_drive_offered(told);
+    let mut msg = Message::new();
+    msg.set_file_response(response);
+    send(msg);
+}
+
+// What follows mounts: a computer's part. An Android controller mounts nothing and reaches a
+// device's files through the system's Files app (`files_app`, below).
+#[cfg(not(target_os = "android"))]
+mod mounting {
+    use super::*;
+    use dav_server::{fakels::FakeLs, DavHandler};
+
+    // --- served on this machine, and mounted ---
+
+    /// Told by the helper that mounts for the person at this machine where the drive is (Windows,
+    /// where the service is another account): the path it reports at, and who waits for it.
+    type Report = (String, std::sync::mpsc::Sender<String>);
+
+    /// Serves the files to this machine alone, under `prefix`. Answers the port.
+    async fn serve(
+        files: Files,
+        prefix: String,
+        report: Option<Report>,
+    ) -> ResultType<(u16, tokio::task::JoinHandle<()>)> {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let port = listener.local_addr()?.port();
+        let handler = DavHandler::builder()
+            .filesystem(Box::new(files))
+            .locksystem(FakeLs::new())
+            .strip_prefix(prefix.clone())
+            .read_buf_size(CHUNK)
+            .build_handler();
+        let host = format!("127.0.0.1:{port}");
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else { break };
+                let (handler, prefix, host) = (handler.clone(), prefix.clone(), host.clone());
+                let report = report.clone();
+                tokio::spawn(async move {
+                    let service = hyper::service::service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
+                        let (handler, prefix, host) = (handler.clone(), prefix.clone(), host.clone());
+                        let report = report.clone();
+                        async move {
+                            // Only who was told the path, and only by this machine's own name for
+                            // itself: a page in a browser is told neither.
+                            let named = request.headers().get(hyper::header::HOST).and_then(|h| h.to_str().ok()) == Some(host.as_str());
+                            let path = request.uri().path();
+                            if let (true, Some((at, tx))) = (named, report.as_ref()) {
+                                if path == at {
+                                    tx.send(request.uri().query().unwrap_or_default().to_owned()).ok();
+                                    return Ok(hyper::Response::new(dav_server::body::Body::empty()));
+                                }
+                            }
+                            let within = path == prefix || path.starts_with(&format!("{prefix}/"));
+                            if !named || !within {
+                                let mut refused = hyper::Response::new(dav_server::body::Body::empty());
+                                *refused.status_mut() = hyper::StatusCode::NOT_FOUND;
+                                return Ok::<_, std::convert::Infallible>(refused);
+                            }
+                            Ok(handler.handle(request).await)
+                        }
+                    });
+                    let io = hyper_util::rt::TokioIo::new(stream);
+                    hyper::server::conn::http1::Builder::new().serve_connection(io, service).await.ok();
+                });
+            }
+        });
+        Ok((port, task))
+    }
+
+    fn run(program: &str, args: &[&str]) -> ResultType<String> {
+        let output = std::process::Command::new(program).args(args).output()?;
+        if !output.status.success() {
+            bail!("{program}: {}", String::from_utf8_lossy(&output.stderr).trim().to_owned());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+
+    /// Mounts what is served at `url`. Answers where it is on this machine.
+    #[cfg(target_os = "macos")]
+    fn mount(url: &str, name: &str) -> ResultType<String> {
+        let place = hbb_common::config::Config::get_home().join(crate::get_app_name()).join(name);
+        std::fs::create_dir_all(&place)?;
+        let at = place.to_string_lossy().to_string();
+        run("/sbin/mount_webdav", &["-S", "-v", name, url, &at])?;
+        Ok(at)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn unmount(place: &str) {
+        if run("/sbin/umount", &[place]).is_err() {
+            run("/usr/sbin/diskutil", &["unmount", "force", place]).ok();
+        }
+        std::fs::remove_dir(place).ok();
+    }
+
+    /// A free drive letter, from the end of the alphabet.
+    #[cfg(windows)]
+    fn free_letter() -> Option<char> {
+        let taken = unsafe { winapi::um::fileapi::GetLogicalDrives() };
+        (b'D'..=b'Z').rev().find(|letter| taken & (1 << (letter - b'A')) == 0).map(char::from)
+    }
+
+    #[cfg(windows)]
+    fn mount(url: &str, _name: &str) -> ResultType<String> {
+        let Some(letter) = free_letter() else { bail!("No drive letter is free") };
+        let at = format!("{letter}:");
+        run("net", &["use", &at, url, "/persistent:no"])?;
+        Ok(at)
+    }
+
+    #[cfg(windows)]
+    fn unmount(place: &str) {
+        run("net", &["use", place, "/delete", "/y"]).ok();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn mount(url: &str, _name: &str) -> ResultType<String> {
+        let location = url.replacen("http://", "dav://", 1);
+        run("gio", &["mount", &location])?;
+        Ok(location)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn unmount(place: &str) {
+        run("gio", &["mount", "-u", place]).ok();
+    }
+
+    /// Shows a mounted drive in the system's file browser.
+    pub fn show(place: &str) {
+        #[cfg(target_os = "macos")]
+        let program = "/usr/bin/open";
+        #[cfg(windows)]
+        let program = "explorer";
+        #[cfg(target_os = "linux")]
+        let program = "xdg-open";
+        std::process::Command::new(program).arg(place).spawn().ok();
+    }
+
+    struct Mapped {
+        place: String,
+        name: String,
+        served: tokio::task::JoinHandle<()>,
+        carried: tokio::task::JoinHandle<()>,
+    }
+
+    lazy_static::lazy_static! {
+        static ref DRIVES: Mutex<HashMap<String, Mapped>> = Default::default();
+    }
+
+    async fn open(id: String) -> ResultType<String> {
+        let (conn, device) = connect(&id, "drive").await?;
+        let (tx, rx) = mpsc::unbounded_channel();
+        let ended = id.clone();
+        let carried = tokio::spawn(async move {
+            carry(conn, rx).await;
+            // The session is over: the drive goes with it.
+            tokio::task::spawn_blocking(move || unmap(&ended));
+        });
+        let files = Files { remote: Remote { tx }, root: "/".to_owned(), kept: Default::default() };
+        let name = drive_name(&device.hostname, &id);
+        let secret: String = (0..32).map(|_| format!("{:x}", hbb_common::rand::random::<u8>() & 15)).collect();
+        let prefix = format!("/{secret}/{}", name.replace(' ', "-"));
+        let (port, served) = match serve(files, prefix.clone(), None).await {
+            Ok(served) => served,
+            Err(err) => {
+                carried.abort();
+                return Err(err);
+            }
+        };
+        let url = format!("http://127.0.0.1:{port}{prefix}/");
+        let mounted = {
+            let name = name.clone();
+            tokio::task::spawn_blocking(move || mount(&url, &name)).await?
+        };
+        let place = match mounted {
+            Ok(place) => place,
+            Err(err) => {
+                served.abort();
+                carried.abort();
+                return Err(err);
+            }
+        };
+        DRIVES.lock().unwrap().insert(id, Mapped { place: place.clone(), name, served, carried });
+        Ok(place)
+    }
+
+    extern "C" fn at_exit() {
+        unmap_all();
+    }
+
+    /// Mounts a device's files as a drive of this machine. Answers where the drive is. Not to be
+    /// called from a thread of an async runtime.
+    pub fn map(id: &str) -> ResultType<String> {
+        if let Some(mapped) = DRIVES.lock().unwrap().get(id) {
+            return Ok(mapped.place.clone());
+        }
+        // A drive whose server is gone hangs whoever looks at it: none outlives this process.
+        static AT_EXIT: std::sync::Once = std::sync::Once::new();
+        AT_EXIT.call_once(|| unsafe {
+            hbb_common::libc::atexit(at_exit);
+        });
+        RUNTIME.block_on(open(id.to_owned()))
+    }
+
+    /// Takes a device's drive away, and ends its session.
+    pub fn unmap(id: &str) {
+        let Some(mapped) = DRIVES.lock().unwrap().remove(id) else { return };
+        unmount(&mapped.place);
+        mapped.served.abort();
+        mapped.carried.abort();
+    }
+
+    /// Takes every drive away: the app is closing.
+    pub fn unmap_all() {
+        let ids: Vec<String> = DRIVES.lock().unwrap().keys().cloned().collect();
+        for id in ids {
+            unmap(&id);
+        }
+    }
+
+    /// The drives there are, as JSON: `[{"id": …, "place": …, "name": …}]`.
+    pub fn mapped() -> String {
+        let drives: Vec<serde_json::Value> = DRIVES
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, mapped)| serde_json::json!({ "id": id, "place": mapped.place, "name": mapped.name }))
+            .collect();
+        serde_json::Value::Array(drives).to_string()
+    }
+
+    // --- a controller's folder, mounted on this device (SRM28) ---
+
+    #[derive(Default)]
+    struct GuestState {
+        place: Option<String>,
+        served: Option<tokio::task::JoinHandle<()>>,
+        gone: bool,
+    }
+
+    lazy_static::lazy_static! {
+        /// Where controllers' folders are mounted on this device: none outlives this process.
+        static ref GUESTS: Mutex<Vec<String>> = Default::default();
+    }
+
+    extern "C" fn guests_at_exit() {
+        let places: Vec<String> = std::mem::take(&mut *GUESTS.lock().unwrap());
+        for place in places {
+            unmount_here(&place);
+        }
+    }
+
+    /// Mounts for the person at this machine. On Windows the service is another account, whose
+    /// drive letters the person does not see: there a helper started as the person mounts, and
+    /// tells where through `report`.
+    fn mount_here(url: &str, name: &str, _report: Option<(&str, &std::sync::mpsc::Receiver<String>)>) -> ResultType<String> {
+        #[cfg(windows)]
+        if crate::platform::is_root() {
+            let Some((report, told)) = _report else { bail!("No way to hear of the drive") };
+            crate::platform::run_as_user(vec!["--drive-mount", url, report])?;
+            let told = match told.recv_timeout(Duration::from_secs(60)) {
+                Ok(told) => told,
+                Err(_) => bail!("The drive was not mounted in time"),
+            };
+            return match told.split_once('=') {
+                Some(("at", place)) if !place.is_empty() => Ok(place.to_owned()),
+                Some(("error", err)) => bail!(err.to_owned()),
+                _ => bail!("The drive was not mounted"),
+            };
+        }
+        mount(url, name)
+    }
+
+    fn unmount_here(place: &str) {
+        #[cfg(windows)]
+        if crate::platform::is_root() {
+            crate::platform::run_as_user(vec!["--drive-unmount", place]).ok();
+            return;
+        }
+        unmount(place);
+    }
+
+    /// The helper of [`mount_here`], run as the person at the machine: mounts what is at `url` and
+    /// tells the service where at `report`.
+    #[cfg(windows)]
+    pub fn helper_mount(url: &str, report: &str) {
+        use std::io::{Read, Write};
+        let told = match mount(url, "") {
+            Ok(place) => format!("at={place}"),
+            Err(err) => {
+                let err: String = err
+                    .to_string()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                    .take(200)
+                    .collect();
+                format!("error={err}")
+            }
+        };
+        let Some((host, path)) = report.strip_prefix("http://").and_then(|rest| rest.split_once('/')) else { return };
+        let Ok(mut stream) = std::net::TcpStream::connect(host) else { return };
+        let request = format!("GET /{path}?{told} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+        if stream.write_all(request.as_bytes()).is_ok() {
+            let mut answer = Vec::new();
+            stream.read_to_end(&mut answer).ok();
+        }
+    }
+
+    /// The helper of [`unmount_here`].
+    #[cfg(windows)]
+    pub fn helper_unmount(place: &str) {
+        unmount(place);
+    }
+
+    /// A controller's offered folder, mounted on this device as a drive. Dropped, the drive is
+    /// taken away.
+    pub struct Guest {
+        waiting: Waiting,
+        state: Arc<Mutex<GuestState>>,
+        asking: tokio::task::JoinHandle<()>,
+        mounting: tokio::task::JoinHandle<()>,
+    }
+
+    impl Guest {
+        /// Mounts the folder a controller offers. `peer`: the controller's ID, the drive's name
+        /// when the offer names none. `send` carries a message to the controller and says whether
+        /// it could. The controller is told where the drive is, or why there is none.
+        pub fn mount(offer: DriveOffer, peer: &str, send: impl Fn(Message) -> bool + Send + Sync + 'static) -> Guest {
+            static AT_EXIT: std::sync::Once = std::sync::Once::new();
+            AT_EXIT.call_once(|| unsafe {
+                hbb_common::libc::atexit(guests_at_exit);
+            });
+            let send: Arc<dyn Fn(Message) -> bool + Send + Sync> = Arc::new(send);
+            let state: Arc<Mutex<GuestState>> = Default::default();
+            let (remote, waiting, asking) = asking(send.clone());
+            let name = drive_name(&offer.name, peer);
+            let mounting = {
+                let state = state.clone();
+                RUNTIME.spawn(async move {
+                    let files = Files { remote, root: "/".to_owned(), kept: Default::default() };
+                    let mounted = mount_guest(files, name).await;
+                    let mut told = DriveOffered::new();
+                    match mounted {
+                        Ok((place, served)) => {
+                            let mut state = state.lock().unwrap();
+                            if state.gone {
+                                // The session ended while the drive was being mounted.
+                                served.abort();
+                                let place = place.clone();
+                                std::thread::spawn(move || unmount_here(&place));
+                            } else {
+                                GUESTS.lock().unwrap().push(place.clone());
+                                state.place = Some(place.clone());
+                                state.served = Some(served);
+                            }
+                            told.place = place;
+                        }
+                        Err(err) => {
+                            log::warn!("drive: an offered folder was not mounted: {err}");
+                            told.error = err.to_string();
+                        }
+                    }
+                    tell_offered(&send, told);
+                })
+            };
+            Guest { waiting, state, asking, mounting }
+        }
+
+        /// What the controller answered to one of the drive's questions.
+        pub fn told(&self, answer: DriveResponse) {
+            if let (Some(tx), Some(told)) = (self.waiting.lock().unwrap().remove(&answer.id), answer.union) {
+                tx.send(told).ok();
+            }
+        }
+    }
+
+    impl Drop for Guest {
+        fn drop(&mut self) {
+            let (place, served) = {
+                let mut state = self.state.lock().unwrap();
+                state.gone = true;
+                (state.place.take(), state.served.take())
+            };
+            self.asking.abort();
+            self.waiting.lock().unwrap().clear();
+            if let Some(place) = place {
+                GUESTS.lock().unwrap().retain(|kept| kept != &place);
+                // The server answers until the system has let the drive go.
+                std::thread::spawn(move || {
+                    unmount_here(&place);
+                    if let Some(served) = served {
+                        served.abort();
+                    }
+                });
+            } else if let Some(served) = served {
+                served.abort();
+            }
+            let _ = &self.mounting;
+        }
+    }
+
+    /// Serves a controller's folder on this device and mounts it. Answers where, and the server.
+    async fn mount_guest(files: Files, name: String) -> ResultType<(String, tokio::task::JoinHandle<()>)> {
+        let secret: String = (0..32).map(|_| format!("{:x}", hbb_common::rand::random::<u8>() & 15)).collect();
+        let prefix = format!("/{secret}/{}", name.replace(' ', "-"));
+        let report_at = format!("/{secret}-at");
+        let (report_tx, report_rx) = std::sync::mpsc::channel();
+        let (port, served) = serve(files, prefix.clone(), Some((report_at.clone(), report_tx))).await?;
+        let url = format!("http://127.0.0.1:{port}{prefix}/");
+        let report = format!("http://127.0.0.1:{port}{report_at}");
+        let mounted = tokio::task::spawn_blocking(move || mount_here(&url, &name, Some((&report, &report_rx)))).await;
+        match mounted {
+            Ok(Ok(place)) => Ok((place, served)),
+            Ok(Err(err)) => {
+                served.abort();
+                Err(err)
+            }
+            Err(err) => {
+                served.abort();
+                Err(err.into())
+            }
+        }
+    }
+}
+#[cfg(not(target_os = "android"))]
+pub use mounting::*;
+#[cfg(target_os = "android")]
+pub use files_app::Guest;
+
+/// A device's files for an Android controller (SRM28). Android mounts no disk for an app: the
+/// app's document provider shows each reached device as a place in the system's Files app, and
+/// asks here for what it shows.
+#[cfg(target_os = "android")]
+pub mod files_app {
+    use super::*;
+    use serde_json::{json, Value};
+
+    /// A place in the Files app: a device this controller reached (its session is `carried`),
+    /// or a folder a controller offers to this device.
+    struct Reached {
+        files: Files,
+        name: String,
+        carried: Option<tokio::task::JoinHandle<()>>,
+    }
+
+    /// The Files app is told that the places changed. Only the service can be told from here;
+    /// the interface tells it too after it reaches a device or lets one go.
+    fn places_changed() {
+        scrap::android::call_main_service_set_by_name("drive_roots_changed", None, None).ok();
+    }
+
+    lazy_static::lazy_static! {
+        static ref REACHED: Mutex<HashMap<String, Reached>> = Default::default();
+    }
+
+    async fn open(id: String) -> ResultType<String> {
+        let (conn, device) = connect(&id, "drive").await?;
+        let (tx, rx) = mpsc::unbounded_channel();
+        let ended = id.clone();
+        let carried = tokio::spawn(async move {
+            carry(conn, rx).await;
+            // The session is over: the place goes with it.
+            tokio::task::spawn_blocking(move || unmap(&ended));
+        });
+        let files = Files { remote: Remote { tx }, root: "/".to_owned(), kept: Default::default() };
+        let name = drive_name(&device.hostname, &id);
+        REACHED.lock().unwrap().insert(id, Reached { files, name: name.clone(), carried: Some(carried) });
+        places_changed();
+        Ok(name)
+    }
+
+    /// Reaches a device's files. Answers the name its place has. Not to be called from a thread
+    /// of an async runtime.
+    pub fn map(id: &str) -> ResultType<String> {
+        if let Some(reached) = REACHED.lock().unwrap().get(id) {
+            return Ok(reached.name.clone());
+        }
+        RUNTIME.block_on(open(id.to_owned()))
+    }
+
+    /// Lets a device's files go, and ends the session.
+    pub fn unmap(id: &str) {
+        let reached = REACHED.lock().unwrap().remove(id);
+        if let Some(reached) = reached {
+            if let Some(carried) = reached.carried {
+                carried.abort();
+            }
+            places_changed();
+        }
+    }
+
+    /// A controller's offered folder on this device: a place in the Files app for as long as
+    /// the session. Dropped, the place is gone.
+    pub struct Guest {
+        waiting: Waiting,
+        key: String,
+        asking: tokio::task::JoinHandle<()>,
+    }
+
+    impl Guest {
+        /// Shows the folder a controller offers. `peer`: the controller's ID. `send` carries a
+        /// message to the controller and says whether it could.
+        pub fn mount(offer: DriveOffer, peer: &str, send: impl Fn(Message) -> bool + Send + Sync + 'static) -> Guest {
+            let send: Arc<dyn Fn(Message) -> bool + Send + Sync> = Arc::new(send);
+            let (remote, waiting, asking) = asking(send.clone());
+            let name = drive_name(&offer.name, peer);
+            // Apart from the devices this phone reaches as a controller.
+            let key = format!("from-{peer}");
+            let files = Files { remote, root: "/".to_owned(), kept: Default::default() };
+            REACHED.lock().unwrap().insert(key.clone(), Reached { files, name: name.clone(), carried: None });
+            places_changed();
+            tell_offered(&send, DriveOffered { place: name, ..Default::default() });
+            Guest { waiting, key, asking }
+        }
+
+        /// What the controller answered to one of the place's questions.
+        pub fn told(&self, answer: DriveResponse) {
+            if let (Some(tx), Some(told)) = (self.waiting.lock().unwrap().remove(&answer.id), answer.union) {
+                tx.send(told).ok();
+            }
+        }
+    }
+
+    impl Drop for Guest {
+        fn drop(&mut self) {
+            REACHED.lock().unwrap().remove(&self.key);
+            self.asking.abort();
+            self.waiting.lock().unwrap().clear();
+            places_changed();
+        }
+    }
+
+    /// The devices reached now, as JSON: `[{"id": …, "place": …, "name": …}]`.
+    pub fn mapped() -> String {
+        let reached: Vec<Value> = REACHED
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, reached)| json!({ "id": id, "place": reached.name, "name": reached.name }))
+            .collect();
+        Value::Array(reached).to_string()
+    }
+
+    fn files(id: &str) -> Result<Files, String> {
+        REACHED.lock().unwrap().get(id).map(|reached| reached.files.clone()).ok_or_else(|| "gone".to_owned())
+    }
+
+    fn said(err: FsError) -> String {
+        match err {
+            FsError::NotFound => "not_found",
+            FsError::Exists => "exists",
+            FsError::Forbidden => "denied",
+            _ => "failed",
+        }
+        .to_owned()
+    }
+
+    fn entry(name: &str, meta: &Meta) -> Value {
+        json!({ "name": name, "dir": meta.dir, "size": meta.len, "modified": meta.modified })
+    }
+
+    fn name_of(path: &str) -> &str {
+        path.trim_end_matches('/').rsplit('/').next().unwrap_or_default()
+    }
+
+    async fn remove(files: &Files, path: &str) -> FsResult<()> {
+        if !files.stat(path).await?.dir {
+            return files.remote.done(Asked::RemoveFile(path.to_owned())).await;
+        }
+        // A folder goes with what is in it. No recursion in an async fn: folders are listed
+        // as they are met and removed from the innermost.
+        let mut folders = vec![path.to_owned()];
+        let mut at = 0;
+        while at < folders.len() {
+            let folder = folders[at].clone();
+            for (name, meta) in files.list(&folder).await? {
+                let child = joined(&folder, &name);
+                if meta.dir {
+                    folders.push(child);
+                } else {
+                    files.remote.done(Asked::RemoveFile(child)).await?;
+                }
+            }
+            at += 1;
+        }
+        for folder in folders.into_iter().rev() {
+            files.remote.done(Asked::RemoveDir(folder)).await?;
+        }
+        Ok(())
+    }
+
+    async fn asked(request: &Value) -> Result<Value, String> {
+        let text = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        if text("op") == "places" {
+            let places: Vec<Value> = REACHED
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(id, reached)| json!({ "id": id, "name": reached.name }))
+                .collect();
+            return Ok(Value::Array(places));
+        }
+        let files = files(&text("id"))?;
+        let path = text("path");
+        if !path.starts_with('/') || path.split('/').any(|name| name == "..") {
+            return Err("denied".to_owned());
+        }
+        let done = match text("op").as_str() {
+            "stat" => {
+                let meta = files.stat(&path).await.map_err(said)?;
+                return Ok(entry(name_of(&path), &meta));
+            }
+            "list" => {
+                let listed = files.list(&path).await.map_err(said)?;
+                return Ok(Value::Array(listed.iter().map(|(name, meta)| entry(name, meta)).collect()));
+            }
+            "create" => {
+                let create = DriveCreate { path, new_only: true, ..Default::default() };
+                files.remote.done(Asked::Create(create)).await
+            }
+            "truncate" => {
+                let create = DriveCreate { path, truncate: true, ..Default::default() };
+                files.remote.done(Asked::Create(create)).await
+            }
+            "mkdir" => files.remote.done(Asked::CreateDir(path)).await,
+            "remove" => remove(&files, &path).await,
+            "rename" => {
+                let to = text("to");
+                if !to.starts_with('/') || to.split('/').any(|name| name == "..") {
+                    return Err("denied".to_owned());
+                }
+                files.remote.done(Asked::Rename(DriveMove { from: path, to, ..Default::default() })).await
+            }
+            _ => return Err("bad_request".to_owned()),
+        };
+        files.changed();
+        done.map(|_| Value::Bool(true)).map_err(said)
+    }
+
+    /// Answers the document provider: `{"op", "id", "path", …}` in, `{"value": …}` or
+    /// `{"error": …}` out. It waits for the device.
+    pub fn ask(request: &str) -> String {
+        let answer = match serde_json::from_str::<Value>(request) {
+            Ok(request) => RUNTIME.block_on(asked(&request)),
+            Err(_) => Err("bad_request".to_owned()),
+        };
+        match answer {
+            Ok(value) => json!({ "value": value }),
+            Err(err) => json!({ "error": err }),
+        }
+        .to_string()
+    }
+
+    /// Reads a part of a file. Fewer bytes than asked for is the end of the file.
+    pub fn read(id: &str, path: &str, offset: u64, length: usize) -> Result<Vec<u8>, String> {
+        let files = files(id)?;
+        RUNTIME.block_on(async {
+            let mut read = Vec::with_capacity(length);
+            while read.len() < length {
+                let part = DriveRead {
+                    path: path.to_owned(),
+                    offset: offset + read.len() as u64,
+                    length: (length - read.len()).min(CHUNK) as u32,
+                    ..Default::default()
+                };
+                match files.remote.ask(Asked::Read(part)).await.map_err(said)? {
+                    Told::Data(data) if data.is_empty() => break,
+                    Told::Data(data) => read.extend_from_slice(&data),
+                    _ => return Err("failed".to_owned()),
+                }
+            }
+            Ok(read)
+        })
+    }
+
+    /// Writes a part of a file that is there.
+    pub fn write(id: &str, path: &str, offset: u64, data: &[u8]) -> Result<(), String> {
+        let files = files(id)?;
+        RUNTIME.block_on(async {
+            let mut at = offset;
+            for part in data.chunks(CHUNK) {
+                let write = DriveWrite { path: path.to_owned(), offset: at, data: part.to_vec().into(), ..Default::default() };
+                files.remote.done(Asked::Write(write)).await.map_err(said)?;
+                at += part.len() as u64;
+            }
+            files.changed();
+            Ok(())
+        })
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
 
@@ -841,5 +1535,60 @@ mod tests {
         }
         unmap(&id);
         println!("LIVE unmapped: {}", mapped());
+    }
+    /// The other direction, against a running device: `SR_LIVE_ID` its ID, `SR_LIVE_OFFER` a
+    /// folder of this machine to offer, and `SR_LIVE_GRANT` or `SR_LIVE_PASSWORD` to be let in.
+    /// Says where the device mounted it and keeps it offered for `SR_LIVE_KEEP` seconds.
+    #[test]
+    #[ignore]
+    fn a_folder_is_offered_to_a_running_device() {
+        let id = std::env::var("SR_LIVE_ID").expect("SR_LIVE_ID");
+        let app = std::env::var("SR_LIVE_APP").expect("SR_LIVE_APP");
+        assert_ne!(app, "SuperRemote", "the live controller must not be the installed one");
+        *hbb_common::config::APP_NAME.write().unwrap() = app;
+        if let Ok(grant) = std::env::var("SR_LIVE_GRANT") {
+            crate::provider::set_grant(&id, grant);
+        }
+        let folder = std::env::var("SR_LIVE_OFFER").expect("SR_LIVE_OFFER");
+        let read_only = std::env::var("SR_LIVE_READ_ONLY").is_ok();
+        match offer(&id, &folder, read_only) {
+            Ok(place) => println!("LIVE offered {folder}, on the device at {place}: {}", offers()),
+            Err(err) => {
+                println!("LIVE folder not offered: {err}");
+                return;
+            }
+        }
+        let keep = std::env::var("SR_LIVE_KEEP").ok().and_then(|s| s.parse().ok()).unwrap_or(5);
+        std::thread::sleep(Duration::from_secs(keep));
+        withdraw(&id);
+        std::thread::sleep(Duration::from_secs(3));
+        println!("LIVE withdrawn: {}", offers());
+    }
+    /// Prepares a device for the live tests: gives the device whose settings are under this
+    /// `HOME` the permanent password `SR_LIVE_PASSWORD`. Run it with the `HOME` the device runs
+    /// with, never the person's own.
+    #[test]
+    #[ignore]
+    fn a_live_device_is_given_its_password() {
+        let home = std::env::var("HOME").unwrap_or_default();
+        assert!(home.contains("sr-live"), "a HOME of the live device, not {home}");
+        let password = std::env::var("SR_LIVE_PASSWORD").expect("SR_LIVE_PASSWORD");
+        println!("LIVE password set: {}", hbb_common::config::Config::set_permanent_password(&password));
+        println!("LIVE device id: {}", hbb_common::config::Config::get_id());
+    }
+    /// A device for the live tests, in this process and under a name of its own (`SR_LIVE_APP`),
+    /// apart from the SuperRemote installed here. With `SR_LIVE_PASSWORD` it takes that
+    /// permanent password. It runs until it is killed.
+    #[test]
+    #[ignore]
+    fn a_live_device_runs() {
+        let app = std::env::var("SR_LIVE_APP").expect("SR_LIVE_APP");
+        assert_ne!(app, "SuperRemote", "the live device must not be the installed one");
+        *hbb_common::config::APP_NAME.write().unwrap() = app;
+        if let Ok(password) = std::env::var("SR_LIVE_PASSWORD") {
+            println!("LIVE password set: {}", hbb_common::config::Config::set_permanent_password(&password));
+        }
+        println!("LIVE device id: {}", hbb_common::config::Config::get_id());
+        crate::start_server(true, false);
     }
 }

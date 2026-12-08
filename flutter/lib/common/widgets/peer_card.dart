@@ -1,4 +1,5 @@
 import 'package:bot_toast/bot_toast.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,7 @@ import 'package:provider/provider.dart';
 
 import '../../common.dart';
 import '../sr_style.dart';
+import '../superroute.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
@@ -542,6 +544,13 @@ abstract class BasePeerCard extends StatelessWidget {
     if (peer.platform == kPeerPlatformWindows) {
       menuItems.add(_terminalRunAsAdminAction(context));
     }
+    // SuperRemote (SRM28): the device's files as a drive here, and a folder of this machine
+    // as a drive there.
+    if (!isWeb && !isIOS) {
+      SuperrouteAccount.instance.loadDrives();
+      menuItems.add(_driveAction(peer.id));
+      menuItems.add(_folderAction(peer.id));
+    }
 
     if (isDesktop && peer.platform != kPeerPlatformAndroid) {
       menuItems.add(_tcpTunnelingAction(context));
@@ -732,6 +741,56 @@ abstract class BasePeerCard extends StatelessWidget {
   }
 
   @protected
+  void _driveDone(Future<String?> work) async {
+    final error = await work;
+    if (error != null && error.isNotEmpty) showToast(error);
+  }
+
+  MenuEntryBase<String> _driveAction(String id) {
+    final account = SuperrouteAccount.instance;
+    final mapped = account.drives.value.containsKey(id);
+    return MenuEntryButton<String>(
+      childBuilder: (TextStyle? style) => Text(
+        translate(mapped ? 'Disconnect drive' : 'Map drive'),
+        style: style,
+      ),
+      proc: () {
+        if (mapped) {
+          account.unmapDriveById(id);
+        } else {
+          _driveDone(account.mapDriveById(id));
+        }
+      },
+      padding: menuPadding,
+      dismissOnClicked: true,
+    );
+  }
+
+  MenuEntryBase<String> _folderAction(String id) {
+    final account = SuperrouteAccount.instance;
+    final offered = account.offers.value.containsKey(id);
+    return MenuEntryButton<String>(
+      childBuilder: (TextStyle? style) => Text(
+        translate(offered ? 'Stop sharing' : 'Share a folder'),
+        style: style,
+      ),
+      proc: () async {
+        if (offered) {
+          account.withdrawFolderById(id);
+          return;
+        }
+        // A phone shares the folder it shares for file transfer; a computer, one chosen now.
+        final folder = isAndroid
+            ? await bind.mainGetHomeDir()
+            : await FilePicker.platform.getDirectoryPath();
+        if (folder == null || folder.isEmpty) return;
+        _driveDone(account.offerFolderById(id, folder, false));
+      },
+      padding: menuPadding,
+      dismissOnClicked: true,
+    );
+  }
+
   MenuEntryBase<String> _wolAction(String id) {
     return MenuEntryButton<String>(
       childBuilder: (TextStyle? style) => Text(

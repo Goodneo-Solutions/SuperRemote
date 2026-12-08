@@ -109,6 +109,18 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- SuperRemote (SRM28): other machines' files as places of the system's Files app. -->
+        <provider
+            android:name=".RemoteDocumentsProvider"
+            android:authorities="${applicationId}.remote.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
     </application>
 
 </manifest>

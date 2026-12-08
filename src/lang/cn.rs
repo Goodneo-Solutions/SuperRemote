@@ -872,5 +872,11 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Show drive", "显示磁盘"),
         ("Disconnect drive", "断开磁盘"),
         ("drive-unsupported-tip", "此设备上的 SuperRemote 版本较旧，无法将其文件映射为磁盘。请在设备上更新。"),
+        ("Share a folder", "共享文件夹"),
+        ("Share a folder, read only", "共享文件夹（只读）"),
+        ("Shared folder", "已共享的文件夹"),
+        ("Stop sharing", "停止共享"),
+        ("drive-offer-unsupported-tip", "此设备无法将本机的文件夹挂载为磁盘：设备上的 SuperRemote 版本较旧，或者它是手机。请在设备上更新。"),
+        ("drive-files-app-tip", "这台机器的文件在“文件”应用中的 SuperRemote 下。"),
     ].iter().cloned().collect();
 }
