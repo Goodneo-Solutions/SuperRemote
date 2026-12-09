@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
+import 'package:flutter_hbb/common/widgets/link_check.dart';
 import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
@@ -734,6 +735,13 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
         ),
         onPressed: () => ffi.recordingModel.toggle(),
         actionId: kShortcutActionToggleRecording));
+  }
+
+  // SuperRemote: the link check, for a session with a picture.
+  if ((isDefaultConn || ffi.connType == ConnType.viewCamera) && !isWeb) {
+    v.add(TTextMenu(
+        child: Text(translate('Link check')),
+        onPressed: () => showLinkCheckDialog(ffi)));
   }
 
   // to-do:

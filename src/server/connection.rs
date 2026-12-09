@@ -3203,6 +3203,15 @@ impl Connection {
                     self.network_delay = new_delay;
                 }
             }
+        } else if let Some(message::Union::LinkProbe(p)) = msg.union {
+            // SuperRemote: the link check. Only a controller that is in answers are sent to,
+            // and only probes: an answer is never answered.
+            if self.authorized && !p.reply {
+                let nat_type = Config::get_nat_type();
+                let ipv6 = crate::common::has_public_ipv6();
+                self.inner
+                    .send(crate::link_check::answer(p, nat_type, ipv6).into());
+            }
         } else if let Some(message::Union::SwitchSidesResponse(_s)) = msg.union {
             #[cfg(feature = "flutter")]
             #[cfg(not(any(target_os = "android", target_os = "ios")))]

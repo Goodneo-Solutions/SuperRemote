@@ -321,6 +321,17 @@ pub fn session_refresh(session_id: SessionID, display: usize) {
     }
 }
 
+/// SuperRemote: starts the link check of a session; the report comes as event `link_check`.
+pub fn session_link_check(session_id: SessionID) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        let s = session.clone();
+        session.link_check(move |report| {
+            let report = serde_json::to_string(&report).unwrap_or_default();
+            s.push_event_to("link_check", &[("report", report)], &[&session_id]);
+        });
+    }
+}
+
 pub fn session_take_screenshot(session_id: SessionID, display: usize) {
     if let Some(s) = sessions::get_session_by_session_id(&session_id) {
         s.take_screenshot(display as _, session_id.to_string());

@@ -84,3 +84,5 @@ pub mod privacy_mode;
 pub mod virtual_display_manager;
 
 mod kcp_stream;
+// SuperRemote: the link check of an open session.
+mod link_check;

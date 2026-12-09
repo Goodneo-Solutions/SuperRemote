@@ -312,5 +312,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Stop sharing", "Stop sharing"),
         ("drive-offer-unsupported-tip", "This device cannot mount a folder of this computer as a drive: its SuperRemote is older, or it is a phone. Update it on the device."),
         ("drive-files-app-tip", "The machine's files are in the Files app, under SuperRemote."),
+        ("link-check-running", "Checking the link. This takes about five seconds."),
+        ("link-check-unsupported", "The remote device does not answer the link check. It needs SuperRemote 0.2.0 or later."),
+        ("link-check-good", "The link is good."),
+        ("link-check-fair", "The link is usable. Fast movement on the screen may lag."),
+        ("link-check-poor", "The link is slow or unsteady."),
+        ("link-advice-relay-symmetric", "Both devices are behind a symmetric NAT, so the session goes through the relay. A public IPv6 address on both devices, or a port mapped on one router, allows a direct connection."),
+        ("link-advice-relay", "The session goes through the relay. A direct connection is usually faster; it needs sQRTC peer-to-peer turned on and a network that lets the two devices reach each other."),
     ].iter().cloned().collect();
 }

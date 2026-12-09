@@ -2485,6 +2485,10 @@ impl<T: InvokeUiSession> Remote<T> {
                 Some(message::Union::TestDelay(t)) => {
                     self.handler.handle_test_delay(t, peer).await;
                 }
+                // SuperRemote: an answer of the link check.
+                Some(message::Union::LinkProbe(p)) => {
+                    crate::link_check::on_reply(&p);
+                }
                 Some(message::Union::AudioFrame(frame)) => {
                     if !self.handler.lc.read().unwrap().disable_audio.v {
                         self.audio_sender
