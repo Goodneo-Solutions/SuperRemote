@@ -90,6 +90,11 @@ permissions from Superroute, audit, post-quantum security, device operations and
   mode and touch mode, which stay as they are (§3.3a). The method follows OpenUU's mobile interaction (MIT);
   nothing of its code is used, its apps are native. Not taken: fitting the remote window to the phone's
   proportions, the app library, anything on the controlled side, any change of the protocol.
+- **SRM30 — Pop-out window and picture-in-picture in the browser (product owner 2026-12-08: "网页端弹出窗口与
+  画中画").** A desktop session of the browser's controller can leave the page for a browser window of its own, or
+  for a window that stays on top of the others, and come back, without the session ending (§3.2d). The idea is
+  after OpenUU's web client (MIT); the code is this repository's own. Installing as an app (PWA) is the
+  embedding page's matter, not the library's.
 
 ## 2. What RustDesk gives us (the base)
 
@@ -412,6 +417,66 @@ link diagnostics (MIT, https://github.com/onekb/OpenUU); the code is ours.
 - **Where.** "Link check" in the session's menu, on desktop and mobile, for sessions with a picture.
 - **Not built.** A check of a device without an open session (it would need a login of its own), kept reports per
   device, a bandwidth test, and router advice beyond the one sentence.
+### 3.2d Pop-out window and picture-in-picture in the browser (SRM30; built 2026-12-08 on branch `web-popout`)
+
+Product owner, 2026-12-08: a session of the web client can be popped out into a system window of its own, or
+kept on top with picture-in-picture, and the client can be installed as a PWA. The idea is after OpenUU's web
+client (MIT), which draws a popped-out window on a canvas of that window; nothing of its code is used.
+
+- **How a view is drawn.** The core hands the page the device's encoded pictures (VP9, AV1, VP8); the browser's
+  `VideoDecoder` decodes them and each frame is drawn on a canvas with a 2D context. The pointer, wheel and
+  keyboard listeners are on that canvas, pasting on the canvas's document. The decoder belongs to the view, not
+  to the canvas.
+- **The move.** `popOut` opens an empty browser window (`window.open`), `pictureInPicture` asks the browser for
+  its window that stays on top (`documentPictureInPicture.requestWindow`, Chrome and Edge 116 and later). A new
+  canvas is made in that window, the picture is copied to it, the view draws there from the next frame on and
+  the listeners are put on the new canvas and its document. The sockets, the core and the decoder are not
+  touched: no reconnection and no key picture is asked for. The page's canvas stays in the page with the last
+  picture; the page shows over it what it likes. Keys that were down are let go on the device at each move.
+- **In the window.** The whole picture, as large as the window takes it, in the middle; the place of the pointer
+  on the device is counted from the canvas's own rectangle, so it stays right at any size. A pop-out window
+  opens at the display's own size, one to one, made smaller in proportion where the screen is smaller; the
+  window on top at two fifths of the screen at most. Everything is set through the elements' own styles: the
+  window's page is an empty one under the opening page's content policy, and no style sheet is needed. Pointer
+  moves go by that window's frames and the wait for a paste by its clock (the session's page may be a tab behind
+  another); what the device copies is written to the clipboard by the window in front.
+- **Coming back.** `popIn`, or the person closes the window: the picture is copied back and the view is on the
+  page's canvas again. `closing: 'end'` makes the closing of the window the end of the session instead; the
+  default is to come back, the safer of the two. A view also comes back when its display is no longer shown
+  (`showDisplay`, `showDisplays`), when the session ends, and when the page itself leaves. One window on top
+  exists for a tab (the browser's rule): a view that goes there sends back the one that was there.
+- **What the page is given** (`DesktopSession` in `web/superremote.js`):
+  - `DesktopSession.canPopOut`, `DesktopSession.canPictureInPicture` — what this browser has. Where the second
+    is false there is nothing in its place: the page hides its button, and the method refuses.
+  - `session.popOut(options)`, `session.pictureInPicture(options)` — called from the person's click; they
+    answer a promise of `{ place, canvas, home, window, display, reason }`. Options: `canvas` (the page's canvas
+    of the view, when several displays are shown), `width`, `height`, `left`, `top`, `title`, `background`,
+    `closing` (`'return'` or `'end'`). A refusal is an `Error` with `code`: `unsupported`, `blocked` (the
+    browser opened no window), `ended`, `no_view`.
+  - `session.popIn({ canvas })` — brings one view back, or all; answers whether any came back.
+  - `session.placeOf(canvas)` — `'page'`, `'window'` or `'pip'`.
+  - `onView({ place, canvas, home, window, display, reason })` among the session's options — told at each
+    move: `place` is where the view is now, `canvas` the one drawn on, `home` the page's, `window` the view's
+    window, `reason` one of `asked`, `closed` (by the person), `replaced` (its display is no longer shown),
+    `ended`. The page may put its own controls into `window.document` when a view arrives there.
+  - The library shows no text of its own; the messages of the refusals are for a log, the codes for the page.
+- **A terminal.** The library draws no terminal: it hands the page the bytes and the page owns the element that
+  shows them. Moving that element to another window is the page's own matter, and nothing was added for it.
+- **Installing as an app.** The library has no page of its own, so it ships no manifest and no service worker;
+  both belong to the page that embeds it. What such a page needs: a manifest with `name`, `short_name`,
+  `start_url` and `scope` of the pages that hold sessions, `display: "standalone"` (a window without the
+  browser's bars, where a pop-out reads as a system window), icons of 192 and 512 pixels, and `theme_color` /
+  `background_color`. Chrome and Edge install a page with a manifest and no service worker. Pop-out and the
+  window on top work the same in a tab and in an installed app.
+
+Tested in Chrome, without a screen and once with one, by `node web/tests/view_window_test.mjs`: a session on a
+stand-in for the core with the browser's own VP8 pictures, the view moved to a window, to the window on top,
+between the two and back; the next picture after each move is not a key picture and is drawn, the decoder is
+the same one, the pointer's place, the wheel, a key and a paste reach the core from the window, and each way of
+coming back. Not run: a session with a real device, the session's page as a tab behind another for minutes,
+Edge, Safari and Firefox (they have no window on top; Firefox may load a new window's empty page once more,
+which the library looks for and furnishes again — written, not seen), a touch screen, and no page of
+Superroute's offers the buttons yet.
 
 ## 4. Access: without an account, or through a sign-in provider
 
@@ -794,6 +859,10 @@ programs:
 - 2026-12-08 — Touch gestures on phones (SRM29, §3.3a), branch `mobile-touch`: the scroll mode beside the mouse
   and touch modes in the mobile session's gesture panel. Dart only; `flutter test test/scroll_touch_test.dart`
   passes. Not run on a phone.
+- 2026-12-08 — Pop-out window and picture-in-picture in the browser (SRM30, §3.2d), branch `web-popout`:
+  `popOut`, `pictureInPicture`, `popIn`, `placeOf`, `onView` and the two capability flags on `DesktopSession`
+  in `web/superremote.js`; the core is unchanged and was not rebuilt. `node web/tests/view_window_test.mjs`
+  passes in Chrome. Not run with a real device; no page of Superroute's uses it yet.
 
 Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.
 

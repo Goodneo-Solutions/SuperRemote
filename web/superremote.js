@@ -293,6 +293,13 @@ function modifiersOf(event) {
  * 'closed' | 'failed'.
  * The canvas takes the size of the device's display; the page scales it with CSS. It must be
  * focusable (tabindex) to take keys.
+ *
+ * A view in a window of its own: popOut(options) moves a view's picture and input to a browser
+ * window of its own, pictureInPicture(options) to a window that stays on top of the others
+ * (Document Picture-in-Picture), popIn() brings it back; the session goes on through each move.
+ * DesktopSession.canPopOut and DesktopSession.canPictureInPicture say what this browser has;
+ * onView({ place, canvas, home, window, display, reason }) tells the page where a view went.
+ * See popOut below.
  */
 export class DesktopSession extends Session {
   /** Whether this browser can show a desktop at all. */
@@ -311,6 +318,25 @@ export class DesktopSession extends Session {
       } catch (e) { /* not this one */ }
     }
     return bits;
+  }
+
+  /** Whether a view can go to a browser window of its own (popOut). */
+  static get canPopOut() {
+    return typeof globalThis.document === 'object' && typeof globalThis.open === 'function';
+  }
+
+  /**
+   * Whether a view can go to a window that stays on top (pictureInPicture): the browser has
+   * Document Picture-in-Picture and the page is the tab's own, served securely. Without it there
+   * is nothing in its place: the page hides its button.
+   */
+  static get canPictureInPicture() {
+    const w = globalThis;
+    try {
+      return typeof w.document === 'object' && !!w.documentPictureInPicture
+        && typeof w.documentPictureInPicture.requestWindow === 'function'
+        && w.isSecureContext !== false && w.top === w;
+    } catch (e) { return false; }
   }
 
   constructor(options) {
@@ -398,7 +424,9 @@ export class DesktopSession extends Session {
         const copied = text(payload);
         this.remoteClipboard = copied;
         try {
-          const written = navigator.clipboard && navigator.clipboard.writeText(copied);
+          // A browser lets only the window in front write: that may be a view's own window.
+          const clipboard = this._front().navigator.clipboard;
+          const written = clipboard && clipboard.writeText(copied);
           written && written.catch(() => { /* the page is not in front */ });
         } catch (e) { /* no clipboard here */ }
         break;
@@ -410,7 +438,17 @@ export class DesktopSession extends Session {
   // ---- pictures ----
 
   _view(canvas, index) {
-    return { canvas, index, decoder: null, codec: 0, keyed: false, context: null, off: [], asked: 0 };
+    // home and out: the page's canvas and the window, while the view is in a window of its own.
+    return { canvas, index, decoder: null, codec: 0, keyed: false, context: null, off: [], asked: 0, home: null, out: null };
+  }
+
+  /** The window that has the keyboard among those the session draws in, or the page's. */
+  _front() {
+    for (const view of this.views) {
+      const page = view.canvas.ownerDocument;
+      try { if (page.defaultView && page.hasFocus()) return page.defaultView; } catch (e) { /* that window is gone */ }
+    }
+    return window;
   }
 
   /** The display a view shows. */
@@ -481,6 +519,7 @@ export class DesktopSession extends Session {
     if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
       canvas.width = frame.displayWidth;
       canvas.height = frame.displayHeight;
+      if (view.out) view.out.fit();
     }
     view.context = view.context || canvas.getContext('2d', { alpha: false, desynchronized: true });
     view.context.drawImage(frame, 0, 0);
@@ -532,6 +571,18 @@ export class DesktopSession extends Session {
     this.listening = true;
     for (const view of this.views) this._attach(view);
     this._on(window, 'resize', () => this._cursorShown());
+    // The page is leaving: a window of a view would be left with a picture that never changes.
+    this._on(window, 'pagehide', () => { for (const view of this.views) this._return(view, 'ended'); });
+  }
+
+  /** Takes a view's pointer and keyboard listeners away; its decoder goes on. */
+  _unlisten(view) {
+    for (const off of view.off) off();
+    view.off = [];
+    view.canvas.style.cursor = 'default';
+    // A move waiting for a frame of this view's window may never get one.
+    if (this.moved && this.moved.view === view) this.moved = null;
+    if (this.moving && this.movingIn === view.canvas.ownerDocument.defaultView && this.movingIn !== window) this.moving = 0;
   }
 
   /** The pointer and the keyboard of one view's canvas, which may be in another window. */
@@ -569,14 +620,10 @@ export class DesktopSession extends Session {
     if (page.defaultView && page.defaultView !== window) on(page.defaultView, 'resize', () => this._cursorOn(view));
   }
 
-  _detach(view) {
-    for (const off of view.off) off();
-    view.off = [];
+  _detach(view, reason) {
+    this._return(view, reason || 'replaced');
+    this._unlisten(view);
     this._decoderClosed(view);
-    view.canvas.style.cursor = 'default';
-    // A move waiting for a frame of this view's window may never get one.
-    if (this.moved && this.moved.view === view) this.moved = null;
-    if (this.moving && this.movingIn === view.canvas.ownerDocument.defaultView && this.movingIn !== window) this.moving = 0;
   }
 
   /** The place on the device under a pointer event on a view. */
@@ -618,7 +665,10 @@ export class DesktopSession extends Session {
     const pasting = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'v';
     if (pasting && down && !event.repeat) {
       this.pasteKey = { chr: 'v'.codePointAt(0), mods: this._mods(event) };
-      this.pasteTimer = setTimeout(() => this._paste(null), 120);
+      // By the clock of the window the key came from: the session's own page may be a tab behind
+      // another, where clocks run slow.
+      this.pasteClock = event.view || window;
+      this.pasteTimer = this.pasteClock.setTimeout(() => this._paste(null), 120);
       return;
     }
     if (pasting) { event.preventDefault(); return; }
@@ -653,7 +703,7 @@ export class DesktopSession extends Session {
 
   /** Pasting in the page: the copied text becomes the device's clipboard, then the keys go. */
   _paste(pasted) {
-    clearTimeout(this.pasteTimer);
+    const clock = this._pasteStopped();
     const key = this.pasteKey;
     this.pasteKey = null;
     if (!this.live) return;
@@ -663,11 +713,20 @@ export class DesktopSession extends Session {
     }
     if (!key) return;
     // A moment for the device to take the text before the keys ask for it.
-    setTimeout(() => {
+    clock.setTimeout(() => {
       if (!this.live) return;
       this._run(this.core.keyChar(key.chr, true, key.mods));
       this._run(this.core.keyChar(key.chr, false, key.mods));
     }, pasted ? 80 : 0);
+  }
+
+  /** Stops the wait for a paste; answers the window whose clock it ran by. */
+  _pasteStopped() {
+    let clock = this.pasteClock || window;
+    try { clock.clearTimeout(this.pasteTimer); } catch (e) { clock = window; }
+    try { if (clock.closed) clock = window; } catch (e) { clock = window; }
+    this.pasteClock = null;
+    return clock;
   }
 
   /** Keys still down when the canvas loses the keyboard are let go on the device. */
@@ -701,6 +760,8 @@ export class DesktopSession extends Session {
   /**
    * Shows several displays at once, each on a canvas of the page's: { index: canvas, … }.
    * A canvas may belong to another window the page opened. Call it again to change what is shown.
+   * A view that is in a window of its own (popOut) stays there when its display and canvas are
+   * named again, and comes back to the page when they are not.
    */
   showDisplays(canvases) {
     if (!this.live) return;
@@ -709,7 +770,7 @@ export class DesktopSession extends Session {
     if (!wanted.length) return;
     const kept = [];
     const next = wanted.map(([index, canvas]) => {
-      const had = this.views.find((view) => view.index === index && view.canvas === canvas);
+      const had = this.views.find((view) => view.index === index && (view.home || view.canvas) === canvas);
       if (had) { kept.push(had); return had; }
       return this._view(canvas, index);
     });
@@ -724,6 +785,266 @@ export class DesktopSession extends Session {
   /** The displays shown now, by index. */
   get shown() {
     return this.views.map((view) => this._shownBy(view));
+  }
+
+  // ---- a view in a window of its own ----
+
+  /**
+   * Moves a view out of the page into a browser window of its own. The session goes on: the
+   * picture is drawn on a canvas of that window and the pointer, the keyboard, the wheel and the
+   * clipboard are taken there. The page's canvas stays where it is with the last picture; the
+   * page shows over it what it likes. Call it from the person's click: browsers open a window
+   * only then.
+   *
+   * options: { canvas (the page's canvas of the view to move, when several displays are shown;
+   *            the first view otherwise), width, height (of the window's inside, in CSS pixels;
+   *            by default the display's own size, one to one, made smaller in proportion where
+   *            the screen is smaller), left, top, title (the page's by default), background
+   *            ('#000'), closing ('return', the default: the view comes back to the page when
+   *            the person closes the window; 'end': the session is closed with it) }
+   * Answers what onView is told: { place: 'window', canvas, home, window, display, reason }.
+   * Refuses with an Error whose code is 'unsupported', 'blocked' (the browser opened no window),
+   * 'ended' or 'no_view'.
+   */
+  popOut(options) {
+    return this._moveOut('window', options || {});
+  }
+
+  /**
+   * As popOut, into a window that stays on top of the others (Document Picture-in-Picture). One
+   * such window exists for a tab: a view that goes there sends back the one that was there.
+   * Where DesktopSession.canPictureInPicture is false this refuses with code 'unsupported'.
+   * By default the window is at most two fifths of the screen each way; left and top are the
+   * browser's.
+   */
+  pictureInPicture(options) {
+    return this._moveOut('pip', options || {});
+  }
+
+  /**
+   * Brings a view back to the page's canvas and closes its window. Without a canvas named, every
+   * view that is out. Answers whether any came back.
+   */
+  popIn(options) {
+    const named = options && options.canvas;
+    let came = false;
+    for (const view of this.views) {
+      if (!view.out || (named && view.home !== named && view.canvas !== named)) continue;
+      this._return(view, 'asked');
+      came = true;
+    }
+    return came;
+  }
+
+  /** Where a view is: 'page', 'window' or 'pip'. The first view's, or that of the canvas named. */
+  placeOf(canvas) {
+    const view = this._viewOf(canvas);
+    return view && view.out ? view.out.place : 'page';
+  }
+
+  _viewOf(canvas) {
+    if (!canvas) return this.views[0];
+    return this.views.find((view) => view.home === canvas || view.canvas === canvas);
+  }
+
+  async _moveOut(place, o) {
+    const refuse = (code, message) => Object.assign(new Error(message), { code });
+    if (place === 'pip' ? !DesktopSession.canPictureInPicture : !DesktopSession.canPopOut) {
+      throw refuse('unsupported', place === 'pip'
+        ? 'This browser has no window that stays on top.' : 'This browser opens no window.');
+    }
+    if (this.over) throw refuse('ended', 'The session has ended.');
+    const view = this._viewOf(o.canvas);
+    if (!view) throw refuse('no_view', 'The session draws nothing on that canvas.');
+    if (view.out && view.out.place === place) {
+      try { view.out.win.focus(); view.canvas.focus(); } catch (e) { /* that window is gone */ }
+      return this._where(view, 'asked');
+    }
+    // The new window first, while the person's click still counts; the earlier one after it.
+    const size = this._windowSize(view, o, place);
+    let win = null;
+    if (place === 'pip') {
+      try {
+        win = await window.documentPictureInPicture.requestWindow({ width: size.width, height: size.height });
+      } catch (e) {
+        throw refuse('blocked', (e && e.message) || 'The browser opened no window.');
+      }
+    } else {
+      let features = `popup=yes,width=${size.width},height=${size.height}`;
+      if (Number.isFinite(o.left)) features += `,left=${Math.round(o.left)}`;
+      if (Number.isFinite(o.top)) features += `,top=${Math.round(o.top)}`;
+      try { win = window.open('', '_blank', features); } catch (e) { win = null; }
+      if (!win) throw refuse('blocked', 'The browser opened no window.');
+    }
+    if (this.over || !this.views.includes(view)) {
+      try { win.close(); } catch (e) { /* closed */ }
+      throw refuse(this.over ? 'ended' : 'no_view', this.over ? 'The session has ended.' : 'The view is no longer shown.');
+    }
+    if (view.out) this._return(view, 'asked', true);
+    const home = view.canvas;
+    const out = {
+      place, win, off: [], watch: 0, fit: () => {},
+      closing: o.closing === 'end' ? 'end' : 'return',
+      title: o.title === undefined ? document.title : String(o.title),
+      background: o.background || '#000',
+    };
+    view.home = home;
+    view.out = out;
+    this._furnish(view);
+    if (place === 'window') {
+      // A browser may open the window a pixel or two off what was asked, and the picture would
+      // no longer be shown one to one.
+      try {
+        const dx = size.width - win.innerWidth, dy = size.height - win.innerHeight;
+        if ((dx || dy) && win.innerWidth && Math.abs(dx) <= 8 && Math.abs(dy) <= 8) win.resizeBy(dx, dy);
+      } catch (e) { /* the browser keeps its size */ }
+    }
+    // Whether the person closed the window is also looked at now and then: not every browser
+    // tells a window's opener of its end.
+    out.watch = setInterval(() => this._outSeen(view, out), 400);
+    try { win.focus(); } catch (e) { /* the browser keeps the focus */ }
+    return this._where(view, 'asked', true);
+  }
+
+  /** The size of a view's window: the display's own where the screen has room for it. */
+  _windowSize(view, o, place) {
+    const shown = this.displays[this._shownBy(view)];
+    const width = (shown && shown.width) || view.canvas.width || 1280;
+    const height = (shown && shown.height) || view.canvas.height || 720;
+    const screen = window.screen || {};
+    const part = place === 'pip' ? 0.4 : 1;
+    const roomX = Math.max(240, ((screen.availWidth || 1920) - (place === 'pip' ? 0 : 32)) * part);
+    const roomY = Math.max(180, ((screen.availHeight || 1080) - (place === 'pip' ? 0 : 96)) * part);
+    const scale = Math.min(1, roomX / width, roomY / height);
+    return {
+      width: Math.round(o.width > 0 ? o.width : Math.max(160, width * scale)),
+      height: Math.round(o.height > 0 ? o.height : Math.max(120, height * scale)),
+    };
+  }
+
+  /**
+   * Puts a canvas into a view's window and the view onto it. Everything is set on the elements'
+   * own styles: the window's page is an empty one under the opening page's content policy.
+   */
+  _furnish(view) {
+    const out = view.out;
+    const win = out.win;
+    const page = win.document;
+    for (const off of out.off) off();
+    out.off = [];
+    page.title = out.title;
+    for (const root of [page.documentElement, page.body]) {
+      Object.assign(root.style, { margin: '0', padding: '0', width: '100%', height: '100%', overflow: 'hidden', background: out.background });
+    }
+    const before = view.canvas;
+    const canvas = page.createElement('canvas');
+    canvas.tabIndex = 0;
+    Object.assign(canvas.style, { position: 'fixed', display: 'block', outline: 'none', touchAction: 'none' });
+    if (before.width && before.height) {
+      canvas.width = before.width;
+      canvas.height = before.height;
+      try {
+        canvas.getContext('2d', { alpha: false, desynchronized: true }).drawImage(before, 0, 0);
+      } catch (e) { /* the next picture fills it */ }
+    }
+    page.body.appendChild(canvas);
+    // The whole picture, as large as the window takes it, in the middle: the place of the
+    // pointer on the device is counted from the canvas's own rectangle.
+    out.fit = () => {
+      const roomX = win.innerWidth, roomY = win.innerHeight;
+      if (!canvas.width || !canvas.height || !roomX || !roomY) return;
+      const scale = Math.min(roomX / canvas.width, roomY / canvas.height);
+      const width = Math.max(1, Math.floor(canvas.width * scale));
+      const height = Math.max(1, Math.floor(canvas.height * scale));
+      Object.assign(canvas.style, {
+        width: `${width}px`, height: `${height}px`,
+        left: `${Math.floor((roomX - width) / 2)}px`, top: `${Math.floor((roomY - height) / 2)}px`,
+      });
+    };
+    const on = (name, handler) => {
+      win.addEventListener(name, handler);
+      out.off.push(() => { try { win.removeEventListener(name, handler); } catch (e) { /* that window is gone */ } });
+    };
+    on('resize', out.fit);
+    // The window is closing, or its page was loaded anew: seen a moment later.
+    on('pagehide', () => {
+      if (out.place === 'pip') this._outSeen(view, out, true);
+      else setTimeout(() => this._outSeen(view, out), 0);
+    });
+    on('load', () => this._outSeen(view, out));
+    this._canvasOf(view, canvas);
+    out.fit();
+    try { canvas.focus(); } catch (e) { /* no focus */ }
+  }
+
+  /** Looks at a view's window: closed by the person, or showing another page than the one furnished. */
+  _outSeen(view, out, gone) {
+    if (view.out !== out) return;
+    let closed = !!gone;
+    let other = false;
+    try {
+      closed = closed || out.win.closed;
+      other = !closed && out.win.document !== view.canvas.ownerDocument;
+    } catch (e) { closed = true; }
+    if (closed) {
+      this._return(view, 'closed');
+      if (out.closing === 'end') this.close();
+    } else if (other) {
+      // Some browsers load the empty page once more after opening the window, and a person may
+      // load it anew: the view is put into the page that is there now.
+      try { this._furnish(view); } catch (e) { this._return(view, 'closed'); }
+    }
+  }
+
+  /** Brings a view back onto the page's canvas. */
+  _return(view, reason, quiet) {
+    const out = view.out;
+    if (!out) return;
+    const away = view.canvas;
+    const home = view.home;
+    view.out = null;
+    view.home = null;
+    clearInterval(out.watch);
+    for (const off of out.off) off();
+    // A move waiting for a frame of the window never gets one once it is closed.
+    if (this.moving && this.movingIn === out.win) this.moving = 0;
+    try {
+      if (away.width && away.height) {
+        if (home.width !== away.width || home.height !== away.height) {
+          home.width = away.width;
+          home.height = away.height;
+        }
+        home.getContext('2d', { alpha: false, desynchronized: true }).drawImage(away, 0, 0);
+      }
+    } catch (e) { /* the next picture fills it */ }
+    this._canvasOf(view, home);
+    try { if (!out.win.closed) out.win.close(); } catch (e) { /* closed */ }
+    if (reason === 'asked' && !quiet) { try { home.focus(); } catch (e) { /* no focus */ } }
+    if (!quiet) this._where(view, reason, true);
+  }
+
+  /** Moves a view's drawing and listeners to another canvas; the decoder and the session go on. */
+  _canvasOf(view, canvas) {
+    if (this.live && !this.o.viewOnly) this._letGo();
+    this._unlisten(view);
+    view.canvas = canvas;
+    view.context = null;
+    if (this.listening) this._attach(view);
+    this._cursorOn(view);
+  }
+
+  /** What the page is told of a view's place. */
+  _where(view, reason, tell) {
+    const told = {
+      place: view.out ? view.out.place : 'page',
+      canvas: view.canvas,
+      home: view.home || view.canvas,
+      window: view.out ? view.out.win : window,
+      display: this._shownBy(view),
+      reason,
+    };
+    if (tell && this.o.onView) this.o.onView(told);
+    return told;
   }
 
   /** Control, Alt and Delete together, which a page cannot take from the keyboard. */
@@ -748,9 +1069,9 @@ export class DesktopSession extends Session {
     for (const off of this.listeners) off();
     this.listeners = [];
     this.listening = false;
-    clearTimeout(this.pasteTimer);
+    this._pasteStopped();
     if (this.moving) { try { (this.movingIn || window).cancelAnimationFrame(this.moving); } catch (e) { /* that window is gone */ } this.moving = 0; }
-    for (const view of this.views) this._detach(view);
+    for (const view of this.views) this._detach(view, 'ended');
   }
 }
 
