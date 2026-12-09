@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/sr_style.dart';
+import 'package:flutter_hbb/common/widgets/window_list_dialog.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/display.dart';
@@ -493,6 +494,9 @@ const Map<String, IconData> _osdIcons = {
   'Shrink': Icons.zoom_in_map_rounded,
   'Stretch': Icons.zoom_out_map_rounded,
   'Original': Icons.crop_original_rounded,
+  // SuperRemote: the 0.2.0 entries.
+  'Remote windows': Icons.web_asset_rounded,
+  'Link check': Icons.network_check_rounded,
 };
 
 Map<String, IconData>? _osdIconsByText;
@@ -1113,6 +1117,9 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     }
     sessionItems
         .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
+    // SuperRemote: the device's windows have a button of their own (product owner
+    // 2026-12-09), beside the entry in the control menu.
+    sessionItems.add(_RemoteWindowsButton(id: widget.id, ffi: widget.ffi));
     if (!isWebDesktop) {
       sessionItems.add(_MobileActionMenu(ffi: widget.ffi));
     }
@@ -3288,6 +3295,30 @@ class _VoiceCallMenu extends StatelessWidget {
       color: _ToolbarTheme.redColor,
       hoverColor: _ToolbarTheme.hoverRedColor,
     );
+  }
+}
+
+/// SuperRemote: opens the list of the device's windows (docs/DESIGN.md 3.6). Shown only where
+/// the control menu has the entry: a desktop session of a device that offers its windows.
+class _RemoteWindowsButton extends StatelessWidget {
+  final String id;
+  final FFI ffi;
+  const _RemoteWindowsButton({Key? key, required this.id, required this.ffi})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    // The device says what it offers at login and the keyboard permission may change.
+    return Consumer<FfiModel>(builder: (context, _, __) {
+      if (!canListRemoteWindows(ffi)) return Offstage();
+      return _IconMenuButton(
+        icon: const Icon(Icons.web_asset_rounded),
+        tooltip: 'Remote windows',
+        onPressed: () => showRemoteWindowsDialog(id, ffi),
+        color: _ToolbarTheme.blueColor,
+        hoverColor: _ToolbarTheme.hoverBlueColor,
+      );
+    });
   }
 }
 
