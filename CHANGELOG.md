@@ -1,3 +1,9 @@
+# 0.2.2
+
+## Android
+
+- **Android app**: versions 0.2.0 and 0.2.1 could not be built for Android. This version is available for Android with everything those versions added.
+
 # 0.2.1
 
 ## Single windows
