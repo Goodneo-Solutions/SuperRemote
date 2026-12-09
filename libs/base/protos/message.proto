@@ -805,6 +805,17 @@ message TestDelay {
   uint32 target_bitrate = 4;
 }
 
+// SuperRemote: one probe of the link check. The controller sends it on the session's own
+// connection and the device sends it back with `reply` set and what it knows of its network.
+message LinkProbe {
+  uint64 run = 1;
+  uint32 seq = 2;
+  int64 sent_us = 3;   // the controller's clock, returned as it came
+  bool reply = 4;
+  int32 nat_type = 5;  // rendezvous NatType of the device, 0 = not known
+  bool ipv6 = 6;       // the device found a public IPv6 address of its own
+}
+
 message PublicKey {
   bytes asymmetric_value = 1;
   bytes symmetric_value = 2;
@@ -1139,5 +1150,7 @@ message Message {
     PortForwardChannel port_forward_channel = 33;
     // Auto Login: the peer types the password only if it is at its logon or lock screen.
     OSLogin os_login = 34;
+    // SuperRemote: the link check (DESIGN.md 3.5). A peer that does not know it never answers.
+    LinkProbe link_probe = 100;
   }
 }

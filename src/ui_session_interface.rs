@@ -475,6 +475,34 @@ impl<T: InvokeUiSession> Session<T> {
         crate::common::is_support_screenshot_num(self.lc.read().unwrap().version)
     }
 
+    /// SuperRemote: the link check (DESIGN.md 3.5). Sends a run of probes on this session's
+    /// connection and hands the report to `done` when the answers are in.
+    pub fn link_check(&self, done: impl FnOnce(crate::link_check::Report) + Send + 'static) {
+        use crate::link_check::{begin, end, probe, INTERVAL, PROBES, WAIT};
+        let session = self.clone();
+        std::thread::spawn(move || {
+            let run = begin();
+            let mut sent = 0;
+            for seq in 0..PROBES {
+                if session.sender.read().unwrap().is_none() {
+                    break;
+                }
+                let Some(msg) = probe(run, seq) else {
+                    break;
+                };
+                session.send(Data::Message(msg));
+                sent += 1;
+                std::thread::sleep(INTERVAL);
+            }
+            std::thread::sleep(WAIT);
+            #[tokio::main(flavor = "current_thread")]
+            async fn my_nat() -> i32 {
+                crate::get_nat_type(100).await
+            }
+            done(end(run, sent, my_nat(), crate::common::has_public_ipv6()));
+        });
+    }
+
     pub fn take_screenshot(&self, display: i32, sid: String) {
         self.send(Data::TakeScreenshot((display, sid)));
     }

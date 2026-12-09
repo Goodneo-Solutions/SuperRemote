@@ -348,6 +348,31 @@ alone. It now checks what the application checks (§5.4):
 Tested against the application's own signer and pin (`web/core/tests/interop.rs`). Not run: against a deployed
 server, whose pin a page must be given first.
 
+### 3.5 The link check (SRM31, built 2026-12-08)
+
+Product owner 2026-12-08: "参考openuu改进superremote", link diagnostics chosen from the list. The idea is OpenUU's
+link diagnostics (MIT, https://github.com/onekb/OpenUU); the code is ours.
+
+- **What it answers.** For an open session: how the session reaches the device (direct, sQRTC or the relay, as the
+  session already knows), the delay, how much the delay varies, how many answers came late or not at all, and
+  both ends' NAT type and whether each found a public IPv6 address. A rating in one plain sentence (good, usable,
+  slow or unsteady), and for a relayed session one sentence on what would allow a direct connection.
+- **How it measures.** The controller sends 20 probes, 150 ms apart, on the session's own connection — the path the
+  picture and the input travel — and the device returns each (`LinkProbe`, `Message` field 100; `src/link_check.rs`).
+  The session is not interrupted and no second connection is opened. The device answers only a controller that is
+  in, and adds its NAT type and IPv6. The run waits 1.5 s after the last probe.
+- **What it does not claim.** The connection is a reliable stream: a lost packet is resent beneath the probe and
+  shows as a late answer. The report says "late or missing answers" (late = over one second) and never "packet
+  loss". Bandwidth is not measured.
+- **Rating.** Poor: average delay over 200 ms, variation over 60 ms, or more than a fifth of the answers late.
+  Good: average at most 60 ms, variation at most 20 ms, none late. Usable: the rest
+  (`flutter/lib/common/link_report.dart`).
+- **Older and RustDesk devices** do not know the probe and never answer; the dialog then shows the path and says
+  that the device needs SuperRemote 0.2.0 or later.
+- **Where.** "Link check" in the session's menu, on desktop and mobile, for sessions with a picture.
+- **Not built.** A check of a device without an open session (it would need a login of its own), kept reports per
+  device, a bandwidth test, and router advice beyond the one sentence.
+
 ## 4. Access: without an account, or through a sign-in provider
 
 ### 4.1 Without signing in (SRM4)

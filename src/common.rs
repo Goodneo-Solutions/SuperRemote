@@ -3129,6 +3129,11 @@ fn test_ipv6_sync() {
     std::thread::spawn(func);
 }
 
+/// SuperRemote: whether this machine found a public IPv6 address of its own (the link check).
+pub fn has_public_ipv6() -> bool {
+    PUBLIC_IPV6_ADDR.lock().unwrap().0.is_some()
+}
+
 pub async fn get_ipv6_socket() -> Option<(Arc<UdpSocket>, bytes::Bytes)> {
     let Some(addr) = PUBLIC_IPV6_ADDR.lock().unwrap().0 else {
         return None;
