@@ -2032,7 +2032,9 @@ impl Connection {
         {
             platform_additions.insert("support_view_camera".into(), json!(true));
         }
-        // SuperRemote: this device offers its windows one at a time.
+        // SuperRemote: this device offers its windows one at a time. Never a phone: there
+        // the additions above do not exist either.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if window_service::supported() {
             platform_additions.insert("sr_window_sessions".into(), json!(true));
         }

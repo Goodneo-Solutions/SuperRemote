@@ -303,13 +303,24 @@ impl TraitCapturer for WindowCapturer {
         return Ok(Frame::PixelBuffer(PixelBuffer::with_bgra(
             f.data, f.width, f.height, f.stride,
         )));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "android")))]
         {
             // The pixel buffer takes its stride from the length, so no bytes past the rows.
             let len = (f.stride * f.height).min(f.data.len());
             Ok(Frame::PixelBuffer(PixelBuffer::new(
                 &f.data[..len],
                 scrap::Pixfmt::BGRA,
+                f.width,
+                f.height,
+            )))
+        }
+        // Android captures no single window (`sr_window::supported()` is false there), so no
+        // frame ever comes this far; its pixel buffer has its own shape.
+        #[cfg(target_os = "android")]
+        {
+            let len = (f.stride * f.height).min(f.data.len());
+            Ok(Frame::PixelBuffer(PixelBuffer::new(
+                &f.data[..len],
                 f.width,
                 f.height,
             )))
