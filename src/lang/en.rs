@@ -312,5 +312,10 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Stop sharing", "Stop sharing"),
         ("drive-offer-unsupported-tip", "This device cannot mount a folder of this computer as a drive: its SuperRemote is older, or it is a phone. Update it on the device."),
         ("drive-files-app-tip", "The machine's files are in the Files app, under SuperRemote."),
+        ("Remote windows", "Windows"),
+        ("remote-windows-empty-tip", "The device has no open windows."),
+        ("remote-windows-no-answer-tip", "The device did not answer within 5 seconds."),
+        ("remote-windows-unsupported-tip", "This device cannot show single windows."),
+        ("remote-windows-no-match-tip", "No window matches the search."),
     ].iter().cloned().collect();
 }

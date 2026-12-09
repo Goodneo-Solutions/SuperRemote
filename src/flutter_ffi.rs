@@ -190,6 +190,55 @@ pub fn session_add_sync(
     }
 }
 
+/// SuperRemote: adds a session that carries one window of the device `id` (see
+/// `flutter::session_add_window`). `window_id` is the device's u64 window id in decimal.
+pub fn session_add_window_sync(
+    session_id: SessionID,
+    id: String,
+    window_id: String,
+    force_relay: bool,
+    password: String,
+    is_shared_password: bool,
+    conn_token: Option<String>,
+) -> SyncReturn<String> {
+    let Ok(window_id) = window_id.parse::<u64>() else {
+        return SyncReturn(format!(
+            "Failed to add session with id {}, the window id is not a number",
+            &id
+        ));
+    };
+    if let Err(e) = crate::flutter::session_add_window(
+        &session_id,
+        &id,
+        window_id,
+        force_relay,
+        password,
+        is_shared_password,
+        conn_token,
+    ) {
+        SyncReturn(format!("Failed to add session with id {}, {}", &id, e))
+    } else {
+        SyncReturn("".to_owned())
+    }
+}
+
+/// SuperRemote: asks the device for its windows. The answer is the session event
+/// `window_list` (`supported`, and `windows` as a JSON array); a device that does not know the
+/// request, or a session without the keyboard permission, gets no answer.
+pub fn session_request_window_list(session_id: SessionID) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.request_window_list();
+    }
+}
+
+/// SuperRemote: a window session asks its window to take a picture size in pixels (0 = as it
+/// is) or to come to the front. Other sessions send nothing.
+pub fn session_window_action(session_id: SessionID, width: i32, height: i32, focus: bool) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.send_window_action(width, height, focus);
+    }
+}
+
 pub fn session_start(
     events2ui: StreamSink<EventToUI>,
     session_id: SessionID,

@@ -23,6 +23,7 @@ import '../../utils/image.dart';
 import '../widgets/remote_toolbar.dart';
 import '../widgets/kb_layout_type_chooser.dart';
 import '../widgets/tabbar_widget.dart';
+import '../widgets/window_session_fit.dart';
 import 'macos_full_screen_focus_recovery.dart';
 
 import 'package:flutter_hbb/native/custom_cursor.dart'
@@ -48,6 +49,8 @@ class RemotePage extends StatefulWidget {
     this.switchUuid,
     this.forceRelay,
     this.isSharedPassword,
+    this.connToken,
+    this.windowId,
   }) : super(key: key) {
     initSharedStates(id);
   }
@@ -63,6 +66,11 @@ class RemotePage extends StatefulWidget {
   final String? switchUuid;
   final bool? forceRelay;
   final bool? isSharedPassword;
+  final String? connToken;
+
+  /// SuperRemote: the device's window this page shows as a session of its own (its id in
+  /// decimal); null for a desktop session.
+  final String? windowId;
   final SimpleWrapper<State<RemotePage>?> _lastState = SimpleWrapper(null);
   final DesktopTabController? tabController;
 
@@ -189,7 +197,12 @@ class _RemotePageState extends State<RemotePage>
       tabWindowId: widget.tabWindowId,
       display: widget.display,
       displays: widget.displays,
+      connToken: widget.connToken,
+      windowId: widget.windowId,
     );
+    if (_ffi.isWindowSession) {
+      _ffi.fitWindowSession = () => fitWindowSessionWindow(_ffi);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
       _ffi.dialogManager

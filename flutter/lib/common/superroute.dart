@@ -383,6 +383,40 @@ class SuperrouteAccount {
     return null;
   }
 
+  /// A grant for one more desktop session to a device that has a session open already (a
+  /// session of one of its windows). A grant opens one session, so the new session needs its
+  /// own; it is asked for as [open] asks, and left where the new session's login picks it up.
+  ///
+  /// Null when the grant is there, and also when none is to be asked for: nobody is signed
+  /// in, or the device is not one of the account's - such a session opens as any other does,
+  /// with a password or accepted at the device. The provider's refusal otherwise.
+  Future<String?> grantForSession(String remoteId) async {
+    if (!signedIn.value || remoteId.isEmpty) return null;
+    SuperrouteDevice? find() {
+      for (final d in devices) {
+        if (d.remoteId == remoteId) return d;
+      }
+      return null;
+    }
+
+    var device = find();
+    if (device == null && devices.isEmpty) {
+      await loadDevices();
+      device = find();
+    }
+    if (device == null) return null;
+    final result = await _call(
+        'POST', '/api/v1/remote-devices/${device.id}/grants',
+        body: {'purpose': 'desktop'});
+    final grant = result.body?['grant']?.toString() ?? '';
+    if (!result.ok || grant.isEmpty) {
+      return result.error ?? translate('Failed');
+    }
+    await bind.mainSetLocalOption(
+        key: '$_kLocalGrantPrefix${device.remoteId}', value: grant);
+    return null;
+  }
+
   /// Asks the provider for a grant and opens the session with it. The grant is left where the
   /// session's login request picks it up, once.
   Future<String?> open(BuildContext context, SuperrouteDevice device,

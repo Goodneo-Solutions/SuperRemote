@@ -2955,6 +2955,9 @@ pub struct LoginConfigHandler {
     pub enable_trusted_devices: bool,
     pub record_state: bool,
     pub record_permission: bool,
+    /// SuperRemote: the device's window this session carries; 0 for every other session. Such a
+    /// session is a connection of its own to the peer, beside the desktop session's.
+    pub window_id: u64,
 }
 
 impl Deref for LoginConfigHandler {
@@ -3487,13 +3490,16 @@ impl LoginConfigHandler {
         if view_only && self.get_toggle_option("show-my-cursor") {
             msg.show_my_cursor = BoolOption::Yes.into();
         }
-        if self.get_toggle_option("follow-remote-cursor") {
+        // SuperRemote: these are the peer's choices for its desktop session. A session of one
+        // window follows no display, and its end is not the end of the work on the device.
+        let desktop = !self.is_window_session();
+        if desktop && self.get_toggle_option("follow-remote-cursor") {
             msg.follow_remote_cursor = BoolOption::Yes.into();
         }
-        if self.get_toggle_option("follow-remote-window") {
+        if desktop && self.get_toggle_option("follow-remote-window") {
             msg.follow_remote_window = BoolOption::Yes.into();
         }
-        if !view_only && self.get_toggle_option("lock-after-session-end") {
+        if desktop && !view_only && self.get_toggle_option("lock-after-session-end") {
             msg.lock_after_session_end = BoolOption::Yes.into();
         }
         if self.get_toggle_option("disable-audio") {
@@ -3947,6 +3953,10 @@ impl LoginConfigHandler {
         if self.skips_saved_password() {
             lr.password.clear();
         }
+        // SuperRemote: a session of one window is an ordinary desktop login that names the window.
+        if self.conn_type == ConnType::DEFAULT_CONN {
+            lr.window_id = self.window_id;
+        }
         match self.conn_type {
             ConnType::FILE_TRANSFER => lr.set_file_transfer(FileTransfer {
                 dir: self.get_remote_dir(),
@@ -4036,6 +4046,12 @@ impl LoginConfigHandler {
 
     pub fn get_id(&self) -> &str {
         &self.id
+    }
+
+    /// SuperRemote: whether this session carries one window of the device.
+    #[inline]
+    pub fn is_window_session(&self) -> bool {
+        self.conn_type == ConnType::DEFAULT_CONN && self.window_id != 0
     }
 
     pub fn get_key_terminal_service_id(&self) -> &'static str {
@@ -4339,6 +4355,51 @@ async fn do_sync_cpu_usage() {
 ///
 /// * `t` - The latency test message.
 /// * `peer` - The peer.
+/// SuperRemote: asks the device for its windows (answered with `Message.window_list`).
+pub fn window_list_request() -> Message {
+    let mut msg = Message::new();
+    msg.set_window_list(WindowList {
+        request: true,
+        ..Default::default()
+    });
+    msg
+}
+
+/// SuperRemote: what a window session asks of its window. A size is the picture's, in pixels;
+/// 0 leaves the size as it is.
+pub fn window_action(width: i32, height: i32, focus: bool) -> Message {
+    let mut msg = Message::new();
+    msg.set_window_action(WindowAction {
+        width: width.max(0),
+        height: height.max(0),
+        focus,
+        ..Default::default()
+    });
+    msg
+}
+
+/// SuperRemote: the device's windows as the interface reads them. Window ids are strings, since
+/// a u64 does not cross the bridge or JSON whole.
+pub fn window_list_json(list: &WindowList) -> String {
+    let windows: Vec<serde_json::Value> = list
+        .windows
+        .iter()
+        .map(|w| {
+            serde_json::json!({
+                "id": w.id.to_string(),
+                "app": w.app,
+                "app_id": w.app_id,
+                "title": w.title,
+                "width": w.width,
+                "height": w.height,
+                "minimized": w.minimized,
+                "focused": w.focused,
+            })
+        })
+        .collect();
+    serde_json::Value::Array(windows).to_string()
+}
+
 pub async fn handle_test_delay(t: TestDelay, peer: &mut Stream) {
     if !t.from_client {
         let mut msg_out = Message::new();
@@ -6512,5 +6573,102 @@ mod network_choice_tests {
         for server in ["rs-ny.rustdesk.com", "rs-ny.rustdesk.com:21116", "rs-sg.rustdesk.com:21117"] {
             assert!(!server_always_exchanges_for(server), "{server}");
         }
+    }
+}
+
+#[cfg(test)]
+mod window_session_tests {
+    use super::*;
+
+    fn login_of(lc: &LoginConfigHandler) -> LoginRequest {
+        lc.create_login_msg(String::new(), String::new(), vec![])
+            .login_request()
+            .clone()
+    }
+
+    #[test]
+    fn window_session_login_names_the_window() {
+        let mut lc = LoginConfigHandler::default();
+        lc.initialize("window-session-test-1".to_owned(), ConnType::DEFAULT_CONN, None, false, None, None, None, "");
+        assert!(!lc.is_window_session());
+        assert_eq!(login_of(&lc).window_id, 0);
+
+        lc.window_id = u64::MAX - 7;
+        assert!(lc.is_window_session());
+        let lr = login_of(&lc);
+        assert_eq!(lr.window_id, u64::MAX - 7);
+        // An ordinary desktop login otherwise: no session kind of its own.
+        assert!(lr.union.is_none());
+        // The peer is the device, whatever the window.
+        assert_eq!(lr.username, "window-session-test-1");
+    }
+
+    #[test]
+    fn a_window_session_does_not_take_the_desktop_session_s_end() {
+        let mut lc = LoginConfigHandler::default();
+        lc.initialize("window-session-test-3".to_owned(), ConnType::DEFAULT_CONN, None, false, None, None, None, "");
+        lc.config.lock_after_session_end.v = true;
+        lc.config.follow_remote_cursor.v = true;
+        lc.config.follow_remote_window.v = true;
+        let desktop = lc.get_option_message(true).unwrap();
+        assert_eq!(desktop.lock_after_session_end.enum_value(), Ok(BoolOption::Yes));
+        assert_eq!(desktop.follow_remote_cursor.enum_value(), Ok(BoolOption::Yes));
+
+        lc.window_id = 9;
+        let window = lc.get_option_message(true).unwrap();
+        assert_eq!(window.lock_after_session_end.enum_value(), Ok(BoolOption::NotSet));
+        assert_eq!(window.follow_remote_cursor.enum_value(), Ok(BoolOption::NotSet));
+        assert_eq!(window.follow_remote_window.enum_value(), Ok(BoolOption::NotSet));
+    }
+
+    #[test]
+    fn only_a_desktop_login_carries_a_window() {
+        for conn_type in [ConnType::FILE_TRANSFER, ConnType::VIEW_CAMERA, ConnType::TERMINAL] {
+            let mut lc = LoginConfigHandler::default();
+            lc.initialize("window-session-test-2".to_owned(), conn_type, None, false, None, None, None, "");
+            lc.window_id = 42;
+            assert!(!lc.is_window_session());
+            assert_eq!(login_of(&lc).window_id, 0);
+        }
+    }
+
+    #[test]
+    fn window_messages() {
+        let msg = window_list_request();
+        assert!(msg.window_list().request);
+
+        let msg = window_action(800, 600, false);
+        assert_eq!((msg.window_action().width, msg.window_action().height), (800, 600));
+        assert!(!msg.window_action().focus);
+        let msg = window_action(-5, 0, true);
+        assert_eq!((msg.window_action().width, msg.window_action().height), (0, 0));
+        assert!(msg.window_action().focus);
+    }
+
+    #[test]
+    fn window_list_reaches_the_interface_with_string_ids() {
+        let list = WindowList {
+            supported: true,
+            windows: vec![WindowEntry {
+                id: 18_446_744_073_709_551_000,
+                app: "Notes".to_owned(),
+                app_id: "com.example.notes".to_owned(),
+                title: "A \"quoted\" title".to_owned(),
+                width: 1600,
+                height: 900,
+                minimized: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let parsed: serde_json::Value = serde_json::from_str(&window_list_json(&list)).unwrap();
+        let w = &parsed[0];
+        assert_eq!(w["id"], "18446744073709551000");
+        assert_eq!(w["app"], "Notes");
+        assert_eq!(w["title"], "A \"quoted\" title");
+        assert_eq!((w["width"].as_i64(), w["height"].as_i64()), (Some(1600), Some(900)));
+        assert_eq!(w["minimized"], true);
+        assert_eq!(w["focused"], false);
+        assert_eq!(window_list_json(&WindowList::default()), "[]");
     }
 }

@@ -369,11 +369,24 @@ OpenUU's; the code is ours and follows this fork's own structure.
 - **Input.** The controller sends pointer positions in the picture's pixels; the device turns them into desktop
   positions from where the window is at that moment (so a moved window keeps working) and refuses positions
   outside it. A press or a key first brings the window to the front, since a covered window takes no input.
-- **The session kind.** A login of its own kind beside the desktop, file transfer, camera and terminal
-  (`LoginRequest.window`, connection type `WINDOW`), with its own scope on the device as the camera session has:
-  a window session carries pointer, keys, clipboard, quality options and the window's own actions, and nothing of
-  the desktop session (no display switch, no privacy mode, no file transfer, no terminal). A grant can therefore
-  name it later ("one app of this machine and nothing else", §3.1 Rights) — not in this round.
+- **The session kind.** For now a window session is an ordinary desktop login that names the window
+  (`LoginRequest.window_id`; a device that cannot show it refuses with "The window is not available"), and the
+  device says it can do so in `PeerInfo.platform_additions` (`sr_window_sessions`). It has the desktop session's
+  rights; what differs is its picture, where its input goes, and that the device sends it nothing of the desktop
+  (no pointer position, no focused display). The controller offers a window session pointer, keys, clipboard,
+  quality options and the window's own actions (`Message.window_action`: resize, bring to front), and nothing of
+  the desktop session (no display switch, no resolution, no privacy mode, no lock at the end, no file transfer,
+  no terminal). A login kind and a scope of its own on the device, as the camera session has, come when a grant
+  names it ("one app of this machine and nothing else", §3.1 Rights) — not in this round.
+- **On the controller** a window session is a connection of its own to the device, beside the desktop session
+  and the sessions of other windows: the sessions are kept by device, kind of connection and window, while the
+  device's ID stays the one used to connect, for its settings and for its remembered password. It gets in as any
+  new session to that device does: with what the desktop session logged in with when that can be passed on (its
+  password), else with a grant of its own from the provider for a device of the signed-in account (a grant opens
+  one session), else with the remembered password, a password asked for, or accepted at the device. The local
+  window has the remote window's size on its own screen (the picture's pixels over the device's scale) where
+  the screen allows; resizing it asks the remote window, after a pause of 250 ms, for the size that fills it,
+  and a size the remote window takes by itself is followed without asking back.
 - **Choosing the window.** A desktop session's menu lists the device's windows (application, title); choosing one
   opens it as a session of its own. A window session started without a window lists them first. Starting an
   application that is not running, per-application sound, a Dock or task bar entry per remote application, and

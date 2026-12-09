@@ -63,6 +63,10 @@ const String kWindowActionRebuild = "rebuild";
 const String kWindowEventHide = "hide";
 const String kWindowEventShow = "show";
 const String kWindowConnect = "connect";
+// SuperRemote: single-window sessions. A session window asks the main window to open one
+// window of a device; the main window asks a session window whether it already shows it.
+const String kWindowOpenRemoteWindow = "open_remote_window";
+const String kWindowEventActiveWindowSession = "active_window_session";
 const String kWindowBumpMouse = "bump_mouse";
 
 const String kWindowEventNewRemoteDesktop = "new_remote_desktop";

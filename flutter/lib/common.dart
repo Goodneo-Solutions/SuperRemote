@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/common/sr_style.dart';
+import 'package:flutter_hbb/common/window_session.dart';
 import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/main.dart';
@@ -1832,6 +1833,9 @@ final Debouncer _saveWindowDebounce = Debouncer(delay: Duration(seconds: 1));
 /// Note that windowId must be provided if it's subwindow
 Future<void> saveWindowPosition(WindowType type,
     {int? windowId, bool? flush}) async {
+  // SuperRemote: the window of a single-window session has the remote window's size; it is
+  // not where the peer's desktop session opens next time.
+  if (isWindowSessionWindow) return;
   if (type != WindowType.Main && windowId == null) {
     debugPrint(
         "Error: windowId cannot be null when saving positions for sub window");
@@ -2074,6 +2078,7 @@ Future<Offset?> _adjustRestoreMainWindowOffset(
 // display is used to set the offset of the window in individual display mode.
 Future<bool> restoreWindowPosition(WindowType type,
     {int? windowId, String? peerId, int? display}) async {
+  if (isWindowSessionWindow) return false;
   if (bind
       .mainGetEnv(key: "DISABLE_RUSTDESK_RESTORE_WINDOW_POSITION")
       .isNotEmpty) {

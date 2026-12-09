@@ -50,6 +50,36 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
   bool _isScreenRectSet = false;
   int? _display;
 
+  // SuperRemote: what the remote window of a single-window session is called, by tab. The tab
+  // and the local window carry that name in place of the device's.
+  final Map<String, String> _windowTitles = {};
+
+  String? _windowIdOf(Map<String, dynamic> params) {
+    final id = params['window_id']?.toString() ?? '';
+    return id.isEmpty ? null : id;
+  }
+
+  void _noteWindowTitle(String id, Map<String, dynamic> params) {
+    final title = params['window_title']?.toString() ?? '';
+    if (_windowIdOf(params) != null && title.isNotEmpty) {
+      _windowTitles[id] = title;
+    } else {
+      _windowTitles.remove(id);
+    }
+  }
+
+  RxString _tabLabel(String key) {
+    final title = _windowTitles[key];
+    return title != null ? RxString(title) : DesktopTab.tablabelGetter(key);
+  }
+
+  String _windowName(String key) {
+    final title = _windowTitles[key];
+    return title != null
+        ? '$title - ${getWindowName()}'
+        : getWindowNameWithId(key);
+  }
+
   var connectionMap = RxList<Widget>.empty(growable: true);
 
   _ConnectionTabPageState(Map<String, dynamic> params) {
@@ -64,6 +94,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
     _display = display as int?;
     tryMoveToScreenAndSetFullscreen(screenRect);
     if (peerId != null) {
+      _noteWindowTitle(peerId!, params);
       ConnectionTypeState.init(peerId!);
       tabController.onSelected = (id) {
         final remotePage = tabController.widget(id);
@@ -72,7 +103,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
           bind.setCurSessionId(sessionId: ffi.sessionId);
         }
         WindowController.fromWindowId(params['windowId'])
-            .setTitle(getWindowNameWithId(id));
+            .setTitle(_windowName(id));
         UnreadChatCountState.find(id).value = 0;
       };
       tabController.add(TabInfo(
@@ -103,6 +134,8 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
           switchUuid: params['switch_uuid'],
           forceRelay: params['forceRelay'],
           isSharedPassword: params['isSharedPassword'],
+          connToken: params['connToken'],
+          windowId: _windowIdOf(params),
         ),
       ));
       _update_remote_count();
@@ -145,7 +178,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
         ),
         selectedBorderColor: MyTheme.accent,
         pageViewBuilder: (pageView) => pageView,
-        labelGetter: DesktopTab.tablabelGetter,
+        labelGetter: _tabLabel,
         tabBuilder: (key, icon, label, themeConf) => Obx(() {
           final connectionType = ConnectionTypeState.find(key);
           if (!connectionType.isValid()) {
@@ -305,7 +338,11 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
       menu.insert(1, splitAction);
     }
 
-    if (perms['restart'] != false &&
+    // SuperRemote: a session of one window acts on that window, not on the machine.
+    final isWindowSession = ffi.isWindowSession;
+
+    if (!isWindowSession &&
+        perms['restart'] != false &&
         (pi.platform == kPeerPlatformLinux ||
             pi.platform == kPeerPlatformWindows ||
             pi.platform == kPeerPlatformMacOS)) {
@@ -322,7 +359,9 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
       ));
     }
 
-    if (perms['keyboard'] != false && !ffi.ffiModel.viewOnly) {
+    if (!isWindowSession &&
+        perms['keyboard'] != false &&
+        !ffi.ffiModel.viewOnly) {
       menu.add(RemoteMenuEntry.insertLock(sessionId, padding,
           dismissFunc: cancelFunc));
 
@@ -398,6 +437,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
 
       loopCloseWindow();
     }
+    _windowTitles.remove(id);
     ConnectionTypeState.delete(id);
     // Clean up relative mouse mode state for this peer.
     stateGlobal.relativeMouseModeState.remove(id);
@@ -466,6 +506,7 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
           await windowOnTop(windowId());
         });
       });
+      _noteWindowTitle(id, args);
       ConnectionTypeState.init(id);
       tabController.add(TabInfo(
         key: id,
@@ -495,8 +536,27 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
           switchUuid: switchUuid,
           forceRelay: args['forceRelay'],
           isSharedPassword: args['isSharedPassword'],
+          connToken: args['connToken'],
+          windowId: _windowIdOf(args),
         ),
       ));
+    } else if (call.method == kWindowEventActiveWindowSession) {
+      // SuperRemote: whether this window shows that window of that device already.
+      final args = jsonDecode(call.arguments);
+      for (final tab in tabController.state.value.tabs) {
+        final page = tab.page;
+        if (page is RemotePage &&
+            page.id == args['id'] &&
+            page.windowId != null &&
+            page.windowId == args['window_id']?.toString()) {
+          final jumpOk = tabController.jumpToByKey(tab.key);
+          if (jumpOk) {
+            windowOnTop(windowId());
+          }
+          return jumpOk;
+        }
+      }
+      return false;
     } else if (call.method == kWindowDisableGrabKeyboard) {
       // ???
     } else if (call.method == "onDestroy") {
