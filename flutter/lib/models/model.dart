@@ -29,6 +29,7 @@ import 'package:flutter_hbb/models/desktop_render_texture.dart';
 import 'package:flutter_hbb/models/terminal_model.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/scroll_touch.dart';
+import 'package:flutter_hbb/common/window_session.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_hbb/utils/http_service.dart' as http;
 import 'package:tuple/tuple.dart';
@@ -363,6 +364,10 @@ class FfiModel with ChangeNotifier {
         handleSyncPeerInfo(evt, sessionId, peerId);
       } else if (name == 'sync_platform_additions') {
         handlePlatformAdditions(evt, sessionId, peerId);
+      } else if (name == 'window_list') {
+        // SuperRemote: the device's answer to a request for its windows.
+        parent.target?.onWindowList?.call(
+            evt['supported'] == 'true', parseRemoteWindows(evt['windows']));
       } else if (name == 'connection_ready') {
         setConnectionType(peerId, evt['secure'] == 'true',
             evt['direct'] == 'true', evt['stream_type'] ?? '',
@@ -840,9 +845,11 @@ class FfiModel with ChangeNotifier {
     final display = int.parse(evt['display']);
 
     if (_pi.currentDisplay != kAllDisplayValue) {
-      if (bind.peerGetSessionsCount(
-              id: peerId, connType: parent.target!.connType.index) >
-          1) {
+      // A window session is a connection of its own: the peer's desktop sessions are not its.
+      if (parent.target?.isWindowSession != true &&
+          bind.peerGetSessionsCount(
+                  id: peerId, connType: parent.target!.connType.index) >
+              1) {
         if (display != _pi.currentDisplay) {
           return;
         }
@@ -885,6 +892,7 @@ class FfiModel with ChangeNotifier {
       handleResolutions(peerId, evt['resolutions']);
     }
     notifyListeners();
+    parent.target?.windowPictureChanged();
   }
 
   cancelMsgBox(Map<String, dynamic> evt, SessionID sessionId) {
@@ -1400,9 +1408,10 @@ class FfiModel with ChangeNotifier {
       _pi.primaryDisplay = currentDisplay;
     }
 
-    if (bind.peerGetSessionsCount(
-            id: peerId, connType: parent.target!.connType.index) <=
-        1) {
+    if (parent.target?.isWindowSession == true ||
+        bind.peerGetSessionsCount(
+                id: peerId, connType: parent.target!.connType.index) <=
+            1) {
       _pi.currentDisplay = currentDisplay;
     }
 
@@ -1511,6 +1520,7 @@ class FfiModel with ChangeNotifier {
 
     _pi.isSet.value = true;
     stateGlobal.resetLastResolutionGroupValues(peerId);
+    parent.target?.windowPictureChanged();
 
     if (isDesktop || isWebDesktop) {
       // checkDesktopKeyboardMode may change the keyboard mode if the current
@@ -2407,13 +2417,34 @@ class CanvasModel with ChangeNotifier {
 
   updateSize() => _size = getSize();
 
+  /// SuperRemote: the scale of a window session's picture - the remote window at its own size -
+  /// or null for every other session.
+  double? _windowSessionScale(int displayWidth, int displayHeight) {
+    final ffi = parent.target;
+    if (ffi == null || !ffi.isWindowSession) return null;
+    return windowSessionCanvasScale(
+      content: size,
+      width: displayWidth,
+      height: displayHeight,
+      scale: ffi.ffiModel.pi.scaleOfDisplay(0),
+    );
+  }
+
   updateViewStyle({refreshMousePos = true, notify = true}) async {
-    final style = await bind.sessionGetViewStyle(sessionId: sessionId);
+    final isWindowSession = parent.target?.isWindowSession == true;
+    // A window session always shows its window at the window's own size; the peer's view style
+    // is the desktop session's and is neither read nor changed.
+    final style = isWindowSession
+        ? kRemoteViewStyleOriginal
+        : await bind.sessionGetViewStyle(sessionId: sessionId);
     if (style == null) {
       return;
     }
 
     updateSize();
+    if (isWindowSession) {
+      parent.target?.windowResizer?.onContentSize(size);
+    }
     final displayWidth = getDisplayWidth();
     final displayHeight = getDisplayHeight();
     final viewStyle = ViewStyle(
@@ -2459,6 +2490,7 @@ class CanvasModel with ChangeNotifier {
         _scale /= _devicePixelRatio;
       }
     }
+    _scale = _windowSessionScale(displayWidth, displayHeight) ?? _scale;
     _resetCanvasOffset(displayWidth, displayHeight);
     final overflow = _x < 0 || y < 0;
     if (_imageOverflow.value != overflow) {
@@ -2483,6 +2515,9 @@ class CanvasModel with ChangeNotifier {
 
   tryUpdateScrollStyle(Duration duration, String? style) async {
     if (_scrollStyle == ScrollStyle.scrollauto) return;
+    if (parent.target?.isWindowSession == true) {
+      style ??= kRemoteViewStyleOriginal;
+    }
     style ??= await bind.sessionGetViewStyle(sessionId: sessionId);
     if (style != kRemoteViewStyleOriginal && style != kRemoteViewStyleCustom) {
       return;
@@ -2814,8 +2849,14 @@ class CanvasModel with ChangeNotifier {
     if (kIgnoreDpi && _lastViewStyle.style == kRemoteViewStyleOriginal) {
       _scale = 1.0 / _devicePixelRatio;
     }
+    final windowScale =
+        _windowSessionScale(getDisplayWidth(), getDisplayHeight());
+    _scale = windowScale ?? _scale;
     _resetCanvasOffset(getDisplayWidth(), getDisplayHeight());
-    bind.sessionSetViewStyle(sessionId: sessionId, value: _lastViewStyle.style);
+    if (windowScale == null) {
+      bind.sessionSetViewStyle(
+          sessionId: sessionId, value: _lastViewStyle.style);
+    }
     notifyListeners();
   }
 
@@ -4089,6 +4130,33 @@ class FFI {
   var connType = ConnType.defaultConn;
   var closed = false;
 
+  /// SuperRemote: the device's window this session carries (its u64 id in decimal), or null
+  /// for every other session. A window session is a desktop session with a connection of its
+  /// own that shows one window's picture (docs/DESIGN.md 3.6).
+  String? windowId;
+  bool get isWindowSession => windowId != null;
+
+  /// Follows the person's resizes of a window session's local window.
+  WindowSessionResizer? windowResizer;
+
+  /// Gives a window session's local window the size of the picture; set by the page that
+  /// shows the session.
+  Future<void> Function()? fitWindowSession;
+
+  /// Takes the device's answer to `sessionRequestWindowList`; set by whoever asked.
+  void Function(bool supported, List<RemoteWindowEntry> windows)? onWindowList;
+
+  /// The picture of a window session has a size, or a new one.
+  void windowPictureChanged() {
+    final resizer = windowResizer;
+    if (resizer == null) return;
+    final d = ffiModel.pi.tryGetDisplayIfNotAllDisplay(display: 0);
+    if (d == null) return;
+    if (resizer.onPicture(d.width, d.height, d.scale)) {
+      fitWindowSession?.call();
+    }
+  }
+
   /// dialogManager use late to ensure init after main page binding [globalKey]
   late final dialogManager = OverlayDialogManager();
 
@@ -4180,8 +4248,19 @@ class FFI {
     int? display,
     List<int>? displays,
     String loginMethod = '',
+    String? windowId,
   }) {
     closed = false;
+    this.windowId = (windowId == null || windowId.isEmpty) ? null : windowId;
+    windowResizer?.dispose();
+    windowResizer = isWindowSession
+        ? WindowSessionResizer(
+            send: (width, height) => bind.sessionWindowAction(
+                sessionId: sessionId,
+                width: width,
+                height: height,
+                focus: false))
+        : null;
     if (isMobile) mobileReset();
     assert(
         (!(isPortForward && isViewCamera)) &&
@@ -4210,7 +4289,21 @@ class FFI {
     final isNewPeer = tabWindowId == null;
     // If tabWindowId != null, this session is a "tab -> window" one.
     // Else this session is a new one.
-    if (isNewPeer) {
+    if (isNewPeer && isWindowSession) {
+      final addRes = bind.sessionAddWindowSync(
+        sessionId: sessionId,
+        id: id,
+        windowId: this.windowId!,
+        forceRelay: forceRelay ?? false,
+        password: password ?? '',
+        isSharedPassword: isSharedPassword ?? false,
+        connToken: connToken,
+      );
+      if (addRes != '') {
+        debugPrint('Failed to add the window session to $id, $addRes');
+        return;
+      }
+    } else if (isNewPeer) {
       // ignore: unused_local_variable
       final addRes = bind.sessionAddSync(
         sessionId: sessionId,
@@ -4441,7 +4534,13 @@ class FFI {
       model.dispose();
     }
     _terminalModels.clear();
-    if (imageModel.image != null && !isWebDesktop) {
+    windowResizer?.dispose();
+    windowResizer = null;
+    fitWindowSession = null;
+    onWindowList = null;
+    // The canvas of a window session is its window's, not one to restore the peer's desktop
+    // session with.
+    if (imageModel.image != null && !isWebDesktop && !isWindowSession) {
       await setCanvasConfig(
           sessionId,
           cursorModel.x,

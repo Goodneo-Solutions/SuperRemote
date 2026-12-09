@@ -1603,7 +1603,42 @@ impl<T: InvokeUiSession> Session<T> {
     #[inline]
     pub fn handle_peer_switch_display(&self, display: &SwitchDisplay) {
         self.ui_handler.switch_display(display);
-        self.set_custom_resolution(display);
+        // A window's picture is not a display resolution: nothing of it is kept for the peer.
+        if !self.is_window_session() {
+            self.set_custom_resolution(display);
+        }
+    }
+
+    /// SuperRemote: whether this session carries one window of the device.
+    #[inline]
+    pub fn is_window_session(&self) -> bool {
+        self.lc.read().unwrap().is_window_session()
+    }
+
+    /// The name this connection's file clipboard channel is kept under. The channels are found
+    /// by peer, one per peer; a window session is a second connection to its peer and takes a
+    /// channel of its own, or it would wait for the desktop session's for ever.
+    pub fn file_clipboard_peer(&self) -> String {
+        let lc = self.lc.read().unwrap();
+        if lc.is_window_session() {
+            format!("{}\u{0}window:{}", lc.get_id(), lc.window_id)
+        } else {
+            lc.get_id().to_owned()
+        }
+    }
+
+    /// SuperRemote: asks the device for its windows; the answer arrives as `window_list`.
+    pub fn request_window_list(&self) {
+        self.send(Data::Message(crate::client::window_list_request()));
+    }
+
+    /// SuperRemote: resizes this session's window so that its picture has the given pixel size
+    /// (0 = as it is), or brings it to the front. Only a window session has a window to act on.
+    pub fn send_window_action(&self, width: i32, height: i32, focus: bool) {
+        if !self.is_window_session() {
+            return;
+        }
+        self.send(Data::Message(crate::client::window_action(width, height, focus)));
     }
 
     #[inline]
@@ -1738,6 +1773,8 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
     fn set_peer_info(&self, peer_info: &PeerInfo); // flutter
     fn set_displays(&self, displays: &Vec<DisplayInfo>);
     fn set_platform_additions(&self, data: &str);
+    /// SuperRemote: the device's answer to a request for its windows.
+    fn window_list(&self, _list: &WindowList) {}
     fn on_connected(&self, conn_type: ConnType);
     fn update_privacy_mode(&self);
     fn set_permission(&self, name: &str, value: bool);
@@ -1874,7 +1911,22 @@ impl<T: InvokeUiSession> Interface for Session<T> {
                 self.msgbox("error", "Error", msg, "");
                 return;
             }
-            if !self.is_view_camera() {
+            if self.is_window_session() {
+                // A device that does not know window sessions took the login as a whole
+                // desktop: that is not what was asked for.
+                let supported = serde_json::from_str::<serde_json::Value>(&pi.platform_additions)
+                    .ok()
+                    .and_then(|v| v.get("sr_window_sessions").and_then(|x| x.as_bool()))
+                    .unwrap_or(false);
+                if !supported {
+                    self.lc.write().unwrap().handle_peer_info(&pi);
+                    self.msgbox("error", "Error", "The window is not available", "");
+                    return;
+                }
+            }
+            // The display of a window session is the window's picture: it has no resolution to
+            // restore and no logon screen to fill.
+            if !self.is_view_camera() && !self.is_window_session() {
                 self.try_change_init_resolution(pi.current_display);
                 let p = self.lc.read().unwrap().should_auto_login();
                 if !p.is_empty() {

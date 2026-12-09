@@ -65,6 +65,11 @@ class RustDeskMultiWindowManager {
   final List<int> _viewCameraWindows = List.empty(growable: true);
   final List<int> _portForwardWindows = List.empty(growable: true);
   final List<int> _terminalWindows = List.empty(growable: true);
+  // SuperRemote: the windows of single-window sessions. They are remote desktop windows that
+  // hold one session each, and are kept apart from `_remoteDesktopWindows` so that a desktop
+  // session is never opened in one as a tab and a peer's desktop session is never taken for
+  // the session of one of its windows.
+  final List<int> _remoteWindowWindows = List.empty(growable: true);
 
   moveTabToNewWindow(int windowId, String peerId, String sessionId,
       WindowType windowType) async {
@@ -292,6 +297,70 @@ class RustDeskMultiWindowManager {
     );
   }
 
+  /// SuperRemote: opens one window of the device [remoteId] as a session of its own, in a
+  /// window of its own. A session that already shows that window is brought to the front.
+  /// [size] is where the local window starts, in logical pixels; the session gives it the
+  /// picture's size once the device has said it.
+  Future<MultiWindowCallResult> newRemoteWindow(
+    String remoteId,
+    String remoteWindowId, {
+    String title = '',
+    String? password,
+    bool? isSharedPassword,
+    bool? forceRelay,
+    String? connToken,
+    Size? size,
+  }) async {
+    final which = jsonEncode({'id': remoteId, 'window_id': remoteWindowId});
+    for (final windowId in _remoteWindowWindows) {
+      if (!_activeWindows.contains(windowId)) continue;
+      if (await DesktopMultiWindow.invokeMethod(
+              windowId, kWindowEventActiveWindowSession, which) ==
+          true) {
+        return MultiWindowCallResult(windowId, null);
+      }
+    }
+    final msg = jsonEncode({
+      'type': WindowType.RemoteDesktop.index,
+      'id': remoteId,
+      'window_id': remoteWindowId,
+      'window_title': title,
+      'password': password,
+      'isSharedPassword': isSharedPassword,
+      'forceRelay': forceRelay,
+      'connToken': connToken,
+    });
+    // A window whose session was closed is hidden, not gone: it takes the new session.
+    for (final windowId in _remoteWindowWindows) {
+      if (_inactiveWindows.contains(windowId)) {
+        await DesktopMultiWindow.invokeMethod(
+            windowId, kWindowEventNewRemoteDesktop, msg);
+        registerActiveWindow(windowId);
+        return MultiWindowCallResult(windowId, null);
+      }
+    }
+    final windowController = await DesktopMultiWindow.createWindow(msg);
+    if (isWindows) {
+      windowController.setInitBackgroundColor(Colors.black);
+    }
+    final windowId = windowController.windowId;
+    final start = size ?? const Size(960, 640);
+    windowController
+      ..setFrame(const Offset(0, 0) &
+          Size(start.width.clamp(320.0, 3840.0).toDouble(),
+              start.height.clamp(240.0, 2160.0).toDouble()))
+      ..center()
+      ..setTitle(title.isEmpty
+          ? getWindowNameWithId(remoteId, overrideType: WindowType.RemoteDesktop)
+          : title);
+    if (isMacOS) {
+      Future.microtask(() => windowController.show());
+    }
+    registerActiveWindow(windowId);
+    _remoteWindowWindows.add(windowId);
+    return MultiWindowCallResult(windowId, null);
+  }
+
   Future<MultiWindowCallResult> newFileTransfer(
     String remoteId, {
     String? password,
@@ -467,6 +536,21 @@ class RustDeskMultiWindowManager {
 
   Future<void> closeAllSubWindows() async {
     await Future.wait(WindowType.values.map((e) => _closeWindows(e)));
+    await _closeRemoteWindowWindows();
+  }
+
+  Future<void> _closeRemoteWindowWindows() async {
+    for (final wId in List.of(_remoteWindowWindows)) {
+      try {
+        await WindowController.fromWindowId(wId).setPreventClose(false);
+        await WindowController.fromWindowId(wId).close();
+        _activeWindows.remove(wId);
+      } catch (e) {
+        debugPrint("$e");
+        return;
+      }
+    }
+    _remoteWindowWindows.clear();
   }
 
   Future<void> _closeWindows(WindowType type) async {

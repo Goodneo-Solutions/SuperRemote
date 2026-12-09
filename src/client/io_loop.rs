@@ -272,7 +272,7 @@ impl<T: InvokeUiSession> Remote<T> {
                 {
                     if self.handler.is_default() {
                         (self.client_conn_id, rx_clip_client_holder.0) =
-                            clipboard::get_rx_cliprdr_client(&self.handler.get_id());
+                            clipboard::get_rx_cliprdr_client(&self.handler.file_clipboard_peer());
                         log::debug!("get cliprdr client for conn_id {}", self.client_conn_id);
                         let client_conn_id = self.client_conn_id;
                         rx_clip_client_holder.1 = Some(crate::SimpleCallOnReturn {
@@ -2575,6 +2575,12 @@ impl<T: InvokeUiSession> Remote<T> {
                         }
                     }
                 }
+                Some(message::Union::WindowList(list)) => {
+                    // SuperRemote: only an answer is of use here; a request is the device's to take.
+                    if !list.request {
+                        self.handler.window_list(&list);
+                    }
+                }
                 Some(message::Union::PeerInfo(pi)) => {
                     self.handler.set_displays(&pi.displays);
                     self.handler.set_platform_additions(&pi.platform_additions);
@@ -2819,7 +2825,7 @@ impl<T: InvokeUiSession> Remote<T> {
         #[cfg(feature = "flutter")]
         if let Some(base::message_proto::cliprdr::Union::FormatList(_)) = &clip.union {
             if self.client_conn_id
-                != clipboard::get_client_conn_id(&crate::flutter::get_cur_peer_id()).unwrap_or(0)
+                != clipboard::get_client_conn_id(&crate::flutter::get_cur_file_clipboard_peer()).unwrap_or(0)
             {
                 return;
             }

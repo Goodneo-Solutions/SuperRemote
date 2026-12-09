@@ -909,5 +909,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Show or hide the keyboard", "显示或隐藏键盘"),
         ("Three-finger swipe up or down", "三指上滑或下滑"),
         ("Show or hide the toolbar", "显示或隐藏工具栏"),
+        ("Remote windows", "窗口"),
+        ("Minimized", "已最小化"),
+        ("The window is not available", "该窗口不可用"),
+        ("remote-windows-empty-tip", "设备上没有打开的窗口。"),
+        ("remote-windows-no-answer-tip", "设备在 5 秒内没有应答。"),
+        ("remote-windows-unsupported-tip", "此设备无法单独显示窗口。"),
+        ("remote-windows-no-match-tip", "没有符合搜索条件的窗口。"),
     ].iter().cloned().collect();
 }

@@ -2050,6 +2050,18 @@ class _DisplayMenuState extends State<_DisplayMenu> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     menuChildrenGetter(_IconSubmenuButtonState state) {
+      // SuperRemote: a session of one window shows the window at its own size in a window
+      // of that size; it has no view style, display resolution, virtual display or privacy
+      // mode to choose. Quality, codec and the other toggles stay.
+      if (ffi.isWindowSession) {
+        return <Widget>[
+          imageQuality(),
+          codec(),
+          cursorToggles(),
+          Divider(),
+          toggles(),
+        ];
+      }
       final menuChildren = <Widget>[
         _screenAdjustor.adjustWindow(context),
         viewStyle(customPercent: _customPercent),

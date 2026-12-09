@@ -963,6 +963,16 @@ impl InvokeUiSession for FlutterHandler {
         )
     }
 
+    fn window_list(&self, list: &WindowList) {
+        let supported = if list.supported { "true" } else { "false" };
+        let windows = crate::client::window_list_json(list);
+        self.push_event(
+            "window_list",
+            &[("supported", supported), ("windows", windows.as_str())],
+            &[],
+        );
+    }
+
     fn set_multiple_windows_session(&self, sessions: Vec<WindowsSession>) {
         let mut msg_vec = Vec::new();
         let mut sessions = sessions;
@@ -1325,6 +1335,73 @@ pub fn session_add(
     conn_token: Option<String>,
     login_method: &str,
 ) -> ResultType<FlutterSession> {
+    session_add_(
+        session_id,
+        id,
+        is_file_transfer,
+        is_view_camera,
+        is_port_forward,
+        is_rdp,
+        is_terminal,
+        switch_uuid,
+        force_relay,
+        password,
+        is_shared_password,
+        conn_token,
+        login_method,
+        0,
+    )
+}
+
+/// SuperRemote: a session that carries one window of the device `id`. It is a desktop session
+/// with a peer connection of its own, beside the desktop session of that device and the
+/// sessions of its other windows (see `sessions::SessionKey`).
+pub fn session_add_window(
+    session_id: &SessionID,
+    id: &str,
+    window_id: u64,
+    force_relay: bool,
+    password: String,
+    is_shared_password: bool,
+    conn_token: Option<String>,
+) -> ResultType<FlutterSession> {
+    if window_id == 0 {
+        bail!("no window is named");
+    }
+    session_add_(
+        session_id,
+        id,
+        false,
+        false,
+        false,
+        false,
+        false,
+        "",
+        force_relay,
+        password,
+        is_shared_password,
+        conn_token,
+        "",
+        window_id,
+    )
+}
+
+fn session_add_(
+    session_id: &SessionID,
+    id: &str,
+    is_file_transfer: bool,
+    is_view_camera: bool,
+    is_port_forward: bool,
+    is_rdp: bool,
+    is_terminal: bool,
+    switch_uuid: &str,
+    force_relay: bool,
+    password: String,
+    is_shared_password: bool,
+    conn_token: Option<String>,
+    login_method: &str,
+    window_id: u64,
+) -> ResultType<FlutterSession> {
     let conn_type = if is_file_transfer {
         ConnType::FILE_TRANSFER
     } else if is_view_camera {
@@ -1386,6 +1463,9 @@ pub fn session_add(
         conn_token,
         login_method,
     );
+    if conn_type == ConnType::DEFAULT_CONN {
+        session.lc.write().unwrap().window_id = window_id;
+    }
 
     let session = Arc::new(session.clone());
     sessions::insert_session(session_id.to_owned(), conn_type, session.clone());
@@ -1690,6 +1770,14 @@ pub fn get_cur_session_id() -> SessionID {
 pub fn get_cur_peer_id() -> String {
     sessions::get_peer_id_by_session_id(&get_cur_session_id(), ConnType::DEFAULT_CONN)
         .unwrap_or("".to_string())
+}
+
+/// The file clipboard channel of the session in front (see `Session::file_clipboard_peer`).
+pub fn get_cur_file_clipboard_peer() -> String {
+    match sessions::get_session_by_session_id(&get_cur_session_id()) {
+        Some(session) if session.is_default() => session.file_clipboard_peer(),
+        _ => "".to_owned(),
+    }
 }
 
 pub fn set_cur_session_id(session_id: SessionID) {
@@ -2064,7 +2152,31 @@ pub mod sessions {
 
     lazy_static::lazy_static! {
         // peer -> peer session, peer session -> ui sessions
-        static ref SESSIONS: RwLock<HashMap<(String, ConnType), FlutterSession>> = Default::default();
+        static ref SESSIONS: RwLock<HashMap<SessionKey, FlutterSession>> = Default::default();
+    }
+
+    /// What one peer connection is kept under: the peer's id, the kind of connection, and -
+    /// SuperRemote - the device's window the connection carries (0 for every connection that
+    /// carries none). A window session is a connection of its own, so the desktop session of a
+    /// peer and the sessions of its windows never meet under one key, while the id stays the
+    /// peer's own everywhere else (connecting, the peer's config, its remembered password).
+    pub type SessionKey = (String, ConnType, u64);
+
+    #[inline]
+    pub fn session_key(peer_id: String, conn_type: ConnType, window_id: u64) -> SessionKey {
+        // Only a desktop connection can carry a window.
+        let window_id = if conn_type == ConnType::DEFAULT_CONN {
+            window_id
+        } else {
+            0
+        };
+        (peer_id, conn_type, window_id)
+    }
+
+    #[inline]
+    fn key_of(session: &FlutterSession, conn_type: ConnType) -> SessionKey {
+        let window_id = session.lc.read().unwrap().window_id;
+        session_key(session.get_id(), conn_type, window_id)
     }
 
     #[inline]
@@ -2072,7 +2184,7 @@ pub mod sessions {
         SESSIONS
             .read()
             .unwrap()
-            .get(&(peer_id, conn_type))
+            .get(&session_key(peer_id, conn_type, 0))
             .map(|s| s.ui_handler.session_handlers.read().unwrap().len())
             .unwrap_or(0)
     }
@@ -2083,7 +2195,7 @@ pub mod sessions {
             .read()
             .unwrap()
             .iter()
-            .find_map(|((peer_id, t), s)| {
+            .find_map(|((peer_id, t, _), s)| {
                 if *t == conn_type
                     && s.ui_handler
                         .session_handlers
@@ -2116,7 +2228,11 @@ pub mod sessions {
 
     #[inline]
     pub fn get_session_by_peer_id(peer_id: String, conn_type: ConnType) -> Option<FlutterSession> {
-        SESSIONS.read().unwrap().get(&(peer_id, conn_type)).cloned()
+        SESSIONS
+            .read()
+            .unwrap()
+            .get(&session_key(peer_id, conn_type, 0))
+            .cloned()
     }
 
     #[inline]
@@ -2291,10 +2407,11 @@ pub mod sessions {
 
     #[inline]
     pub fn insert_session(session_id: SessionID, conn_type: ConnType, session: FlutterSession) {
+        let key = key_of(&session, conn_type);
         SESSIONS
             .write()
             .unwrap()
-            .entry((session.get_id(), conn_type))
+            .entry(key)
             .or_insert(session)
             .ui_handler
             .session_handlers
@@ -2318,7 +2435,11 @@ pub mod sessions {
         session_id: SessionID,
         displays: Vec<i32>,
     ) -> bool {
-        if let Some(s) = SESSIONS.read().unwrap().get(&(peer_id, conn_type)) {
+        if let Some(s) = SESSIONS
+            .read()
+            .unwrap()
+            .get(&session_key(peer_id, conn_type, 0))
+        {
             let mut h = SessionHandler::default();
             h.displays = displays.iter().map(|x| *x as usize).collect::<_>();
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -2353,7 +2474,7 @@ pub mod sessions {
     #[inline]
     #[cfg(not(target_os = "ios"))]
     pub fn has_sessions_running(conn_type: ConnType) -> bool {
-        SESSIONS.read().unwrap().iter().any(|((_, r#type), s)| {
+        SESSIONS.read().unwrap().iter().any(|((_, r#type, _), s)| {
             *r#type == conn_type && s.session_handlers.read().unwrap().len() != 0
         })
     }
@@ -2361,7 +2482,7 @@ pub mod sessions {
     #[inline]
     #[cfg(not(target_os = "ios"))]
     pub fn has_connected_sessions_running(conn_type: ConnType) -> bool {
-        SESSIONS.read().unwrap().iter().any(|((_, r#type), s)| {
+        SESSIONS.read().unwrap().iter().any(|((_, r#type, _), s)| {
             *r#type == conn_type
                 && s.session_handlers.read().unwrap().len() != 0
                 && s.connection_round_state.lock().unwrap().is_connected()
@@ -2433,5 +2554,100 @@ pub(super) mod async_tasks {
             super::APP_TYPE_MAIN,
             serde_json::ser::to_string(&data).unwrap_or("".to_owned()),
         );
+    }
+}
+
+#[cfg(test)]
+mod window_session_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_session_is_kept_apart_from_the_desktop_session() {
+        use sessions::session_key;
+        let desktop = session_key("123".to_owned(), ConnType::DEFAULT_CONN, 0);
+        let window = session_key("123".to_owned(), ConnType::DEFAULT_CONN, 77);
+        let other_window = session_key("123".to_owned(), ConnType::DEFAULT_CONN, 78);
+        assert_ne!(desktop, window);
+        assert_ne!(window, other_window);
+        // The peer's id is never changed by the window.
+        assert_eq!(window.0, "123");
+        // Only a desktop connection carries a window.
+        assert_eq!(
+            session_key("123".to_owned(), ConnType::FILE_TRANSFER, 77),
+            session_key("123".to_owned(), ConnType::FILE_TRANSFER, 0)
+        );
+    }
+
+    #[test]
+    fn window_sessions_of_one_peer_are_connections_of_their_own() {
+        let remote_id = LocalConfig::get_remote_id();
+        let peer = format!("window-session-key-{}", uuid::Uuid::new_v4());
+        let desktop_id = uuid::Uuid::new_v4();
+        let window_a_id = uuid::Uuid::new_v4();
+        let window_b_id = uuid::Uuid::new_v4();
+
+        let add = |sid: &SessionID, window: u64| {
+            if window == 0 {
+                session_add(sid, &peer, false, false, false, false, false, "", false, String::new(), false, None, "")
+            } else {
+                session_add_window(sid, &peer, window, false, String::new(), false, None)
+            }
+        };
+        let desktop = add(&desktop_id, 0);
+        let window_a = add(&window_a_id, 5);
+        let window_b = add(&window_b_id, u64::MAX);
+        let no_window = session_add_window(&uuid::Uuid::new_v4(), &peer, 0, false, String::new(), false, None);
+
+        let found = |sid: &SessionID| {
+            sessions::get_session_by_session_id(sid)
+                .map(|s| (s.get_id(), s.lc.read().unwrap().window_id, s.file_clipboard_peer()))
+        };
+        let (d, a, b) = (found(&desktop_id), found(&window_a_id), found(&window_b_id));
+        // The desktop session alone counts as the peer's desktop session.
+        let desktop_count = sessions::get_session_count(peer.clone(), ConnType::DEFAULT_CONN);
+        let peer_of_window =
+            sessions::get_peer_id_by_session_id(&window_a_id, ConnType::DEFAULT_CONN);
+        // A second interface session joins the desktop connection, never a window's.
+        let joined = sessions::insert_peer_session_id(
+            peer.clone(),
+            ConnType::DEFAULT_CONN,
+            uuid::Uuid::new_v4(),
+            vec![0],
+        );
+        let desktop_count_joined = sessions::get_session_count(peer.clone(), ConnType::DEFAULT_CONN);
+        let window_handlers = sessions::get_session_by_session_id(&window_a_id)
+            .map(|s| s.session_handlers.read().unwrap().len());
+
+        // Closing a window session leaves the others.
+        let removed = sessions::remove_session_by_session_id(&window_a_id).is_some();
+        let (d2, b2) = (found(&desktop_id).is_some(), found(&window_b_id).is_some());
+
+        for s in sessions::get_sessions() {
+            if s.get_id() == peer {
+                let ids: Vec<SessionID> = s.session_handlers.read().unwrap().keys().cloned().collect();
+                for id in ids {
+                    sessions::remove_session_by_session_id(&id);
+                }
+            }
+        }
+        LocalConfig::set_remote_id(&remote_id);
+
+        assert!(desktop.is_ok() && window_a.is_ok() && window_b.is_ok());
+        assert!(no_window.is_err());
+        let (d, a, b) = (d.unwrap(), a.unwrap(), b.unwrap());
+        assert_eq!((d.0.as_str(), d.1), (peer.as_str(), 0));
+        assert_eq!((a.0.as_str(), a.1), (peer.as_str(), 5));
+        assert_eq!((b.0.as_str(), b.1), (peer.as_str(), u64::MAX));
+        // Three connections, three file clipboard channels; the desktop's is the peer's own.
+        assert_eq!(d.2, peer);
+        assert_ne!(a.2, d.2);
+        assert_ne!(a.2, b.2);
+        assert_eq!(desktop_count, 1);
+        assert_eq!(peer_of_window, Some(peer.clone()));
+        assert!(joined);
+        assert_eq!(desktop_count_joined, 2);
+        assert_eq!(window_handlers, Some(1));
+        assert!(removed);
+        assert!(d2 && b2);
     }
 }

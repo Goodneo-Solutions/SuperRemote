@@ -328,5 +328,10 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Show or hide the keyboard", "Show or hide the keyboard"),
         ("Three-finger swipe up or down", "Three-finger swipe up or down"),
         ("Show or hide the toolbar", "Show or hide the toolbar"),
+        ("Remote windows", "Windows"),
+        ("remote-windows-empty-tip", "The device has no open windows."),
+        ("remote-windows-no-answer-tip", "The device did not answer within 5 seconds."),
+        ("remote-windows-unsupported-tip", "This device cannot show single windows."),
+        ("remote-windows-no-match-tip", "No window matches the search."),
     ].iter().cloned().collect();
 }

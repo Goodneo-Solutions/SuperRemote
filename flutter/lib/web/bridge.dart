@@ -136,6 +136,33 @@ class RustdeskImpl {
     return '';
   }
 
+  // SuperRemote: single-window sessions are not in the web client.
+  String sessionAddWindowSync(
+      {required UuidValue sessionId,
+      required String id,
+      required String windowId,
+      required bool forceRelay,
+      required String password,
+      required bool isSharedPassword,
+      String? connToken,
+      dynamic hint}) {
+    return 'Failed to add session with id $id, not supported on the web';
+  }
+
+  Future<void> sessionRequestWindowList(
+      {required UuidValue sessionId, dynamic hint}) {
+    return Future.value();
+  }
+
+  Future<void> sessionWindowAction(
+      {required UuidValue sessionId,
+      required int width,
+      required int height,
+      required bool focus,
+      dynamic hint}) {
+    return Future.value();
+  }
+
   String sessionAddSync(
       {required UuidValue sessionId,
       required String id,

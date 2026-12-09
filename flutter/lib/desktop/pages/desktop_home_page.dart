@@ -6,6 +6,7 @@ import 'package:auto_size_text/auto_size_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/superroute.dart';
+import 'package:flutter_hbb/common/widgets/window_list_dialog.dart';
 import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/desktop/pages/sr_shell.dart';
 import 'package:flutter_hbb/common.dart';
@@ -754,6 +755,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           connToken: call.arguments['connToken'],
           loginMethod: call.arguments['loginMethod'] ?? '',
         );
+      } else if (call.method == kWindowOpenRemoteWindow) {
+        // SuperRemote: a desktop session asks for one window of its device as a session of
+        // its own. The answer is empty, or why it was not opened.
+        return await openRemoteWindowFromMain(call.arguments as Map);
       } else if (call.method == kWindowBumpMouse) {
         return RdPlatformChannel.instance.bumpMouse(
           dx: call.arguments['dx'],

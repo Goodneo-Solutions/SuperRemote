@@ -253,6 +253,8 @@ impl VideoFrameController {
 pub enum VideoSource {
     Monitor,
     Camera,
+    /// SuperRemote: one window of the machine (window_service; the index is its slot).
+    Window,
 }
 
 impl VideoSource {
@@ -260,6 +262,7 @@ impl VideoSource {
         match self {
             VideoSource::Monitor => "monitor",
             VideoSource::Camera => "camera",
+            VideoSource::Window => "window",
         }
     }
 
@@ -269,6 +272,10 @@ impl VideoSource {
 
     pub fn is_camera(&self) -> bool {
         matches!(self, VideoSource::Camera)
+    }
+
+    pub fn is_window(&self) -> bool {
+        matches!(self, VideoSource::Window)
     }
 }
 
@@ -597,7 +604,27 @@ fn get_capturer(
     match source {
         VideoSource::Monitor => get_capturer_monitor(current, portable_service_running),
         VideoSource::Camera => get_capturer_camera(current),
+        VideoSource::Window => get_capturer_window(current),
     }
+}
+
+/// SuperRemote: the capturer of a window's slot. The picture starts at 0,0: the controller
+/// knows nothing of where the window is on the desktop.
+fn get_capturer_window(slot: usize) -> ResultType<CapturerInfo> {
+    let capturer = window_service::WindowCapturer::new(slot)?;
+    let (width, height) = (capturer.width(), capturer.height());
+    let privacy_mode_id = get_privacy_mode_conn_id().unwrap_or(INVALID_PRIVACY_MODE_CONN_ID);
+    log::debug!("window slot {slot}: {width}x{height}");
+    Ok(CapturerInfo {
+        origin: (0, 0),
+        width,
+        height,
+        ndisplay: 1,
+        current: slot,
+        privacy_mode_id,
+        _capturer_privacy_mode_id: privacy_mode_id,
+        capturer: Box::new(capturer),
+    })
 }
 
 fn run(vs: VideoService) -> ResultType<()> {
@@ -636,6 +663,27 @@ fn run(vs: VideoService) -> ResultType<()> {
     let dxgi_recovery_state = vs.dxgi_recovery_state.clone();
     let sp = vs.sp;
     let mut c = get_capturer(vs.source, display_idx, last_portable_service_running)?;
+    if vs.source.is_window() {
+        // SuperRemote: a resized window starts its service again at the new size, and its
+        // viewers are told the size before the first frame of it, as for a changed display.
+        if let Some(msg_out) = make_display_changed_msg(
+            display_idx,
+            Some(DisplayInfo {
+                width: c.width as _,
+                height: c.height as _,
+                online: true,
+                ..window_service::display_info(display_idx).unwrap_or_default()
+            }),
+            vs.source,
+        ) {
+            let msg_out = Arc::new(msg_out);
+            sp.send_shared(msg_out.clone());
+            sp.snapshot(move |sps| {
+                sps.send_shared(msg_out.clone());
+                Ok(())
+            });
+        }
+    }
     #[cfg(windows)]
     // ACCESS_LOST marks the next successful capturer creation as a recovery. This timestamp is
     // consumed once and temporarily holds off the normal WouldBlock-to-GDI fallback, giving the
@@ -1111,7 +1159,11 @@ fn get_encoder_config(
     _source: VideoSource,
 ) -> EncoderCfg {
     #[cfg(all(windows, feature = "vram"))]
-    if _portable_service || c.is_gdi() || _source == VideoSource::Camera {
+    if _portable_service
+        || c.is_gdi()
+        || _source == VideoSource::Camera
+        || _source == VideoSource::Window
+    {
         log::info!("gdi:{}, portable:{}", c.is_gdi(), _portable_service);
         VRamEncoder::set_not_use(_name, true);
     }
@@ -1310,7 +1362,13 @@ fn handle_one_frame(
         Ok(mut vf) => {
             *encode_fail_counter = 0;
             *encoder_warmed_up = true;
-            vf.display = display as _;
+            // SuperRemote: a window session knows its one picture as display 0; the slot is
+            // the device's own number.
+            vf.display = if window_service::is_slot(display) {
+                0
+            } else {
+                display as _
+            };
             let mut msg = Message::new();
             msg.set_video_frame(vf);
             recorder
@@ -1429,18 +1487,19 @@ pub fn make_display_changed_msg(
             VideoSource::Camera => camera::Cameras::get_sync_cameras()
                 .get(display_idx)?
                 .clone(),
+            VideoSource::Window => window_service::display_info(display_idx)?,
         },
     };
     let mut misc = Misc::new();
     misc.set_switch_display(SwitchDisplay {
-        display: display_idx as _,
+        display: if source.is_window() { 0 } else { display_idx as _ },
         x: display.x,
         y: display.y,
         width: display.width,
         height: display.height,
         cursor_embedded: match source {
             VideoSource::Monitor => display_service::capture_cursor_embedded(),
-            VideoSource::Camera => false,
+            VideoSource::Camera | VideoSource::Window => false,
         },
         #[cfg(not(target_os = "android"))]
         resolutions: Some(SupportedResolutions {
@@ -1456,6 +1515,8 @@ pub fn make_display_changed_msg(
                     .ok()
                     .into_iter()
                     .collect(),
+                // A window has no list of resolutions: it is resized, not switched.
+                VideoSource::Window => vec![],
             },
             ..SupportedResolutions::default()
         })
