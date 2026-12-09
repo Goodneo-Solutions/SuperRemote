@@ -1,14 +1,20 @@
 # SuperRemote
 
-Remote control for Superroute's machines and field devices, built on a fork of RustDesk (AGPL-3.0).
+Remote control for a business's computers and field devices — the whole screen, or one application's window as a
+window of its own. Post-quantum encrypted end to end, usable without an account, open source (AGPL-3.0, a fork of
+RustDesk).
 
 - **Control from** macOS, Windows (x64, ARM64), Linux (x64, ARM64), Android and iPhone, or from a web page.
 - **Control** macOS, Windows, Linux and Android.
 - **Without an account** a device is opened with its ID and password. Signing in to a provider — Superroute is one —
   adds the account's machines, permissions per machine and per employee, session grants and session records.
 
-## What it adds to RustDesk
+## What it does
 
+- **Single windows.** One window of a Windows or macOS device opens as a window of its own on the controller: that
+  application only, also while another window covers it on the device, with the pointer and the keyboard going to
+  it alone. A session lists the device's windows and can open them all; each is shown scaled to its local window,
+  or at its own size, where resizing the local window resizes the one on the device.
 - **Post-quantum throughout.** The peer key exchange adds ML-KEM-768 to X25519; servers and devices prove who they are
   with ML-DSA-65 beside Ed25519; the link between a client and SuperRemote's server is encrypted with the same hybrid
   exchange. The session tab shows whether a session is post-quantum. A RustDesk client cannot control a SuperRemote
@@ -16,18 +22,20 @@ Remote control for Superroute's machines and field devices, built on a fork of R
 - **sQRTC.** WebRTC with SuperRemote's post-quantum layer inside it: devices connect peer-to-peer where the networks
   allow and through the encrypted relay where they do not. Public addresses are learned from SuperRemote's own STUN
   server; other STUN / TURN servers can be set.
-- **Single windows.** One window of a Windows or macOS device opens as a window of its own on the controller,
-  with its own picture and input, scaled or at its own size; a session lists the device's windows and can open
-  them all.
-- **Link check.** A session measures its own connection: path, delay, variation, and both ends' NAT type and IPv6.
+- **Link check.** A session measures its own connection — the path, the delay and how much it varies, and both
+  ends' NAT type and public IPv6 — and says what would allow a direct connection when it is relayed.
 - **Its own server**, the default (`remote.srsr.ca`, IPv4 and IPv6). RustDesk's public server can be chosen per
   connection for RustDesk devices.
-- **Machines first.** A redesigned interface: the account's machines as cards, a page for this machine, connecting by
-  ID on a page of its own.
+- **Machines first.** The account's machines as cards, a page for this machine, connecting by ID on a page of its
+  own; one look on the desktop and on phones.
 - **Terminal shortcuts.** A machine's terminal menu runs a named command on opening, for example `claude`.
-- **A device's files as a drive** of the controlling computer, without a driver.
-- **In the browser.** Terminal and desktop sessions from a web page, with the same post-quantum exchange; devices on
-  RustDesk's network too.
+- **Drives in every direction.** A device's files as a drive of the controlling computer, a folder of the controller
+  as a drive of the device, and a computer's files in a phone's Files app — without a driver, for as long as the
+  session lasts.
+- **On phones.** Besides mouse mode and touch mode, a scroll mode: one finger scrolls with a glide, a long press
+  drags, two fingers zoom and move the view.
+- **In the browser.** Terminal and desktop sessions from a web page, with the same post-quantum exchange; a session
+  can leave the page for a window of its own or one that stays on top; devices on RustDesk's network too.
 - **Nothing sent to third parties.** No update check (new versions come from the stores and the Superroute download
   center), no RustDesk account or address book.
 
