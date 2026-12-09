@@ -18,6 +18,7 @@ import '../../models/platform_model.dart';
 import '../../models/shortcut_model.dart';
 import '../../models/state_model.dart';
 import '../common/widgets/keyboard_shortcuts/shortcut_utils.dart';
+import '../common/widgets/scroll_touch.dart';
 import 'input_modifier_utils.dart';
 import 'local_flutter_shortcuts.dart';
 import 'relative_mouse_model.dart';
@@ -1420,6 +1421,30 @@ class InputModel {
         sessionId: sessionId,
         msg: json
             .encode(modify({'id': id, 'type': 'wheel', 'y': y.toString()})));
+  }
+
+  // SuperRemote (SRM29), mobile scroll mode: what is left of a pixel scroll
+  // after the whole numbers were sent.
+  final ScrollRemainder _pixelScrollRemainder = ScrollRemainder();
+
+  void resetPixelScroll() => _pixelScrollRemainder.reset();
+
+  /// Scroll the remote content by a distance in remote pixels, the content
+  /// following the direction of [dx] and [dy]. Sent as trackpad scrolling:
+  /// pixels on macOS, wheel units on Windows, wheel steps on Linux.
+  Future<void> scrollByPixels(double dx, double dy) async {
+    if (!keyboardPerm) return;
+    if (isViewCamera) return;
+    if (peerPlatform == kPeerPlatformLinux) {
+      dx *= _trackpadAdjustPeerLinux;
+      dy *= _trackpadAdjustPeerLinux;
+    }
+    final d = _pixelScrollRemainder.take(dx, dy);
+    if (d.x == 0 && d.y == 0) return;
+    await bind.sessionSendMouse(
+        sessionId: sessionId,
+        msg: json.encode(
+            modify({'type': 'trackpad', 'x': '${d.x}', 'y': '${d.y}'})));
   }
 
   /// Reset key modifiers to false, including [shift], [ctrl], [alt] and [command].

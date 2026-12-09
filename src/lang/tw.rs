@@ -878,5 +878,14 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Stop sharing", "停止共用"),
         ("drive-offer-unsupported-tip", "此裝置無法將本機的資料夾掛載為磁碟：裝置上的 SuperRemote 版本較舊，或者它是手機。請在裝置上更新。"),
         ("drive-files-app-tip", "這台機器的檔案在「檔案」應用程式中的 SuperRemote 下。"),
+        ("Scroll mode", "捲動模式"),
+        ("Double Tap", "點兩下"),
+        ("Double click", "滑鼠左鍵按兩下"),
+        ("Scroll with inertia", "慣性捲動"),
+        ("Long press, then move", "長按後移動"),
+        ("Three-Finger Tap", "三指輕觸"),
+        ("Show or hide the keyboard", "顯示或隱藏鍵盤"),
+        ("Three-finger swipe up or down", "三指上滑或下滑"),
+        ("Show or hide the toolbar", "顯示或隱藏工具列"),
     ].iter().cloned().collect();
 }

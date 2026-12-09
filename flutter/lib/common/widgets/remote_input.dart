@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/common.dart';
@@ -12,6 +14,7 @@ import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 
 import './gestures.dart';
+import './scroll_touch.dart';
 
 class RawKeyFocusScope extends StatelessWidget {
   final FocusNode? focusNode;
@@ -62,6 +65,10 @@ class RawTouchGestureDetectorRegion extends StatefulWidget {
   final Widget child;
   final FFI ffi;
   final bool isCamera;
+  // SuperRemote (SRM29), scroll mode on phones: three fingers reach the soft
+  // keyboard and the session's bars.
+  final VoidCallback? onToggleKeyboard;
+  final ValueChanged<bool>? onShowBars;
   late final InputModel inputModel = ffi.inputModel;
   late final FfiModel ffiModel = ffi.ffiModel;
 
@@ -69,6 +76,8 @@ class RawTouchGestureDetectorRegion extends StatefulWidget {
     required this.child,
     required this.ffi,
     this.isCamera = false,
+    this.onToggleKeyboard,
+    this.onShowBars,
   });
 
   @override
@@ -119,6 +128,14 @@ class _RawTouchGestureDetectorRegionState
 
   @override
   Widget build(BuildContext context) {
+    if (isMobile && !widget.isCamera && ffiModel.scrollTouchMode) {
+      return ScrollTouchRegion(
+        ffi: ffi,
+        onToggleKeyboard: widget.onToggleKeyboard,
+        onShowBars: widget.onShowBars,
+        child: widget.child,
+      );
+    }
     return RawGestureDetector(
       child: widget.child,
       gestures: makeGestures(context),
@@ -589,6 +606,214 @@ class _RawTouchGestureDetectorRegionState
       }),
     };
   }
+}
+
+/// SuperRemote (SRM29): the phone's scroll mode. One finger scrolls the remote
+/// content with inertia, a long press drags, two fingers zoom and pan the local
+/// view, three fingers reach the keyboard and the bars. The gestures are in
+/// [ScrollTouchMachine]; this widget carries them out on the session.
+class ScrollTouchRegion extends StatefulWidget {
+  final Widget child;
+  final FFI ffi;
+  final VoidCallback? onToggleKeyboard;
+  final ValueChanged<bool>? onShowBars;
+
+  const ScrollTouchRegion({
+    Key? key,
+    required this.child,
+    required this.ffi,
+    this.onToggleKeyboard,
+    this.onShowBars,
+  }) : super(key: key);
+
+  @override
+  State<ScrollTouchRegion> createState() => _ScrollTouchRegionState();
+}
+
+class _ScrollTouchRegionState extends State<ScrollTouchRegion>
+    with SingleTickerProviderStateMixin
+    implements ScrollTouchActions {
+  late final ScrollTouchMachine _machine = ScrollTouchMachine(this);
+  final ScrollInertia _inertia = ScrollInertia();
+  late final Ticker _ticker = createTicker(_onTick);
+  Duration _lastTick = Duration.zero;
+  Timer? _longPressTimer;
+  // What is sent to the session, one after the other.
+  Future<void> _queue = Future.value();
+  bool _scrollAllowed = false;
+  bool _dragStarted = false;
+
+  FFI get ffi => widget.ffi;
+  InputModel get inputModel => ffi.inputModel;
+
+  static double _seconds(Duration d) => d.inMicroseconds / 1e6;
+
+  void _run(Future<void> Function() task) {
+    _queue = _queue.then((_) => task()).catchError((e) {
+      debugPrint('scroll touch: $e');
+    });
+  }
+
+  @override
+  void dispose() {
+    _longPressTimer?.cancel();
+    _ticker.dispose();
+    if (_dragStarted) {
+      inputModel.sendMouse('up', MouseButtons.left);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (e) {
+        if (!kTouchBasedDeviceKinds.contains(e.kind)) return;
+        // A touch that iOS makes up after a Magic Mouse click.
+        if (inputModel.shouldIgnoreTouchTap(e.position)) return;
+        _machine.pointerDown(e.pointer, e.localPosition, _seconds(e.timeStamp));
+      },
+      onPointerMove: (e) => _machine.pointerMove(
+          e.pointer, e.localPosition, _seconds(e.timeStamp)),
+      onPointerUp: (e) => _machine.pointerUp(e.pointer, _seconds(e.timeStamp)),
+      onPointerCancel: (e) => _machine.pointerCancel(e.pointer),
+      child: widget.child,
+    );
+  }
+
+  @override
+  void armLongPress() {
+    _longPressTimer?.cancel();
+    _longPressTimer = Timer(
+        ScrollTouchMachine.longPressDuration, _machine.longPressElapsed);
+  }
+
+  @override
+  void disarmLongPress() {
+    _longPressTimer?.cancel();
+    _longPressTimer = null;
+  }
+
+  @override
+  bool get isGliding => _ticker.isActive;
+
+  @override
+  void stopGlide() {
+    _ticker.stop();
+    _inertia.reset();
+  }
+
+  void _onTick(Duration elapsed) {
+    final dt = _seconds(elapsed - _lastTick);
+    _lastTick = elapsed;
+    final step = _inertia.step(dt <= 0 ? 1.0 / 60.0 : dt);
+    if (step == null) {
+      _ticker.stop();
+      return;
+    }
+    _run(() => inputModel.scrollByPixels(step.dx, step.dy));
+  }
+
+  @override
+  void leftClick(Offset position) => _click(position, MouseButtons.left);
+
+  @override
+  void rightClick(Offset position) => _click(position, MouseButtons.right);
+
+  void _click(Offset position, MouseButtons button) {
+    _run(() async {
+      if (await ffi.cursorModel.move(position.dx, position.dy)) {
+        await inputModel.tap(button);
+      }
+    });
+  }
+
+  @override
+  void haptic() {
+    HapticFeedback.mediumImpact();
+  }
+
+  @override
+  void scrollStart(Offset position) {
+    stopGlide();
+    inputModel.resetPixelScroll();
+    _scrollAllowed = false;
+    _run(() async {
+      // The remote side scrolls what is under its pointer.
+      _scrollAllowed = await ffi.cursorModel.move(position.dx, position.dy);
+    });
+  }
+
+  @override
+  void scrollBy(Offset delta, double time) {
+    final scale = ffi.canvasModel.scale;
+    if (scale <= 0) return;
+    final remote = delta / scale;
+    _inertia.addSample(time, remote);
+    _run(() async {
+      if (_scrollAllowed) {
+        await inputModel.scrollByPixels(remote.dx, remote.dy);
+      }
+    });
+  }
+
+  @override
+  void scrollEnd(double time, {required bool glide}) {
+    if (!glide) {
+      _inertia.reset();
+      return;
+    }
+    if (_inertia.release(time)) {
+      // Whether the scroll was allowed is known once the queue reaches here.
+      _run(() async {
+        if (!_scrollAllowed) stopGlide();
+      });
+      _lastTick = Duration.zero;
+      if (!_ticker.isActive) _ticker.start();
+    }
+  }
+
+  @override
+  void dragStart(Offset position) {
+    _run(() async {
+      _dragStarted = await ffi.cursorModel.move(position.dx, position.dy);
+      if (_dragStarted) {
+        await inputModel.sendMouse('down', MouseButtons.left);
+      }
+    });
+  }
+
+  @override
+  void dragMove(Offset position) {
+    _run(() async {
+      if (_dragStarted) {
+        await ffi.cursorModel.move(position.dx, position.dy);
+      }
+    });
+  }
+
+  @override
+  void dragEnd() {
+    _run(() async {
+      if (_dragStarted) {
+        _dragStarted = false;
+        await inputModel.sendMouse('up', MouseButtons.left);
+      }
+    });
+  }
+
+  @override
+  void zoomPan(double factor, Offset focal, Offset pan) {
+    if (ffi.canvasModel.locked) return;
+    ffi.canvasModel.zoomPanFitted(factor, focal, pan);
+  }
+
+  @override
+  void toggleKeyboard() => widget.onToggleKeyboard?.call();
+
+  @override
+  void showBars(bool show) => widget.onShowBars?.call(show);
 }
 
 class RawPointerMouseRegion extends StatelessWidget {

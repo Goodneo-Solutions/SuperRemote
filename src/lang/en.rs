@@ -312,5 +312,14 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Stop sharing", "Stop sharing"),
         ("drive-offer-unsupported-tip", "This device cannot mount a folder of this computer as a drive: its SuperRemote is older, or it is a phone. Update it on the device."),
         ("drive-files-app-tip", "The machine's files are in the Files app, under SuperRemote."),
+        ("Scroll mode", "Scroll mode"),
+        ("Double Tap", "Double tap"),
+        ("Double click", "Double click"),
+        ("Scroll with inertia", "Scroll with inertia"),
+        ("Long press, then move", "Long press, then move"),
+        ("Three-Finger Tap", "Three-finger tap"),
+        ("Show or hide the keyboard", "Show or hide the keyboard"),
+        ("Three-finger swipe up or down", "Three-finger swipe up or down"),
+        ("Show or hide the toolbar", "Show or hide the toolbar"),
     ].iter().cloned().collect();
 }
