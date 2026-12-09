@@ -16,6 +16,10 @@ Remote control for Superroute's machines and field devices, built on a fork of R
 - **sQRTC.** WebRTC with SuperRemote's post-quantum layer inside it: devices connect peer-to-peer where the networks
   allow and through the encrypted relay where they do not. Public addresses are learned from SuperRemote's own STUN
   server; other STUN / TURN servers can be set.
+- **Single windows.** One window of a Windows or macOS device opens as a window of its own on the controller,
+  with its own picture and input, scaled or at its own size; a session lists the device's windows and can open
+  them all.
+- **Link check.** A session measures its own connection: path, delay, variation, and both ends' NAT type and IPv6.
 - **Its own server**, the default (`remote.srsr.ca`, IPv4 and IPv6). RustDesk's public server can be chosen per
   connection for RustDesk devices.
 - **Machines first.** A redesigned interface: the account's machines as cards, a page for this machine, connecting by
@@ -38,3 +42,8 @@ Remote control for Superroute's machines and field devices, built on a fork of R
 AGPL-3.0, as the RustDesk code it is based on (RustDesk's notice is kept on the About page). Sign-in providers (such
 as Superroute's servers) are separate programs that implement the documented provider protocol; they are not part of
 this repository.
+
+## Thanks
+
+Single-window sessions, the link check, the scroll mode on phones and the browser's pop-out window follow ideas of
+[OpenUU](https://github.com/onekb/OpenUU) (MIT). No code of it is used; its apps are native and built differently.

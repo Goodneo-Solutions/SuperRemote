@@ -477,7 +477,7 @@ coming back. Not run: a session with a real device, the session's page as a tab 
 Edge, Safari and Firefox (they have no window on top; Firefox may load a new window's empty page once more,
 which the library looks for and furnishes again — written, not seen), a touch screen, and no page of
 Superroute's offers the buttons yet.
-### 3.6 Single-window sessions (SRM32, in work 2026-12-08)
+### 3.6 Single-window sessions (SRM32, released 0.2.0)
 
 Product owner 2026-12-08, on OpenUU (MIT, https://github.com/onekb/OpenUU): single-window remote chosen from the
 list, with an app list. This takes back the withdrawal of the single-app session of 2026-12-06 (§3.1). The idea is

@@ -1,3 +1,25 @@
+# 0.2.0
+
+## Single windows
+
+- **One window of a computer as a window of its own**: a desktop session lists the windows of a Windows or macOS device, and each can be opened by itself. The window shows that application only, also while another window covers it on the device, and takes the pointer and the keyboard for that window alone.
+- **A button for the list**: the session bar has a Windows button beside the control menu, where the entry is too.
+- **Open all**: the list opens every window it shows that is not minimized, each in its own window, at most twelve at once.
+- **Scaled or at its own size**: a window is shown scaled to its local window by default. At its own size, resizing the local window resizes the window on the device.
+- **Where**: the controller is the desktop app. Phones and the browser do not open single windows yet. The device needs Windows 10 1903 or macOS 12.3, or later.
+
+## Connections
+
+- **Link check**: a session's menu measures its own connection: the path, the delay and how much it varies, answers that came late, and the NAT type and public IPv6 of both ends, with one line on what allows a direct connection when the session is relayed. The device needs 0.2.0.
+
+## Mobile
+
+- **Scroll mode**: a third touch mode beside mouse mode and touch mode. One finger scrolls the content with a glide, a long press then a move drags, two fingers zoom and move the view, three fingers show the keyboard or the session bar.
+
+## Browser
+
+- **Pop-out and picture-in-picture**: the browser library can move a desktop session's view into a browser window of its own, or into a window that stays on top, and back, without reconnecting.
+
 # 0.1.10
 
 ## Drives
