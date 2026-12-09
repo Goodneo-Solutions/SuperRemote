@@ -15,7 +15,9 @@ lazy_static::lazy_static! {
 }
 
 const QUERY_INTERVAL_SECS: f32 = 1.0;
-const QUERY_TIMEOUT_SECS: u64 = 60 * 3;
+// SuperRemote: ten minutes, not three: signing in at the provider (a password manager, a second
+// factor) on a phone easily takes longer, and the attempt then ended before it was finished.
+const QUERY_TIMEOUT_SECS: u64 = 60 * 10;
 
 const REQUESTING_ACCOUNT_AUTH: &str = "Requesting account auth";
 const WAITING_ACCOUNT_AUTH: &str = "Waiting account auth";

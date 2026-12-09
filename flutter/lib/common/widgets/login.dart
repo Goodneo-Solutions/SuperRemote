@@ -273,8 +273,11 @@ class WidgetOP extends StatefulWidget {
   }
 }
 
-class _WidgetOPState extends State<WidgetOP> {
+class _WidgetOPState extends State<WidgetOP> with WidgetsBindingObserver {
   Timer? _updateTimer;
+  // SuperRemote: on iOS the provider's page opens inside the app (Safari's view), so the app
+  // stays in front and keeps asking whether the sign-in is done; it is closed when it is.
+  bool _openedInApp = false;
   bool _isAuthStatusQueryInFlight = false;
   int _authAttempt = 0;
   String _stateMsg = '';
@@ -282,9 +285,33 @@ class _WidgetOPState extends State<WidgetOP> {
   String _url = '';
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _closeInAppPage();
     super.dispose();
     _updateTimer?.cancel();
+  }
+
+  /// Back in the app (from the browser, a password manager or an authenticator): ask at once
+  /// rather than at the next tick, which a suspended app may have missed.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _updateTimer?.isActive == true) {
+      final authAttempt = _authAttempt;
+      unawaited(_runAuthStatusQuery(() => _updateState(authAttempt)));
+    }
+  }
+
+  void _closeInAppPage() {
+    if (!_openedInApp) return;
+    _openedInApp = false;
+    unawaited(closeInAppWebView().catchError((_) {}));
   }
 
   _beginQueryState(int authAttempt) {
@@ -309,10 +336,18 @@ class _WidgetOPState extends State<WidgetOP> {
 
   Future<void> _launchAuthUrl(String url) async {
     try {
+      // iOS suspends an app that is not in front within seconds, and with it the wait for
+      // the sign-in; inside the app's own Safari view it keeps running.
+      final inApp = isIOS;
       final launched = await launchUrl(
         Uri.parse(url),
-        mode: LaunchMode.externalApplication,
+        mode: inApp
+            ? LaunchMode.inAppBrowserView
+            : LaunchMode.externalApplication,
       );
+      if (launched && inApp) {
+        _openedInApp = true;
+      }
       if (!launched) {
         debugPrint('Failed to open OIDC authentication URL');
       }
@@ -418,6 +453,7 @@ class _WidgetOPState extends State<WidgetOP> {
       final bool urlLaunched = (resultMap['url_launched'] as bool?) ?? false;
       final authBody = resultMap['auth_body'];
       if (authBody != null) {
+        _closeInAppPage();
         _updateTimer?.cancel();
         _invalidateAuthAttempt();
         widget.curOP.value = '';
@@ -436,6 +472,7 @@ class _WidgetOPState extends State<WidgetOP> {
           _url = newUrl;
         }
         if (failedMsg.isNotEmpty) {
+          _closeInAppPage();
           _invalidateAuthAttempt();
           widget.curOP.value = '';
           _updateTimer?.cancel();
