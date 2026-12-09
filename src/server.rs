@@ -83,6 +83,8 @@ mod video_qos;
 pub mod video_service;
 // SuperRemote: single windows as a video source.
 pub mod window_service;
+// SuperRemote: the same, through a helper, where this process may not capture windows.
+pub mod window_helper;
 
 #[cfg(all(target_os = "windows", feature = "flutter"))]
 pub mod printer_service;

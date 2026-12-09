@@ -310,6 +310,26 @@ impl SharedMemory {
         Ok(SharedMemory { inner: shmem })
     }
 
+    /// SuperRemote: a region known by the system's own name for it, with no link file. It is
+    /// made by the process with fewer rights (the window helper, as the person at the
+    /// machine) and opened by the SYSTEM process in the same session: the region's default
+    /// protection lets in its maker's account and SYSTEM, and nothing is written to a folder
+    /// the two share.
+    pub fn create_by_os_id(os_id: &str, size: usize) -> ResultType<Self> {
+        match ShmemConf::new().size(size).os_id(os_id).create() {
+            Ok(inner) => Ok(SharedMemory { inner }),
+            Err(e) => bail!("Unable to create shmem {} : {}", os_id, e),
+        }
+    }
+
+    /// SuperRemote: opens a region made by `create_by_os_id` in this session.
+    pub fn open_by_os_id(os_id: &str) -> ResultType<Self> {
+        match ShmemConf::new().os_id(os_id).allow_raw(true).open() {
+            Ok(inner) => Ok(SharedMemory { inner }),
+            Err(e) => bail!("Unable to open shmem {} : {}", os_id, e),
+        }
+    }
+
     pub fn write(&self, addr: usize, data: &[u8]) {
         unsafe {
             debug_assert!(addr + data.len() <= self.inner.len());

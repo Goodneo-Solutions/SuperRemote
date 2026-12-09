@@ -31,8 +31,90 @@ const INFO_TTL: Duration = Duration::from_millis(100);
 struct Slots {
     /// Window by slot.
     windows: HashMap<usize, WindowId>,
-    /// Where each window was when last asked.
-    infos: HashMap<WindowId, (Instant, WindowInfo)>,
+    /// Where each window was when last asked (`None`: it was gone).
+    infos: HashMap<WindowId, (Instant, Option<WindowInfo>)>,
+}
+
+/// The window work itself: done in this process where the system lets it capture windows,
+/// and by the helper in the person's session where it does not (Windows, running as SYSTEM:
+/// `window_helper`).
+mod backend {
+    #[cfg(windows)]
+    use super::super::window_helper::client as helper;
+    use sr_window::{WindowId, WindowInfo};
+    use std::{io, time::Duration};
+
+    pub fn supported() -> bool {
+        #[cfg(windows)]
+        if helper::wanted() {
+            return helper::supported();
+        }
+        sr_window::supported()
+    }
+
+    pub fn list() -> Vec<WindowInfo> {
+        #[cfg(windows)]
+        if helper::wanted() {
+            return helper::list();
+        }
+        sr_window::list().unwrap_or_default()
+    }
+
+    pub fn info(id: WindowId) -> Option<WindowInfo> {
+        #[cfg(windows)]
+        if helper::wanted() {
+            return helper::info(id);
+        }
+        sr_window::info(id)
+    }
+
+    pub fn focus(id: WindowId) -> io::Result<()> {
+        #[cfg(windows)]
+        if helper::wanted() {
+            return helper::focus(id);
+        }
+        sr_window::focus(id)
+    }
+
+    pub fn resize(id: WindowId, width: u32, height: u32) -> io::Result<()> {
+        #[cfg(windows)]
+        if helper::wanted() {
+            return helper::resize(id, width, height);
+        }
+        sr_window::resize(id, width, height)
+    }
+
+    pub enum Capturer {
+        Here(sr_window::Capturer),
+        #[cfg(windows)]
+        Helper(helper::Capturer),
+    }
+
+    impl Capturer {
+        pub fn new(_slot: usize, id: WindowId, fps: u32) -> io::Result<Self> {
+            #[cfg(windows)]
+            if helper::wanted() {
+                return helper::Capturer::new(_slot, id, fps).map(Self::Helper);
+            }
+            sr_window::Capturer::new(id, fps).map(Self::Here)
+        }
+
+        pub fn size(&self) -> (usize, usize) {
+            match self {
+                Self::Here(c) => c.size(),
+                #[cfg(windows)]
+                Self::Helper(c) => c.size(),
+            }
+        }
+
+        pub fn frame(&mut self, timeout: Duration) -> io::Result<sr_window::Frame<'_>> {
+            match self {
+                Self::Here(c) => c.frame(timeout),
+                #[cfg(windows)]
+                Self::Helper(c) => c.frame(timeout),
+            }
+        }
+    }
 }
 
 lazy_static::lazy_static! {
@@ -45,18 +127,18 @@ pub fn is_slot(idx: usize) -> bool {
 
 /// Whether this machine captures single windows.
 pub fn supported() -> bool {
-    sr_window::supported()
+    backend::supported()
 }
 
 /// The windows offered to a controller.
 pub fn list() -> Vec<WindowInfo> {
-    sr_window::list().unwrap_or_default()
+    backend::list()
 }
 
 /// The slot of a window, taking a free one if it has none. `None` when the window is gone
 /// or every slot is taken.
 pub fn slot_of(id: WindowId) -> Option<usize> {
-    sr_window::info(id)?;
+    backend::info(id)?;
     let mut slots = SLOTS.lock().unwrap();
     if let Some((slot, _)) = slots.windows.iter().find(|(_, w)| **w == id) {
         return Some(*slot);
@@ -83,16 +165,17 @@ pub fn info(slot: usize) -> Option<WindowInfo> {
     let id = window_of(slot)?;
     if let Some((at, info)) = SLOTS.lock().unwrap().infos.get(&id) {
         if at.elapsed() < INFO_TTL {
-            return Some(info.clone());
+            return info.clone();
         }
     }
-    let info = sr_window::info(id)?;
-    SLOTS
-        .lock()
-        .unwrap()
-        .infos
-        .insert(id, (Instant::now(), info.clone()));
-    Some(info)
+    // A window that is gone is remembered as such for the same moment: its place is asked
+    // for with every pointer event, and asking may cross to another process.
+    let info = backend::info(id);
+    let mut slots = SLOTS.lock().unwrap();
+    if slots.windows.get(&slot) == Some(&id) {
+        slots.infos.insert(id, (Instant::now(), info.clone()));
+    }
+    info
 }
 
 /// The size of a window's picture in pixels.
@@ -149,7 +232,7 @@ pub fn ensure_focused(slot: usize) {
     if w.focused && !w.minimized {
         return;
     }
-    if let Err(err) = sr_window::focus(w.id) {
+    if let Err(err) = backend::focus(w.id) {
         log::warn!("window {} was not brought to the front: {err}", w.id);
     }
     SLOTS.lock().unwrap().infos.remove(&w.id);
@@ -159,7 +242,7 @@ pub fn ensure_focused(slot: usize) {
 pub fn resize_picture(slot: usize, width: u32, height: u32) -> io::Result<()> {
     let w = info(slot).ok_or(io::ErrorKind::NotFound)?;
     let scale = if w.scale > 0.0 { w.scale } else { 1.0 };
-    let r = sr_window::resize(
+    let r = backend::resize(
         w.id,
         (width as f64 / scale).round().max(1.0) as u32,
         (height as f64 / scale).round().max(1.0) as u32,
@@ -170,7 +253,7 @@ pub fn resize_picture(slot: usize, width: u32, height: u32) -> io::Result<()> {
 
 /// The capturer of a slot, in the shape the video service takes.
 pub struct WindowCapturer {
-    inner: sr_window::Capturer,
+    inner: backend::Capturer,
     width: usize,
     height: usize,
 }
@@ -181,7 +264,7 @@ unsafe impl Send for WindowCapturer {}
 impl WindowCapturer {
     pub fn new(slot: usize) -> io::Result<Self> {
         let id = window_of(slot).ok_or(io::ErrorKind::NotFound)?;
-        let inner = sr_window::Capturer::new(id, CAPTURE_FPS)?;
+        let inner = backend::Capturer::new(slot, id, CAPTURE_FPS)?;
         let (width, height) = inner.size();
         if width == 0 || height == 0 {
             return Err(io::Error::new(io::ErrorKind::Other, "the window has no size"));

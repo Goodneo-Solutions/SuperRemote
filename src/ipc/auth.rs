@@ -706,6 +706,46 @@ pub(crate) fn authorize_windows_portable_service_ipc_connection(
     true
 }
 
+/// SuperRemote: who may be the window helper of this (SYSTEM) process: a process in this
+/// process's own session that runs this very executable. The one-time token of the helper
+/// that was started is asked after this (`server::window_helper::client`).
+///
+/// The process's id when it may, `None` when it is turned away.
+#[cfg(windows)]
+pub(crate) fn authorize_window_helper_ipc_connection(
+    stream: &Connection,
+    postfix: &str,
+) -> Option<u32> {
+    let expected_session_id = crate::platform::windows::get_current_process_session_id();
+    let peer_pid = stream.peer_pid();
+    let peer_session_id = peer_pid.and_then(crate::platform::windows::get_session_id_of_process);
+    let same_session = matches!(
+        (peer_session_id, expected_session_id),
+        (Some(peer), Some(expected)) if peer == expected
+    );
+    if !same_session {
+        log_rejected_windows_ipc_connection(
+            postfix,
+            peer_pid,
+            peer_session_id,
+            expected_session_id,
+            None,
+            None,
+        );
+        return None;
+    }
+    if let Err(err) = ensure_peer_executable_matches_current_by_pid_opt(peer_pid, postfix) {
+        log::warn!(
+            "Rejected unauthorized connection on window helper ipc channel due to executable mismatch: postfix={}, peer_pid={:?}, err={}",
+            postfix,
+            peer_pid,
+            err
+        );
+        return None;
+    }
+    peer_pid
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl<T> ConnectionTmpl<T>
 where

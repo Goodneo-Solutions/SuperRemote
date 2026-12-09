@@ -53,6 +53,8 @@ use base::config::keys::{self, OPTION_ALLOW_WEBSOCKET};
 #[cfg(windows)]
 pub(crate) use ipc_auth::authorize_windows_portable_service_ipc_connection;
 #[cfg(windows)]
+pub(crate) use ipc_auth::authorize_window_helper_ipc_connection;
+#[cfg(windows)]
 pub(crate) use ipc_auth::ensure_peer_executable_matches_current_by_pid_opt;
 #[cfg(windows)]
 pub(crate) use ipc_auth::log_rejected_windows_ipc_connection;
@@ -340,6 +342,8 @@ pub enum SwitchSidesUuidAction {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "t", content = "c")]
 pub enum Data {
+    /// SuperRemote: the device's process and its window helper (`server::window_helper`).
+    WindowHelper(crate::server::window_helper::protocol::Message),
     Login {
         id: i32,
         is_file_transfer: bool,
@@ -723,7 +727,12 @@ pub async fn new_listener(postfix: &str) -> ResultType<Incoming> {
         {
             if postfix == "_portable_service" {
                 portable_service_listener_security_attributes()
-            } else if is_windows_main_or_service_ipc(postfix) {
+            } else if is_windows_main_or_service_ipc(postfix)
+                || crate::server::window_helper::is_ipc_postfix(postfix)
+            {
+                // SuperRemote: the window helper's pipe is made by SYSTEM for a process of
+                // the person at the machine: SYSTEM owns it and alone makes its instances,
+                // anyone else may only read and write (who that is, is checked on accept).
                 ipc_windows::listener_security_attributes()
             } else {
                 Ok(SecurityAttributes::empty())
@@ -739,7 +748,10 @@ pub async fn new_listener(postfix: &str) -> ResultType<Incoming> {
         Err(err) => {
             log::error!("Failed to set ipc{} security: {}", postfix, err);
             #[cfg(windows)]
-            if postfix == "_portable_service" || is_windows_main_or_service_ipc(postfix) {
+            if postfix == "_portable_service"
+                || is_windows_main_or_service_ipc(postfix)
+                || crate::server::window_helper::is_ipc_postfix(postfix)
+            {
                 // Protected endpoints must not start with default ACLs.
                 return Err(err.into());
             }
@@ -1542,8 +1554,11 @@ fn user_main_ipc_server_uid() -> ResultType<u32> {
 }
 
 pub async fn connect(ms_timeout: u64, postfix: &str) -> ResultType<ConnectionTmpl<ConnClient>> {
+    // SuperRemote: the window helper's pipe is checked like the service's: SYSTEM owns it.
     #[cfg(windows)]
-    if is_windows_main_or_service_ipc(postfix) {
+    if is_windows_main_or_service_ipc(postfix)
+        || crate::server::window_helper::is_ipc_postfix(postfix)
+    {
         return Ok(ConnectionTmpl::new(
             timeout(
                 ms_timeout,

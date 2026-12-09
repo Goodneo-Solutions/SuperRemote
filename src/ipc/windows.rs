@@ -96,7 +96,10 @@ pub(super) async fn connect(path: &str, postfix: &str) -> ResultType<ConnectionC
         }
     };
     // The UI can own the main pipe while an installed service is unavailable.
-    if let Err(error) = ensure_server(&client, config::is_service_ipc_postfix(postfix)) {
+    // SuperRemote: the window helper is only ever driven by the SYSTEM process that started it.
+    let require_system = config::is_service_ipc_postfix(postfix)
+        || crate::server::window_helper::is_ipc_postfix(postfix);
+    if let Err(error) = ensure_server(&client, require_system) {
         hbb_common::throttled_log!(
             AUTH_LOG_INTERVAL,
             warn,

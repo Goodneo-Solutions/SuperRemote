@@ -1031,8 +1031,11 @@ fn run(vs: VideoService) -> ResultType<()> {
                     try_broadcast_display_changed(&sp, display_idx, &c, true)?;
                 }
 
+                // SuperRemote: a window has no GDI capture to fall back to. Its error (the
+                // window closed, was resized, its helper is gone) ends this run, and the
+                // service starts again; looping here would ask the same capturer for ever.
                 #[cfg(windows)]
-                if !c.is_gdi() {
+                if !c.is_gdi() && !vs.source.is_window() {
                     if err.kind() == ConnectionReset {
                         if let Some(attempt) = recovery_attempt {
                             log::debug!(

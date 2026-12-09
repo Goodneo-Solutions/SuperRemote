@@ -698,6 +698,12 @@ pub fn core_main() -> Option<CoreMainAction> {
                 }
             }
             return None;
+        } else if args[0] == "--window-helper" {
+            // SuperRemote: the service's helper for single windows, run as the person at the
+            // machine: SYSTEM is given no window capture.
+            #[cfg(target_os = "windows")]
+            crate::server::window_helper::host::run(&args[1..]);
+            return None;
         } else if args[0] == "--drive-mount" || args[0] == "--drive-unmount" {
             // The service's helper, run as the person at the machine: a controller's offered
             // folder is mounted where that person sees it.
