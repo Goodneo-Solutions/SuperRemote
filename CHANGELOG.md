@@ -1,3 +1,10 @@
+# 0.2.5
+
+## Account
+
+- **RustDesk account on iPhone and iPad**: signing in to a RustDesk account opens the provider's page inside the app and closes it when the sign-in is done. Before, the app stopped waiting while the page was open in Safari, and the sign-in rarely finished.
+- **More time to sign in**: a sign-in at the provider may take up to ten minutes instead of three.
+
 # 0.2.2
 
 ## Android
