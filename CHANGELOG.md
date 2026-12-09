@@ -1,3 +1,10 @@
+# 0.2.6
+
+## Account
+
+- **Sign in to a RustDesk account**: RustDesk's public server lets only signed-in accounts connect to its devices, and the app had no place to sign in. Connect by ID shows the account and a sign-in button when the RustDesk network is chosen, and Settings has a RustDesk account entry. The sign-in uses Google, GitHub or Microsoft at RustDesk, and is used only for devices on RustDesk's network.
+- **Account name only to RustDesk devices**: the RustDesk account's name and picture are shown to devices on RustDesk's network only.
+
 # 0.2.5
 
 ## Account
