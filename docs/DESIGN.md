@@ -348,6 +348,39 @@ alone. It now checks what the application checks (§5.4):
 Tested against the application's own signer and pin (`web/core/tests/interop.rs`). Not run: against a deployed
 server, whose pin a page must be given first.
 
+### 3.6 Single-window sessions (SRM32, in work 2026-12-08)
+
+Product owner 2026-12-08, on OpenUU (MIT, https://github.com/onekb/OpenUU): single-window remote chosen from the
+list, with an app list. This takes back the withdrawal of the single-app session of 2026-12-06 (§3.1). The idea is
+OpenUU's; the code is ours and follows this fork's own structure.
+
+- **What it is.** A session that carries one window of the device: its own picture (never a cut-out of the screen,
+  so nothing lying over it is in the picture), shown by the controller in a window of its own at the remote
+  window's size. Input goes to that window only. macOS and Windows devices first; a device that cannot capture
+  single windows offers none.
+- **The windows of a machine** come from one small crate, `libs/sr_window` (list, capture one window, focus,
+  resize; ScreenCaptureKit on macOS 12.3+, Windows.Graphics.Capture on Windows 10 1903+). It depends on nothing
+  of SuperRemote, so each platform is checked on its own.
+- **On the device** a window is a third video source beside the monitor and the camera (`VideoSource::Window`):
+  the same encoder, quality control and frame pacing. A captured window takes a slot (service `window<slot>`,
+  slots from 1000 so they never meet a display's index); the slot is given back when its last viewer leaves. The
+  controller is told a display at 0,0 of the picture's pixel size; when the window is resized the capture restarts
+  at the new size and the controller is told as for a changed display.
+- **Input.** The controller sends pointer positions in the picture's pixels; the device turns them into desktop
+  positions from where the window is at that moment (so a moved window keeps working) and refuses positions
+  outside it. A press or a key first brings the window to the front, since a covered window takes no input.
+- **The session kind.** A login of its own kind beside the desktop, file transfer, camera and terminal
+  (`LoginRequest.window`, connection type `WINDOW`), with its own scope on the device as the camera session has:
+  a window session carries pointer, keys, clipboard, quality options and the window's own actions, and nothing of
+  the desktop session (no display switch, no privacy mode, no file transfer, no terminal). A grant can therefore
+  name it later ("one app of this machine and nothing else", §3.1 Rights) — not in this round.
+- **Choosing the window.** A desktop session's menu lists the device's windows (application, title); choosing one
+  opens it as a session of its own. A window session started without a window lists them first. Starting an
+  application that is not running, per-application sound, a Dock or task bar entry per remote application, and
+  fitting a window to a phone are not in this round.
+- **Order of work.** (1) `sr_window` on macOS and Windows; (2) the video source and the session kind on the
+  device; (3) the controller: the list, the session window, resize; (4) a run between two machines.
+
 ## 4. Access: without an account, or through a sign-in provider
 
 ### 4.1 Without signing in (SRM4)
