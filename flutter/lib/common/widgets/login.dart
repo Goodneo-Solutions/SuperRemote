@@ -153,6 +153,12 @@ class ConfigOP {
 
 class _OidcAuthController {
   final RxString curOP = ''.obs;
+  // Starts the core's OIDC sign-in for a provider. The upstream account's by default; the
+  // RustDesk account sign-in passes its own, which always talks to RustDesk's account server.
+  final Future<void> Function(String op) _auth;
+  _OidcAuthController({Future<void> Function(String op)? auth})
+      : _auth = auth ??
+            ((op) => bind.mainAccountAuth(op: op, rememberMe: true));
   Future<void> _pendingOperation = Future<void>.value();
   int _authAttempt = 0;
   bool _closed = false;
@@ -184,7 +190,7 @@ class _OidcAuthController {
           completer.complete(false);
           return;
         }
-        await bind.mainAccountAuth(op: op, rememberMe: true);
+        await _auth(op);
         completer.complete(_isCurrent(authAttempt, op));
       } catch (error, stackTrace) {
         completer.completeError(error, stackTrace);
@@ -194,7 +200,7 @@ class _OidcAuthController {
   }
 
   Future<bool> _startWeb(int authAttempt, String op) async {
-    await bind.mainAccountAuth(op: op, rememberMe: true);
+    await _auth(op);
     return _isCurrent(authAttempt, op);
   }
 
@@ -1013,6 +1019,120 @@ Future<bool?> _openLoginDialog() async {
   }
 
   return res;
+}
+
+Future<bool?>? _activeRustDeskAccountDialog;
+
+/// SuperRemote: the sign-in to a RustDesk account, used only for RustDesk's public network.
+/// Only the account's providers (RustDesk's own accounts sign in with Google, GitHub, Microsoft
+/// …), asked of RustDesk's account server, and the sign-in itself always against that server,
+/// whatever server the settings name. Answers true once the account is stored.
+Future<bool?> rustDeskAccountLoginDialog() {
+  final active = _activeRustDeskAccountDialog;
+  if (active != null) return active;
+  final dialog = _openRustDeskAccountLoginDialog()
+      .whenComplete(() => _activeRustDeskAccountDialog = null);
+  _activeRustDeskAccountDialog = dialog;
+  return dialog;
+}
+
+Future<bool?> _openRustDeskAccountLoginDialog() async {
+  final server = bind.mainRustdeskAccountServer();
+  final oidcAuth = _OidcAuthController(
+      auth: (op) => bind.mainRustdeskAccountAuth(op: op, rememberMe: true));
+  final curOP = oidcAuth.curOP;
+
+  final loginOptions = [].obs;
+  final loginOptionsError = Rxn<Object>();
+  final loginOptionsInProgress = false.obs;
+  fetchLoginOptions() async {
+    loginOptionsInProgress.value = true;
+    try {
+      loginOptions.value =
+          await UserModel.queryOidcLoginOptions(apiServer: server);
+      loginOptionsError.value = null;
+    } catch (e) {
+      debugPrint("RustDesk account login options failed: $e");
+      loginOptionsError.value = e;
+    } finally {
+      loginOptionsInProgress.value = false;
+    }
+  }
+
+  Future.delayed(Duration.zero, fetchLoginOptions);
+
+  return gFFI.dialogManager.show<bool>((setState, close, context) {
+    onDialogCancel() => close(false);
+
+    final providers = Obx(() {
+      final error = loginOptionsError.value;
+      final inProgress = loginOptionsInProgress.value;
+      if (inProgress && loginOptions.isEmpty) {
+        // NOT use Offstage to wrap LinearProgressIndicator
+        return const LinearProgressIndicator();
+      }
+      if (error != null) {
+        return Column(
+          children: [
+            if (error is! RequestException)
+              Text(
+                translate('network_error_tip'),
+                style: const TextStyle(fontSize: 12),
+                textAlign: TextAlign.center,
+              ),
+            TextButton(
+              onPressed: inProgress ? null : fetchLoginOptions,
+              child: Text(translate('Retry')),
+            ),
+            SelectableText(
+              error.toString(),
+              style: const TextStyle(fontSize: 11, color: SrColors.danger),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        );
+      }
+      return LoginWidgetOP(
+        ops: loginOptions
+            .map((e) => ConfigOP(op: e['name'], icon: e['icon']))
+            .toList(),
+        curOP: curOP,
+        startAuth: oidcAuth.start,
+        cancelAuth: oidcAuth.cancelCurrent,
+        canStartAuth: oidcAuth.canStart,
+        // The core has stored `access_token` and `user_info` already.
+        cbLogin: (Map<String, dynamic> authBody) => close(true),
+      );
+    });
+
+    final title = Row(
+      children: [
+        Expanded(
+            child: SrDialogTitle(Icons.account_circle_outlined,
+                translate('Sign in to a RustDesk account'))),
+        SrIconAction(Icons.close_rounded,
+            tooltip: translate('Close'), onTap: onDialogCancel, size: 32),
+      ],
+    ).marginOnly(top: MyTheme.dialogPadding, right: 14);
+
+    return CustomAlertDialog(
+      title: title,
+      titlePadding: EdgeInsets.fromLTRB(MyTheme.dialogPadding, 0, 0, 0),
+      contentBoxConstraints: BoxConstraints(minWidth: 400),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          const SizedBox(height: 8.0),
+          Text(translate('rustdesk_account_sign_in_tip'),
+              style: TextStyle(fontSize: 13, color: srMuted(context))),
+          const SizedBox(height: 14.0),
+          providers,
+        ],
+      ),
+      onCancel: onDialogCancel,
+    );
+  }).whenComplete(oidcAuth.close);
 }
 
 Future<bool?> verificationCodeDialog(

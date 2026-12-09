@@ -297,6 +297,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("registered_machine_tip", "This machine is registered with Superroute. Its owner's account decides who reaches it."),
         ("pairing_code_tip", "Enter this code in Superroute, or in a SuperRemote that is signed in, to register this machine with the account."),
         ("rustdesk_network_tip", "Looks for the device on RustDesk's public server. A session with a RustDesk device is not post-quantum."),
+        ("rustdesk_account_tip", "Used only to connect to devices on RustDesk's public network. RustDesk's public server accepts a controller only from a signed-in RustDesk account."),
+        ("rustdesk_account_sign_in_tip", "Choose how your RustDesk account signs in. The provider's sign-in page opens next."),
         ("connect_by_id_tip", "For machines without an account and for RustDesk devices."),
         ("sqrtc_p2p_tip", "Connects directly when possible; otherwise falls back to the encrypted relay."),
         ("ice_servers_tip", "Comma-separated STUN / TURN servers. Empty uses the built-in servers. A TURN server needs a user and password (turn://user:pass@host:port)."),

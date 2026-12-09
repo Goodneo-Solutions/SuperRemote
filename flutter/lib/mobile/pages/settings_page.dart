@@ -22,6 +22,7 @@ import '../widgets/deploy_dialog.dart';
 import '../../models/shortcut_model.dart';
 import '../widgets/dialog.dart';
 import '../widgets/sr_mobile.dart';
+import '../../common/rustdesk_account.dart';
 import '../../common/sr_style.dart';
 import 'home_page.dart';
 import 'mobile_keyboard_shortcuts_page.dart';
@@ -807,6 +808,29 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                     logOutConfirmDialog();
                   }
                 },
+              ),
+            ],
+          ),
+        // SuperRemote: the RustDesk account, used only for RustDesk's public network (the same
+        // line as on the Connect by ID page; the rest of the upstream account stays off).
+        if (!incomingOnly && RustDeskAccount.supported)
+          SrSettingsSection(
+            title: Text(translate('RustDesk account')),
+            tiles: [
+              CustomSettingsTile(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(translate('rustdesk_account_tip'),
+                          style: TextStyle(
+                              fontSize: 13, color: srMuted(context))),
+                      const SizedBox(height: 10),
+                      const RustDeskAccountLine(),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),

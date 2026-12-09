@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/about_info.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/rustdesk_account.dart';
 import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
@@ -497,10 +498,23 @@ class _GeneralState extends State<_General> {
         if (!isWeb) audio(context),
         if (!isWeb) record(context),
         if (!isWeb) WaylandCard(),
+        if (!bind.isIncomingOnly() && RustDeskAccount.supported)
+          rustDeskAccount(),
         other(),
         if (!bind.isIncomingOnly()) keyboardShortcuts(),
       ],
     ).marginOnly(bottom: _kListViewBottomMargin);
+  }
+
+  /// SuperRemote: the RustDesk account, used only for RustDesk's public network (the same
+  /// line as on the Connect by ID page; the rest of the upstream account stays off).
+  Widget rustDeskAccount() {
+    return _Card(title: 'RustDesk account', children: [
+      Text(translate('rustdesk_account_tip'),
+              style: TextStyle(fontSize: 13, color: srMuted(context)))
+          .marginOnly(left: 10, bottom: 8),
+      const RustDeskAccountLine().marginOnly(left: 10, bottom: 4),
+    ]);
   }
 
   Widget keyboardShortcuts() {

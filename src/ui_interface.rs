@@ -1342,6 +1342,19 @@ pub fn account_auth(op: String, id: String, uuid: String, remember_me: bool) {
     account::OidcSession::account_auth(get_api_server(), op, id, uuid, remember_me);
 }
 
+/// The RustDesk account sign-in (RustDesk's public network only): the same OIDC flow, always
+/// against RustDesk's account server, never the API server the settings derive.
+#[cfg(feature = "flutter")]
+pub fn rustdesk_account_auth(op: String, id: String, uuid: String, remember_me: bool) {
+    account::OidcSession::account_auth(
+        crate::common::rustdesk_account_server(),
+        op,
+        id,
+        uuid,
+        remember_me,
+    );
+}
+
 #[cfg(feature = "flutter")]
 pub fn account_auth_cancel() {
     account::OidcSession::auth_cancel();

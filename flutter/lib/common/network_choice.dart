@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../common.dart';
+import 'rustdesk_account.dart';
 import 'sr_style.dart';
 import '../models/platform_model.dart';
 
@@ -67,6 +68,13 @@ class NetworkChoice extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 8),
                 child: SrNotice(translate('rustdesk_network_tip'),
                     icon: Icons.lock_open_rounded),
+              ),
+            // RustDesk's public server takes only a signed-in RustDesk account.
+            if (ConnectNetwork.value.value == kNetworkRustDesk &&
+                RustDeskAccount.supported)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: RustDeskAccountLine(),
               ),
           ],
         ));

@@ -1220,6 +1220,18 @@ pub fn get_api_server(api: String, custom: String) -> String {
     res
 }
 
+/// RustDesk's account server. SuperRemote signs in to a RustDesk account only for RustDesk's
+/// public network (`<id>@rustdesk`), and that account always lives here: the sign-in, its login
+/// options, the account's details and the sign-out talk to it whatever server the settings name.
+pub const RUSTDESK_ACCOUNT_SERVER: &str = "https://admin.rustdesk.com";
+
+/// The server of the RustDesk account sign-in. Never derived from `api-server` or a custom
+/// rendezvous server: those may be SuperRemote's own server, which keeps no RustDesk accounts.
+#[inline]
+pub fn rustdesk_account_server() -> String {
+    RUSTDESK_ACCOUNT_SERVER.to_owned()
+}
+
 fn get_api_server_(api: String, custom: String) -> String {
     #[cfg(windows)]
     if let Ok(lic) = crate::platform::windows::get_license_from_exe_name() {
@@ -1244,7 +1256,7 @@ fn get_api_server_(api: String, custom: String) -> String {
             return format!("http://{}", s);
         }
     }
-    "https://admin.rustdesk.com".to_owned()
+    RUSTDESK_ACCOUNT_SERVER.to_owned()
 }
 
 #[inline]
@@ -3397,6 +3409,27 @@ mod tests {
             get_api_server_("".to_owned(), "2001:db8::1".to_owned()),
             "http://[2001:db8::1]:21114"
         );
+    }
+
+    #[test]
+    fn the_rustdesk_account_server_is_rustdesk_s_whatever_the_settings_name() {
+        assert_eq!(rustdesk_account_server(), "https://admin.rustdesk.com");
+        // What other features use still follows the settings: an API server or a custom
+        // rendezvous server named there is taken, RustDesk's only when nothing is named.
+        assert_eq!(
+            get_api_server_("https://sr.example.com".to_owned(), "".to_owned()),
+            "https://sr.example.com"
+        );
+        assert_eq!(
+            get_api_server_("".to_owned(), "sr.example.com".to_owned()),
+            format!("http://sr.example.com:{}", config::RENDEZVOUS_PORT - 2)
+        );
+        assert!(is_public(&rustdesk_account_server()));
+        // Requests to it never go through the TCP proxy of a configured own server.
+        assert!(!should_use_tcp_proxy_for_api_url(
+            &format!("{}/api/login-options", rustdesk_account_server()),
+            "https://sr.example.com"
+        ));
     }
 
     #[test]

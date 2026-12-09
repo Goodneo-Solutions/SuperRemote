@@ -1675,6 +1675,17 @@ class RustdeskImpl {
         ]));
   }
 
+  // SuperRemote: the RustDesk account sign-in is not offered in the browser
+  // (RustDeskAccount.supported); the browser core has no call that names its server.
+  Future<void> mainRustdeskAccountAuth(
+      {required String op, required bool rememberMe, dynamic hint}) {
+    throw UnimplementedError("mainRustdeskAccountAuth");
+  }
+
+  String mainRustdeskAccountServer({dynamic hint}) {
+    return 'https://admin.rustdesk.com';
+  }
+
   Future<void> mainAccountAuthCancel({dynamic hint}) {
     return Future(
         () => js.context.callMethod('setByName', ['account_auth_cancel']));

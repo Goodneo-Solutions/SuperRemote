@@ -3853,6 +3853,15 @@ impl LoginConfigHandler {
         serde_json::to_string::<HashMap<String, String>>(&x).unwrap_or_default()
     }
 
+    /// The session looks for its device on RustDesk's public network: `<id>@rustdesk`, or the
+    /// settings name RustDesk's server. The only sessions that carry the RustDesk account.
+    pub(crate) fn on_rustdesk_network(&self) -> bool {
+        match self.other_server.as_ref() {
+            Some((_, server, _)) => server == RUSTDESK_SERVER,
+            None => crate::common::is_rustdesk_server(&Config::get_rendezvous_server()),
+        }
+    }
+
     /// Create a [`Message`] for login.
     pub(crate) fn create_login_msg(
         &self,
@@ -3867,24 +3876,34 @@ impl LoginConfigHandler {
         } else {
             (my_id, self.id.clone())
         };
+        // SuperRemote: the stored account is a RustDesk account, for RustDesk's network alone.
+        // Its name and picture go only to a device reached there; any other device sees this
+        // computer's user name, as before there was an account.
+        let account_info = if self.on_rustdesk_network() {
+            LocalConfig::get_option("user_info")
+        } else {
+            String::new()
+        };
         let mut avatar = get_builtin_option(keys::OPTION_AVATAR);
         if avatar.is_empty() {
-            avatar = serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option(
-                "user_info",
-            ))
-            .ok()
-            .and_then(|x| {
-                x.get("avatar")
-                    .and_then(|x| x.as_str())
-                    .map(|x| x.trim().to_owned())
-            })
-            .unwrap_or_default();
+            avatar = serde_json::from_str::<serde_json::Value>(&account_info)
+                .ok()
+                .and_then(|x| {
+                    x.get("avatar")
+                        .and_then(|x| x.as_str())
+                        .map(|x| x.trim().to_owned())
+                })
+                .unwrap_or_default();
+            // A picture the account server names by its path is on RustDesk's account server.
+            if avatar.starts_with('/') {
+                avatar = format!("{}{}", crate::common::RUSTDESK_ACCOUNT_SERVER, avatar);
+            }
         }
         avatar = resolve_avatar_url(avatar);
         let mut display_name = get_builtin_option(keys::OPTION_DISPLAY_NAME);
         if display_name.is_empty() {
             display_name =
-                serde_json::from_str::<serde_json::Value>(&LocalConfig::get_option("user_info"))
+                serde_json::from_str::<serde_json::Value>(&account_info)
                     .map(|x| {
                         x.get("display_name")
                             .and_then(|x| x.as_str())
@@ -6729,6 +6748,17 @@ mod network_choice_tests {
         let mut lc = LoginConfigHandler::default();
         lc.initialize("123456789".to_owned(), ConnType::DEFAULT_CONN, None, false, None, None, None, "");
         assert!(lc.other_server.is_none());
+    }
+
+    #[test]
+    fn the_rustdesk_account_goes_with_a_session_on_rustdesk_s_network_alone() {
+        let mut lc = LoginConfigHandler::default();
+        lc.initialize("123456789@rustdesk".to_owned(), ConnType::DEFAULT_CONN, None, false, None, None, None, "");
+        assert!(lc.on_rustdesk_network());
+        // An ID on another server named in it is not RustDesk's network.
+        let mut lc = LoginConfigHandler::default();
+        lc.other_server = Some(("123456789".to_owned(), "sr.example.com".to_owned(), "".to_owned()));
+        assert!(!lc.on_rustdesk_network());
     }
 
     #[test]

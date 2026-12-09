@@ -2545,6 +2545,19 @@ pub fn main_account_auth(op: String, remember_me: bool) {
     account_auth(op, id, uuid, remember_me);
 }
 
+/// SuperRemote: the RustDesk account sign-in, used only for RustDesk's public network. Always
+/// against RustDesk's account server (`main_rustdesk_account_server`); the result and the
+/// cancel are `main_account_auth_result` / `main_account_auth_cancel`.
+pub fn main_rustdesk_account_auth(op: String, remember_me: bool) {
+    let id = get_id();
+    let uuid = get_uuid();
+    rustdesk_account_auth(op, id, uuid, remember_me);
+}
+
+pub fn main_rustdesk_account_server() -> SyncReturn<String> {
+    SyncReturn(crate::common::rustdesk_account_server())
+}
+
 pub fn main_account_auth_cancel() {
     account_auth_cancel()
 }

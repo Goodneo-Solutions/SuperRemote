@@ -237,8 +237,10 @@ class UserModel {
   /// Throws on network failures, non-success responses, and invalid response
   /// data. Returns an empty list when no API server is configured or a
   /// successful response contains no third-party login options.
-  static Future<List<dynamic>> queryOidcLoginOptions() async {
-    final url = await bind.mainGetApiServer();
+  /// [apiServer]: the server to ask instead of the one the settings derive (the RustDesk
+  /// account sign-in always asks RustDesk's account server).
+  static Future<List<dynamic>> queryOidcLoginOptions({String? apiServer}) async {
+    final url = apiServer ?? await bind.mainGetApiServer();
     if (url.trim().isEmpty) return [];
     final resp = await http.get(Uri.parse('$url/api/login-options'));
     const successStatusCodeStart = 200;
