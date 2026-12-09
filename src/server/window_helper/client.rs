@@ -15,7 +15,7 @@
 //!   once it has, the pipe takes nobody else.
 
 use super::{
-    frame::{self, Read, Region},
+    frame::{Read, Region},
     protocol::{Message, Request, Response},
 };
 use crate::{

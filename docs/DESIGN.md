@@ -530,6 +530,31 @@ OpenUU's; the code is ours and follows this fork's own structure.
   at the first one the device refuses.
 - **Order of work.** (1) `sr_window` on macOS and Windows; (2) the video source and the session kind on the
   device; (3) the controller: the list, the session window, resize; (4) a run between two machines.
+- **Installed on Windows: a helper as the person at the machine** (branch `window-helper`). Installed as a
+  service, the device's process is SYSTEM in the person's session, and the system gives SYSTEM no window
+  capture. `window_service` then chooses its backend once: `sr_window` in its own process where that captures,
+  else (Windows, running as SYSTEM) a helper — this executable started in the session as the signed-in person
+  with `--window-helper <pipe> <token>` (`src/server/window_helper/`). Nothing above `window_service` knows
+  which one works; macOS and Linux are unchanged.
+  - *Commands* (supported, list, one window's place, focus, resize, start and stop a capture) go over a named
+    pipe the SYSTEM process makes for that one start: a name with its process id and a random number, owned by
+    SYSTEM, only SYSTEM may make instances, others may only read and write. The helper refuses a pipe that is
+    not SYSTEM's; the SYSTEM process takes only a process of its own session running the same executable that
+    gives the one-time token of that start, and after it nobody else.
+  - *Frames* come back in shared memory, one region for each capture, made by the helper for the window's size
+    and opened by the SYSTEM process: a header (sequence number, width, height, stride, state: capturing / gone
+    / resized / failed) and the BGRA rows. The sequence is odd while a frame is written; the reader copies the
+    rows and keeps them only if the sequence was even and unchanged, and believes no size beyond the region's
+    length. A window that takes another size ends its capture; the video service starts the next one, with a
+    region of the new size.
+  - *Life.* One helper for a device process, started at the first need, used again; it leaves when the pipe
+    closes (the device's process ended, or ended it) or after two minutes without a capture or a request. A
+    helper that died or did not answer in time fails the waiting calls and the running captures, the video
+    service starts those again, and the next call starts a new helper (not more often than every 5 s after a
+    failed start). With nobody signed in there is no helper and no window session. The helper belongs to the
+    person it was started for: when the session's account changes it is ended and another is started.
+  - *Input* is injected by the SYSTEM process as before; only the window's place comes from the helper, at most
+    ten times a second for a window (a window that is gone is remembered as gone for the same 100 ms).
 
 ## 4. Access: without an account, or through a sign-in provider
 
