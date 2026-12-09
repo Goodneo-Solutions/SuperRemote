@@ -99,6 +99,9 @@ fn main() {
     build_windows();
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
     if target_os == "macos" {
+        // SuperRemote: single windows are captured with ScreenCaptureKit (macOS 12.3). Linked
+        // weakly, so the app still starts on a system without it and offers no windows there.
+        println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
         #[cfg(target_os = "macos")]
         build_mac();
         println!("cargo:rustc-link-lib=framework=ApplicationServices");

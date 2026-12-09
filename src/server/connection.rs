@@ -2335,6 +2335,11 @@ impl Connection {
                     // window's: a window session is not sent them.
                     noperms.push(NAME_POS);
                     noperms.push(NAME_WINDOW_FOCUS);
+                    // The machine's sound is the desktop session's: a window session beside
+                    // it would play it a second time. Sound of one application is not built.
+                    if !noperms.contains(&super::audio_service::NAME) {
+                        noperms.push(super::audio_service::NAME);
+                    }
                     s.add_window_connection(self.inner.clone(), &noperms, slot);
                 } else {
                     s.try_add_monitor_service(self.display_idx);
