@@ -450,6 +450,42 @@ mod superremote_about_tests {
         assert_eq!(super::translate_locale("Based on RustDesk".to_owned(), "zh-cn"), "基于 RustDesk 开发");
     }
 
+    // SuperRemote covers at least Superroute's 14 languages: every text the
+    // Chinese file has (the upstream texts plus SuperRemote's own) is in each
+    // of them, so none of them falls back to English.
+    #[test]
+    fn superroutes_fourteen_languages_have_every_text() {
+        use std::ops::Deref;
+        let all = [
+            ("en", super::en::T.deref()),
+            ("tw", super::tw::T.deref()),
+            ("de", super::de::T.deref()),
+            ("es", super::es::T.deref()),
+            ("fr", super::fr::T.deref()),
+            ("it", super::it::T.deref()),
+            ("nl", super::nl::T.deref()),
+            ("pt_PT", super::pt_PT::T.deref()),
+            ("pt_BR", super::pt_BR::T.deref()),
+            ("sr", super::sr::T.deref()),
+            ("hu", super::hu::T.deref()),
+            ("pl", super::pl::T.deref()),
+            ("sk", super::sk::T.deref()),
+            ("cs", super::cs::T.deref()),
+        ];
+        for (code, map) in all {
+            for key in super::cn::T.keys() {
+                // English keys are their own text; only English-only tips need an entry.
+                let is_id = !key.contains(' ')
+                    && !key.chars().any(|c| c.is_ascii_uppercase())
+                    && key.contains(|c| c == '_' || c == '-');
+                if code == "en" && !is_id {
+                    continue;
+                }
+                assert!(map.contains_key(key), "{code} has no text for {key:?}");
+            }
+        }
+    }
+
     #[test]
     fn the_rustdesk_account_keeps_rustdesks_name() {
         assert_eq!(
