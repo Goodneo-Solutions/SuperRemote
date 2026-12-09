@@ -297,6 +297,10 @@ function modifiersOf(event) {
  * A view in a window of its own: popOut(options) moves a view's picture and input to a browser
  * window of its own, pictureInPicture(options) to a window that stays on top of the others
  * (Document Picture-in-Picture), popIn() brings it back; the session goes on through each move.
+ * One window of the device by itself (DESIGN.md 3.6): listWindows() asks a desktop session for
+ * the device's windows ('connected' says window_sessions when the device has them); a session made
+ * with options.windowId (a window's id, as text) shows that window alone, and windowAction({ width,
+ * height, focus }) resizes it or brings it to the front.
  * DesktopSession.canPopOut and DesktopSession.canPictureInPicture say what this browser has;
  * onView({ place, canvas, home, window, display, reason }) tells the page where a view went.
  * See popOut below.
@@ -370,9 +374,51 @@ export class DesktopSession extends Session {
     // The page may name fewer than the browser decodes.
     const decoding = (await DesktopSession.decoding()) & (o.decoding === undefined ? 15 : o.decoding);
     if (!decoding) throw new Error('This browser cannot show a remote desktop.');
-    if (o.network === 'rustdesk') return this._rustdesk(true, decoding);
-    if (o.byPassword) return this._byPassword(true, decoding);
-    return WebController.desktop(o.serverKey, String(o.deviceId), o.grant || '', o.name || '', decoding);
+    let core;
+    if (o.network === 'rustdesk') core = this._rustdesk(true, decoding);
+    else if (o.byPassword) core = this._byPassword(true, decoding);
+    else core = WebController.desktop(o.serverKey, String(o.deviceId), o.grant || '', o.name || '', decoding);
+    // A session of one window of the device: the device refuses one it cannot show.
+    if (o.windowId !== undefined && o.windowId !== null && String(o.windowId) !== '') {
+      core.setWindow(String(o.windowId));
+    }
+    return core;
+  }
+
+  /** Whether this session shows one window of the device by itself. */
+  get isWindowSession() {
+    const id = this.o.windowId;
+    return id !== undefined && id !== null && String(id) !== '' && String(id) !== '0';
+  }
+
+  /**
+   * The device's windows: resolves with { supported, windows: [{ id, app, title, width,
+   * height, minimized, focused }] } (a window's id is text). A device that cannot list them, or
+   * a view-only session, sends no answer: after `timeout` ms (5000 by default) it rejects.
+   */
+  listWindows(options) {
+    const timeout = (options && options.timeout) || 5000;
+    if (!this.live) return Promise.reject(new Error('The session is not connected.'));
+    return new Promise((resolve, reject) => {
+      const waiting = { resolve, reject };
+      waiting.timer = setTimeout(() => {
+        this.windowWaiters = (this.windowWaiters || []).filter((w) => w !== waiting);
+        reject(new Error('The device did not list its windows.'));
+      }, timeout);
+      this.windowWaiters = (this.windowWaiters || []).concat([waiting]);
+      this._run(this.core.requestWindows());
+    });
+  }
+
+  /**
+   * A session of one window asks its window for a picture size in pixels ({ width, height };
+   * none keeps it as it is) and, with focus, to come to the front.
+   */
+  windowAction(options) {
+    if (!this.live || this.o.viewOnly || !this.isWindowSession) return;
+    const o = options || {};
+    const size = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+    this._run(this.core.windowAction(size(o.width), size(o.height), o.focus === true));
   }
 
   _action(kind, payload) {
@@ -432,6 +478,13 @@ export class DesktopSession extends Session {
         break;
       }
       case 15: this.o.onNotice && this.o.onNotice(JSON.parse(text(payload))); break;
+      case 17: {
+        const listed = JSON.parse(text(payload));
+        const waiters = this.windowWaiters || [];
+        this.windowWaiters = [];
+        for (const w of waiters) { clearTimeout(w.timer); w.resolve(listed); }
+        break;
+      }
     }
   }
 

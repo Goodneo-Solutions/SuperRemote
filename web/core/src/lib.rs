@@ -29,7 +29,7 @@ use protos::message::{
     terminal_response, video_frame, CaptureDisplays, Clipboard, ClipboardFormat, CloseTerminal,
     ControlKey, DisplayInfo, EncodedVideoFrames, KeyEvent, LoginRequest, Message, Misc, MouseEvent,
     OpenTerminal, OptionMessage, PublicKey, ResizeTerminal, SupportedDecoding, SwitchDisplay,
-    Terminal, TerminalAction, TerminalData,
+    Terminal, TerminalAction, TerminalData, WindowAction, WindowList,
 };
 use protos::rendezvous::{
     punch_hole_response, rendezvous_message, ConnType, IdPk, KeyExchange, KxParams, NatType,
@@ -57,6 +57,14 @@ pub enum Action {
         /// the device the key that server holds for it. Without it the ends are known by their
         /// Ed25519 keys alone.
         pq_authenticated: bool,
+        /// The device can show single windows (DESIGN.md 3.6): [`Controller::request_windows`]
+        /// lists them, and a desktop controller made with a window opens one.
+        window_sessions: bool,
+    },
+    /// The device's windows, after [`Controller::request_windows`].
+    Windows {
+        supported: bool,
+        windows: Vec<WindowInfo>,
     },
     /// A terminal opened (or did not).
     TerminalOpened {
@@ -121,6 +129,19 @@ pub struct Display {
     pub height: i32,
     pub name: String,
     pub cursor_embedded: bool,
+}
+
+/// One window of the device, as its list names it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WindowInfo {
+    pub id: u64,
+    pub app: String,
+    pub title: String,
+    /// The size of the window's picture, in pixels.
+    pub width: i32,
+    pub height: i32,
+    pub minimized: bool,
+    pub focused: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,6 +252,9 @@ pub struct Config {
     /// A session by the device's password (RustDesk's network, or SuperRemote's without a
     /// grant): the password. Empty asks the person at the device.
     pub password: String,
+    /// For a desktop: the device's window the session shows by itself (DESIGN.md 3.6), or 0 for
+    /// the whole desktop.
+    pub window_id: u64,
 }
 
 pub struct Controller {
@@ -751,6 +775,8 @@ impl Controller {
                 // The device sends the next picture when this one was taken: a slow
                 // page or line is not flooded.
                 lr.video_ack_required = true;
+                // A session of one window: a device that cannot show it refuses the login.
+                lr.window_id = self.config.window_id;
             }
         }
         let mut msg = Message::new();
@@ -817,6 +843,11 @@ impl Controller {
                     platform: pi.platform.clone(),
                     post_quantum: self.post_quantum,
                     pq_authenticated: self.post_quantum && self.server_proved && self.device_proved,
+                    // The device writes its additions as compact JSON (serde_json).
+                    window_sessions: pi
+                        .platform_additions
+                        .replace(' ', "")
+                        .contains("\"sr_window_sessions\":true"),
                 }];
                 if self.config.kind == Kind::Desktop {
                     self.displays = pi.displays.iter().map(display).collect();
@@ -875,6 +906,23 @@ impl Controller {
                     rgba,
                 }]
             }
+            message::Union::WindowList(l) if !l.request => vec![Action::Windows {
+                supported: l.supported,
+                windows: l
+                    .windows
+                    .into_iter()
+                    .filter(|w| w.id != 0)
+                    .map(|w| WindowInfo {
+                        id: w.id,
+                        app: w.app,
+                        title: w.title,
+                        width: w.width,
+                        height: w.height,
+                        minimized: w.minimized,
+                        focused: w.focused,
+                    })
+                    .collect(),
+            }],
             message::Union::CursorId(id) => vec![Action::CursorId(id)],
             message::Union::Clipboard(cb) => clipboard_text(&cb).into_iter().collect(),
             message::Union::MultiClipboards(all) => all
@@ -978,6 +1026,42 @@ impl Controller {
         let mut msg = Message::new();
         msg.set_misc(Misc {
             union: Some(union),
+            ..Default::default()
+        });
+        self.desktop(msg)
+    }
+
+    /// Sets the device's window a desktop session shows by itself (0: the whole desktop).
+    /// Before the session starts; afterwards it changes nothing.
+    pub fn set_window(&mut self, window_id: u64) {
+        let started = matches!(self.stage, Stage::LoggingIn | Stage::Session | Stage::Over);
+        if self.config.kind == Kind::Desktop && !started {
+            self.config.window_id = window_id;
+        }
+    }
+
+    /// Asks the device for its windows: the answer is [`Action::Windows`]. A device that cannot
+    /// list them, or a session without the keyboard and mouse, sends none.
+    pub fn request_windows(&mut self) -> Vec<Action> {
+        let mut msg = Message::new();
+        msg.set_window_list(WindowList {
+            request: true,
+            ..Default::default()
+        });
+        self.desktop(msg)
+    }
+
+    /// A session of one window asks its window to take a picture size in pixels (0, 0: as it
+    /// is) and, with `focus`, to come to the front. Other sessions send nothing.
+    pub fn window_action(&mut self, width: i32, height: i32, focus: bool) -> Vec<Action> {
+        if self.config.window_id == 0 {
+            return Vec::new();
+        }
+        let mut msg = Message::new();
+        msg.set_window_action(WindowAction {
+            width: width.max(0),
+            height: height.max(0),
+            focus,
             ..Default::default()
         });
         self.desktop(msg)

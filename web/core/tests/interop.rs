@@ -11,7 +11,7 @@ use hbb_common::{
 use protobuf::Message as _;
 use superremote_web_core::{
     protos::{message as web_msg, rendezvous as web},
-    Action, Codec, Config, Controller, Decoding, Display, Kind, Network,
+    Action, Codec, Config, Controller, Decoding, Display, Kind, Network, WindowInfo,
 };
 
 fn b64(bytes: &[u8]) -> String {
@@ -67,6 +67,17 @@ fn up_to_the_login_with(
     shown: &str,
     password: &str,
 ) -> (Controller, Encrypt, web_msg::LoginRequest) {
+    up_to_the_login_of_window(kind, decoding, shown, password, 0)
+}
+
+/// As [`up_to_the_login_with`], for a session of the device's window `window` (0: the desktop).
+fn up_to_the_login_of_window(
+    kind: Kind,
+    decoding: Decoding,
+    shown: &str,
+    password: &str,
+    window: u64,
+) -> (Controller, Encrypt, web_msg::LoginRequest) {
     let (server_pk, server_sk) = sign::gen_keypair();
     let (device_pk, device_sk) = sign::gen_keypair();
     let id = "123456789".to_owned();
@@ -81,6 +92,7 @@ fn up_to_the_login_with(
         ..Default::default()
     })
     .unwrap();
+    controller.set_window(window);
 
     // The rendezvous server: exchange, then the request for the device under its keys.
     let (mut keys, actions) = server_exchange(&server_sk, |f| controller.rendezvous_in(f));
@@ -241,7 +253,8 @@ fn a_whole_session_against_the_application_s_code() {
             username: "user".into(),
             platform: "Linux".into(),
             post_quantum: true,
-            pq_authenticated: false
+            pq_authenticated: false,
+            window_sessions: false
         }
     );
 
@@ -1137,4 +1150,102 @@ fn a_pin_is_taken_before_the_session_and_never_for_rustdesk() {
     assert!(controller.pin_server(&b64(&[1u8; 32])).is_err(), "the session has started");
     let mut rustdesk = Controller::new(Config { network: Network::RustDesk, ..config() }).unwrap();
     assert!(rustdesk.pin_server(&b64(&[1u8; 32])).is_err());
+}
+
+#[test]
+fn a_session_of_one_window_against_the_application_s_code() {
+    let decoding = Decoding {
+        vp9: true,
+        ..Default::default()
+    };
+    // The whole desktop: no window in the login, and no window action is sent.
+    let (mut controller, mut device, lr) =
+        up_to_the_login_of_window(Kind::Desktop, decoding, "srg1.test", "", 0);
+    assert_eq!(lr.window_id, 0);
+    let actions = admit(
+        &mut controller,
+        &mut device,
+        web_msg::PeerInfo {
+            platform: "Windows".into(),
+            platform_additions: r#"{"is_installed":true,"sr_window_sessions":true}"#.into(),
+            ..Default::default()
+        },
+    );
+    assert!(matches!(
+        actions[0],
+        Action::Connected {
+            window_sessions: true,
+            ..
+        }
+    ));
+    assert!(controller.window_action(800, 600, true).is_empty());
+
+    // The list: asked for as the application asks, and the device's answer as it gives it.
+    let asked = sent(&mut device, &controller.request_windows());
+    assert!(asked.window_list().request);
+    let mut answer = web_msg::Message::new();
+    answer.set_window_list(web_msg::WindowList {
+        supported: true,
+        windows: vec![
+            web_msg::WindowEntry {
+                id: u64::MAX - 1,
+                app: "Notepad".into(),
+                title: "notes.txt".into(),
+                width: 1200,
+                height: 800,
+                focused: true,
+                ..Default::default()
+            },
+            // A window without an id is no window.
+            web_msg::WindowEntry::default(),
+        ],
+        ..Default::default()
+    });
+    let got = controller.relay_in(&device.enc(&answer.write_to_bytes().unwrap()));
+    assert_eq!(
+        got,
+        vec![Action::Windows {
+            supported: true,
+            windows: vec![WindowInfo {
+                id: u64::MAX - 1,
+                app: "Notepad".into(),
+                title: "notes.txt".into(),
+                width: 1200,
+                height: 800,
+                minimized: false,
+                focused: true,
+            }],
+        }]
+    );
+
+    // A session of that window: its login names it, and its actions reach the device.
+    let (mut controller, mut device, lr) =
+        up_to_the_login_of_window(Kind::Desktop, decoding, "srg1.test", "", u64::MAX - 1);
+    assert_eq!(lr.window_id, u64::MAX - 1);
+    // Nothing is sent before the device admits the controller.
+    assert!(controller.window_action(800, 600, true).is_empty());
+    let actions = admit(&mut controller, &mut device, web_msg::PeerInfo::default());
+    assert!(matches!(
+        actions[0],
+        Action::Connected {
+            window_sessions: false,
+            ..
+        }
+    ));
+    let action = sent(&mut device, &controller.window_action(800, 600, true));
+    let a = action.window_action();
+    assert_eq!((a.width, a.height, a.focus), (800, 600, true));
+    // Set once the session is up, a window changes nothing.
+    controller.set_window(7);
+    let action = sent(&mut device, &controller.window_action(-5, 0, false));
+    let a = action.window_action();
+    assert_eq!((a.width, a.height, a.focus), (0, 0, false));
+}
+
+#[test]
+fn a_terminal_has_no_window() {
+    let (mut controller, _device, lr) =
+        up_to_the_login_of_window(Kind::Terminal, Decoding::default(), "srg1.test", "", 9);
+    assert_eq!(lr.window_id, 0);
+    assert!(controller.request_windows().is_empty());
 }

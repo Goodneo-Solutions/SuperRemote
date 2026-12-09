@@ -3,7 +3,7 @@
 // by the test with a person's click standing behind it.
 
 import { DesktopSession } from '/superremote.js';
-import { made, FakeSocket, DISPLAY } from '/pkg/superremote_web_core.js';
+import { made, FakeSocket, DISPLAY, WINDOW } from '/pkg/superremote_web_core.js';
 
 const RED = [220, 30, 30], GREEN = [30, 200, 60], BLUE = [40, 60, 220], GREY = [128, 128, 128];
 
@@ -289,6 +289,28 @@ window.steps = [
     check(c.session.placeOf(other) === 'page', 'the new view is on the page');
     await until(() => told.window.closed, 'the window closed');
     c.session.close();
+  },
+
+  async function listsTheDevicesWindowsAndOpensOne() {
+    const d = await begin();
+    check(d.session.isWindowSession === false, 'a desktop session');
+    const listed = await d.session.listWindows();
+    check(listed.supported === true && listed.windows.length === 1, 'the list');
+    check(listed.windows[0].id === WINDOW.id, 'the id stays text, whole');
+    d.session.windowAction({ width: 640, height: 480, focus: true });
+    check(called(d, 'windowAction').length === 0, 'a desktop session sends no window action');
+    d.session.close();
+    let refused = false;
+    await d.session.listWindows().catch(() => { refused = true; });
+    check(refused, 'a closed session lists nothing');
+
+    const w = await begin({ windowId: WINDOW.id });
+    check(w.core.window === WINDOW.id, 'the core is told the window before the session');
+    check(w.session.isWindowSession === true, 'a window session');
+    w.session.windowAction({ width: 640.4, height: -3, focus: true });
+    const sent = called(w, 'windowAction');
+    check(sent.length === 1 && sent[0][1] === 640 && sent[0][2] === 0 && sent[0][3] === true, `the action, got ${JSON.stringify(sent)}`);
+    w.session.close();
   },
 ];
 

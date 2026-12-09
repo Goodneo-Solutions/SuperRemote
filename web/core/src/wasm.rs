@@ -9,7 +9,8 @@
 //! key u8, display u8, pts i64 LE, then the encoded bytes) · 12 the pointer's picture (id u64 LE,
 //! hot x, hot y, width, height as i32 LE, then RGBA) · 13 the pointer's picture by id (u64 LE) ·
 //! 14 text copied on the device · 15 a notice of the device (JSON) · 16 the device wants its
-//! password (text: the device's reason).
+//! password (text: the device's reason) · 17 the device's windows (JSON; a window's id is a
+//! string, as a u64 does not fit a JavaScript number).
 
 use crate::{Action, Config, Controller, Decoding, Kind, Network};
 use wasm_bindgen::prelude::*;
@@ -46,18 +47,46 @@ fn pack(actions: Vec<Action>) -> Vec<u8> {
                 platform,
                 post_quantum,
                 pq_authenticated,
+                window_sessions,
             } => (
                 5,
                 format!(
-                    "{{\"hostname\":{},\"username\":{},\"platform\":{},\"post_quantum\":{},\"pq_authenticated\":{}}}",
+                    "{{\"hostname\":{},\"username\":{},\"platform\":{},\"post_quantum\":{},\"pq_authenticated\":{},\"window_sessions\":{}}}",
                     json_text(&hostname),
                     json_text(&username),
                     json_text(&platform),
                     post_quantum,
-                    pq_authenticated
+                    pq_authenticated,
+                    window_sessions
                 )
                 .into_bytes(),
             ),
+            Action::Windows { supported, windows } => {
+                let list: Vec<String> = windows
+                    .iter()
+                    .map(|w| {
+                        format!(
+                            "{{\"id\":\"{}\",\"app\":{},\"title\":{},\"width\":{},\"height\":{},\"minimized\":{},\"focused\":{}}}",
+                            w.id,
+                            json_text(&w.app),
+                            json_text(&w.title),
+                            w.width,
+                            w.height,
+                            w.minimized,
+                            w.focused
+                        )
+                    })
+                    .collect();
+                (
+                    17,
+                    format!(
+                        "{{\"supported\":{},\"windows\":[{}]}}",
+                        supported,
+                        list.join(",")
+                    )
+                    .into_bytes(),
+                )
+            }
             Action::TerminalOpened {
                 id,
                 success,
@@ -285,6 +314,32 @@ impl WebController {
     #[wasm_bindgen(js_name = pinServer)]
     pub fn pin_server(&mut self, pin: String) -> Result<(), JsValue> {
         self.0.pin_server(&pin).map_err(|e| JsValue::from_str(&e))
+    }
+
+    /// The session shows this window of the device by itself (DESIGN.md 3.6): `window_id` is
+    /// the id the device's list gave, as text. Before the session starts. A text that is not a
+    /// number is refused.
+    #[wasm_bindgen(js_name = setWindow)]
+    pub fn set_window(&mut self, window_id: String) -> Result<(), JsValue> {
+        let id = window_id
+            .trim()
+            .parse::<u64>()
+            .map_err(|_| JsValue::from_str("the window id is not a number"))?;
+        self.0.set_window(id);
+        Ok(())
+    }
+
+    /// Asks the device for its windows; the answer comes as action 17.
+    #[wasm_bindgen(js_name = requestWindows)]
+    pub fn request_windows(&mut self) -> Vec<u8> {
+        pack(self.0.request_windows())
+    }
+
+    /// A window session asks its window for a picture size in pixels (0, 0: as it is) and, with
+    /// `focus`, to come to the front.
+    #[wasm_bindgen(js_name = windowAction)]
+    pub fn window_action(&mut self, width: i32, height: i32, focus: bool) -> Vec<u8> {
+        pack(self.0.window_action(width, height, focus))
     }
 
     /// The rendezvous socket opened: what to say first, if this network's server waits for it.

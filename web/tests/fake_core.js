@@ -19,6 +19,7 @@ const pack = (...actions) => {
 export default async function init() {}
 
 export const made = [];
+export const WINDOW = { id: '18446744073709551614', app: 'Notepad', title: 'notes.txt', width: 320, height: 200, minimized: false, focused: true };
 export const DISPLAY = { x: 100, y: 50, width: 320, height: 200, cursor_embedded: true };
 
 export class WebController {
@@ -47,6 +48,13 @@ export class WebController {
   keyChar(...a) { return this.note('keyChar', a); }
   keyControl(...a) { return this.note('keyControl', a); }
   clipboard(...a) { return this.note('clipboard', a); }
+  setWindow(id) { this.window = id; }
+  // The device's windows, at once: the session's answer to a list it asked for.
+  requestWindows() {
+    this.calls.push(['requestWindows']);
+    return pack([17, JSON.stringify({ supported: true, windows: [WINDOW] })]);
+  }
+  windowAction(...a) { return this.note('windowAction', a); }
 }
 
 /** A WebSocket that goes nowhere: it opens by itself and the test hands it what "arrives". */

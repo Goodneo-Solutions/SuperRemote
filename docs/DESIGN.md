@@ -556,6 +556,39 @@ OpenUU's; the code is ours and follows this fork's own structure.
   - *Input* is injected by the SYSTEM process as before; only the window's place comes from the helper, at most
     ten times a second for a window (a window that is gone is remembered as gone for the same 100 ms).
 
+### 3.6a Single windows on phones and in the browser (SRM33, built 2026-12-09 on branch `window-phone-web`)
+
+Product owner, 2026-12-09: "单个窗口扩展到手机和浏览器". The device side is that of §3.6 and does not change: a
+device of 0.2.0 or later shows its windows to a phone or a browser as it does to the desktop app, and the same
+window sessions are refused by the same devices.
+
+- **On a phone** (Android, iPhone, iPad). A desktop session's menu has **Remote windows**, the list of §3.6
+  without Open all. The phone shows one session at a time, so choosing a window replaces the desktop session on
+  the screen with a session of that window: the desktop session is closed first, then the window session opens
+  with the same way in a desktop app's window session uses (the closed session's password where it can be passed
+  on, else a grant of the signed-in account, else as any new session). The window's name is shown when its
+  picture comes. A window session's menu has **Remote windows** again (the window shown is ticked; another one
+  replaces it), **Whole desktop** (the desktop session again, the same way), and, with the keyboard and mouse,
+  **Fit window to phone screen** and **Restore window size**.
+- **Fitting to the phone.** The window is asked for the picture size that fills the phone's screen at the
+  device's own scale (`WindowAction`): on the device it becomes a window of the phone's shape and size, so its
+  text is shown on the phone as large as it is on the device. The size the picture had before is kept on the
+  phone until the session ends and given back by Restore window size. Nothing is fitted by itself: the person at
+  the device may be using the window.
+- **A phone's window session** is always shown scaled to the screen; pinching and the canvas behave as in a
+  desktop session. It has no view style, resolution, virtual display or privacy mode to choose, as on the desktop.
+- **In the browser** (the web client of `web/`). The core takes the window before the session starts
+  (`WebController.setWindow`, a window's id as text: a u64 does not fit a JavaScript number) and puts it in the
+  login; `requestWindows` asks for the list and the answer is action 17 (JSON); `windowAction` sends a window
+  session's resize or focus. 'connected' says `window_sessions` when the device's additions carry
+  `sr_window_sessions`. In `superremote.js`: `DesktopSession` takes `windowId`, and has `listWindows()` (a promise
+  that rejects after five seconds without an answer, as a device that cannot list gives none),
+  `windowAction({ width, height, focus })` and `isWindowSession`.
+- **The page that shows it** is the provider's (Superroute's desktop page): a window opens in a browser window
+  of its own with a session of its own, so it can be placed anywhere, and a pop-out window or one kept on top
+  works for it as for a display. Not in this round: Open all in the browser, fitting a window to a browser
+  window, and starting an application that is not running.
+
 ## 4. Access: without an account, or through a sign-in provider
 
 ### 4.1 Without signing in (SRM4)
