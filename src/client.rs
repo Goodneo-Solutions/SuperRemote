@@ -6508,6 +6508,180 @@ mod live_login {
         println!("LIVE answer: {answer}");
     }
 
+    /// SuperRemote: the 0.2.0 additions against a running device that takes a password
+    /// (`SR_LIVE_ID`, `SR_LIVE_KEY`, `SR_LIVE_PASSWORD`): a desktop login asks for the windows
+    /// and sends link probes; then a window session of the window whose application's name
+    /// contains `SR_LIVE_WINDOW` counts its frames, asks for a resize and waits to be told
+    /// the new size. It prints what it saw.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn windows_and_link_probes_of_a_running_device() {
+        use sha2::{Digest, Sha256};
+        let id = std::env::var("SR_LIVE_ID").expect("SR_LIVE_ID");
+        let key = std::env::var("SR_LIVE_KEY").expect("SR_LIVE_KEY");
+        let password = std::env::var("SR_LIVE_PASSWORD").expect("SR_LIVE_PASSWORD");
+        let wanted = std::env::var("SR_LIVE_WINDOW").unwrap_or_default();
+
+        async fn open(id: &str, key: &str, password: &str, window_id: u64) -> Option<(Stream, PeerInfo)> {
+            let mut lc = LoginConfigHandler::default();
+            lc.initialize(id.to_owned(), ConnType::DEFAULT_CONN, None, false, None, None, None, "");
+            lc.window_id = window_id;
+            let ui = Ui { lc: Arc::new(RwLock::new(lc)) };
+            let ((mut conn, direct, _pk, _kcp, transport), _) =
+                match Client::start(id, key, "", ConnType::DEFAULT_CONN, ui.clone()).await {
+                    Ok(started) => started,
+                    Err(err) => {
+                        println!("LIVE not connected: {err}");
+                        return None;
+                    }
+                };
+            println!("LIVE connected: transport={transport} direct={direct} post_quantum={}", conn.is_post_quantum());
+            let pi = hbb_common::timeout(20_000, async {
+                loop {
+                    let bytes = conn.next().await?.ok()?;
+                    let Ok(msg) = Message::parse_from_bytes(&bytes) else { continue };
+                    match msg.union {
+                        Some(message::Union::Hash(hash)) => {
+                            let mut hasher = Sha256::new();
+                            hasher.update(password);
+                            hasher.update(&hash.salt);
+                            let kept = hasher.finalize();
+                            let mut hasher = Sha256::new();
+                            hasher.update(&kept[..]);
+                            hasher.update(&hash.challenge);
+                            let login = ui.lc.read().unwrap().create_login_msg(
+                                String::new(),
+                                String::new(),
+                                hasher.finalize()[..].to_vec(),
+                            );
+                            conn.send(&login).await.ok()?;
+                        }
+                        Some(message::Union::LoginResponse(lr)) => match lr.union {
+                            Some(login_response::Union::Error(err)) => {
+                                println!("LIVE refused: {err}");
+                                return None;
+                            }
+                            Some(login_response::Union::PeerInfo(pi)) => return Some(pi),
+                            _ => return None,
+                        },
+                        _ => {}
+                    }
+                }
+            })
+            .await
+            .ok()
+            .flatten()?;
+            Some((conn, pi))
+        }
+
+        // 1. A desktop session: the windows and the link probes.
+        let Some((mut conn, pi)) = open(&id, &key, &password, 0).await else { return };
+        println!(
+            "LIVE desktop: {} displays, additions {}",
+            pi.displays.len(),
+            pi.platform_additions
+        );
+        let mut msg = Message::new();
+        msg.set_window_list(WindowList { request: true, ..Default::default() });
+        conn.send(&msg).await.expect("ask for the windows");
+        let run = crate::link_check::begin();
+        for seq in 0..5 {
+            conn.send(&crate::link_check::probe(run, seq).expect("probe")).await.expect("probe sent");
+        }
+        let mut windows = None;
+        let mut probes = 0;
+        let _ = hbb_common::timeout(8_000, async {
+            while windows.is_none() || probes < 5 {
+                let Some(Ok(bytes)) = conn.next().await else { break };
+                let Ok(msg) = Message::parse_from_bytes(&bytes) else { continue };
+                match msg.union {
+                    Some(message::Union::WindowList(l)) => windows = Some(l),
+                    Some(message::Union::LinkProbe(p)) => {
+                        crate::link_check::on_reply(&p);
+                        probes += 1;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        println!("LIVE link check: {:?}", crate::link_check::end(run, 5, 0, false));
+        let Some(list) = windows else {
+            println!("LIVE no window list within 8 s");
+            return;
+        };
+        println!("LIVE windows: supported={} count={}", list.supported, list.windows.len());
+        for w in &list.windows {
+            println!(
+                "LIVE   {} {:?} {}x{} minimized={} focused={}",
+                w.id, w.app, w.width, w.height, w.minimized, w.focused
+            );
+        }
+        let Some(window) = list
+            .windows
+            .iter()
+            .find(|w| !wanted.is_empty() && w.app.contains(&wanted) && !w.minimized)
+        else {
+            println!("LIVE no window of an application named like {wanted:?}");
+            return;
+        };
+
+        // 2. A session of that window, beside the desktop session.
+        let Some((mut win, pi)) = open(&id, &key, &password, window.id).await else { return };
+        println!(
+            "LIVE window session: displays {:?}",
+            pi.displays.iter().map(|d| (d.x, d.y, d.width, d.height, d.scale, d.name.len())).collect::<Vec<_>>()
+        );
+        let (w0, h0) = pi.displays.first().map(|d| (d.width, d.height)).unwrap_or_default();
+        let mut frames = 0;
+        let mut frame_displays = std::collections::BTreeSet::new();
+        let mut told = Vec::new();
+        let started = std::time::Instant::now();
+        let mut asked = false;
+        let _ = hbb_common::timeout(9_000, async {
+            loop {
+                if !asked && started.elapsed().as_secs() >= 3 {
+                    asked = true;
+                    let mut msg = Message::new();
+                    msg.set_window_action(WindowAction {
+                        width: w0 - 120,
+                        height: h0 - 80,
+                        focus: true,
+                        ..Default::default()
+                    });
+                    win.send(&msg).await.ok();
+                    println!("LIVE asked for {}x{}", w0 - 120, h0 - 80);
+                }
+                let Ok(Some(Ok(bytes))) = hbb_common::timeout(500, win.next()).await else { continue };
+                let Ok(msg) = Message::parse_from_bytes(&bytes) else { continue };
+                match msg.union {
+                    Some(message::Union::VideoFrame(vf)) => {
+                        frames += 1;
+                        frame_displays.insert(vf.display);
+                        let mut misc = Misc::new();
+                        misc.set_video_received(true);
+                        let mut ack = Message::new();
+                        ack.set_misc(misc);
+                        win.send(&ack).await.ok();
+                    }
+                    Some(message::Union::Misc(misc)) => {
+                        if let Some(misc::Union::SwitchDisplay(s)) = misc.union {
+                            told.push((s.display, s.width, s.height));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        println!("LIVE window frames: {frames} on displays {frame_displays:?}; sizes told: {told:?}");
+        // The window goes back to its size.
+        let mut msg = Message::new();
+        msg.set_window_action(WindowAction { width: w0, height: h0, ..Default::default() });
+        win.send(&msg).await.ok();
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    }
+
     /// The other end of a live run: this process is a device, apart from the SuperRemote
     /// installed on the machine. `SR_LIVE_APP` names it, so its settings, its ID and its key
     /// live in a folder of their own (write `<name>2.toml` there first, with the rendezvous
