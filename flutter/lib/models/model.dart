@@ -4145,14 +4145,17 @@ class FFI {
   bool get isWindowSession => windowId != null;
 
   /// The person's choice for window sessions, kept on this machine: the picture scaled to
-  /// the local window (true) or at the remote window's own size, where resizing the local
-  /// window resizes the remote one (false, the default).
+  /// the local window (true, the default) or at the remote window's own size, where resizing
+  /// the local window resizes the remote one (false).
   bool get windowSessionScaled =>
-      bind.mainGetLocalOption(key: kOptionWindowSessionScaled) == 'Y';
+      bind.mainGetLocalOption(key: kOptionWindowSessionScaled) != 'N';
+
+  /// The local window has been given the size of the picture once.
+  bool _windowSessionFitted = false;
 
   Future<void> setWindowSessionScaled(bool scaled) async {
     await bind.mainSetLocalOption(
-        key: kOptionWindowSessionScaled, value: scaled ? 'Y' : '');
+        key: kOptionWindowSessionScaled, value: scaled ? '' : 'N');
     if (!scaled) {
       // Back at its own size: the local window takes the picture's size again.
       await fitWindowSession?.call();
@@ -4176,8 +4179,11 @@ class FFI {
     if (resizer == null) return;
     final d = ffiModel.pi.tryGetDisplayIfNotAllDisplay(display: 0);
     if (d == null) return;
-    // Scaled, the local window keeps the size the person gave it.
-    if (resizer.onPicture(d.width, d.height, d.scale) && !windowSessionScaled) {
+    // The local window opens at the picture's size. After that, scaled, it keeps the size
+    // the person gave it; at the window's own size it follows the picture.
+    if (resizer.onPicture(d.width, d.height, d.scale) &&
+        (!windowSessionScaled || !_windowSessionFitted)) {
+      _windowSessionFitted = true;
       fitWindowSession?.call();
     }
   }
@@ -4277,6 +4283,7 @@ class FFI {
   }) {
     closed = false;
     this.windowId = (windowId == null || windowId.isEmpty) ? null : windowId;
+    _windowSessionFitted = false;
     windowResizer?.dispose();
     windowResizer = isWindowSession
         ? WindowSessionResizer(
