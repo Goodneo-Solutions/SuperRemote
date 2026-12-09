@@ -1,3 +1,10 @@
+# 0.2.1
+
+## Single windows
+
+- **Installed Windows devices**: a Windows device that runs as a service now offers its windows too. The windows are listed and captured in the signed-in person's session; with nobody signed in, none are offered.
+- **A window that closes or changes size on a Windows device**: its session no longer keeps retrying the capture.
+
 # 0.2.0
 
 ## Single windows
