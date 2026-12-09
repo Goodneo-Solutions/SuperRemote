@@ -276,6 +276,11 @@ pub fn translate_locale(name: String, locale: &str) -> String {
                 && name != "rustdesk_network_tip"
                 // And the line under "Connect by ID", which says it is also for RustDesk devices.
                 && name != "connect_by_id_tip"
+                // And the RustDesk account, which is an account at RustDesk, not at SuperRemote.
+                && name != "RustDesk account"
+                && name != "Sign in to a RustDesk account"
+                && name != "rustdesk_account_tip"
+                && name != "rustdesk_account_sign_in_tip"
             {
                 let app_name = crate::get_app_name();
                 if !app_name.contains("RustDesk") {
@@ -443,5 +448,23 @@ mod superremote_about_tests {
         assert_eq!(super::translate_locale("About RustDesk".to_owned(), "zh-cn"), "关于 SuperRemote");
         assert_eq!(super::translate_locale("Based on RustDesk".to_owned(), "en"), "Based on RustDesk");
         assert_eq!(super::translate_locale("Based on RustDesk".to_owned(), "zh-cn"), "基于 RustDesk 开发");
+    }
+
+    #[test]
+    fn the_rustdesk_account_keeps_rustdesks_name() {
+        assert_eq!(
+            super::translate_locale("Sign in to a RustDesk account".to_owned(), "en"),
+            "Sign in to a RustDesk account"
+        );
+        assert_eq!(
+            super::translate_locale("Sign in to a RustDesk account".to_owned(), "zh-cn"),
+            "登录 RustDesk 账号"
+        );
+        assert_eq!(super::translate_locale("RustDesk account".to_owned(), "zh-tw"), "RustDesk 帳號");
+        for name in ["rustdesk_account_tip", "rustdesk_account_sign_in_tip"] {
+            for locale in ["en", "zh-cn", "zh-tw"] {
+                assert!(!super::translate_locale(name.to_owned(), locale).contains("SuperRemote"));
+            }
+        }
     }
 }
