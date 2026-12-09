@@ -484,6 +484,33 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     });
   }
 
+  // SuperRemote (SRM29), scroll mode: a three-finger tap shows or hides the
+  // soft keyboard.
+  void _toggleSoftKeyboard() {
+    final ffiModel = gFFI.ffiModel;
+    if (isWebDesktop || ffiModel.viewOnly || !ffiModel.keyboard) return;
+    if (keyboardVisibilityController.isVisible && _showEdit) {
+      setState(() {
+        _showEdit = false;
+        gFFI.invokeMethod("enable_soft_keyboard", false);
+        _mobileFocusNode.unfocus();
+        _physicalFocusNode.requestFocus();
+      });
+    } else {
+      openKeyboard();
+    }
+  }
+
+  // SuperRemote (SRM29), scroll mode: a three-finger swipe up shows the
+  // session's bar, a swipe down hides it.
+  void _showSessionBars(bool show) {
+    if (_showBar == show && (show || !_showGestureHelp)) return;
+    setState(() {
+      _showBar = show;
+      if (!show) _showGestureHelp = false;
+    });
+  }
+
   Widget _bottomWidget() => _showGestureHelp
       ? getGestureHelp()
       : (_showBar && gFFI.ffiModel.pi.displays.isNotEmpty
@@ -575,6 +602,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                     : RawTouchGestureDetectorRegion(
                                         child: getBodyForMobile(),
                                         ffi: gFFI,
+                                        onToggleKeyboard: _toggleSoftKeyboard,
+                                        onShowBars: _showSessionBars,
                                       ),
                               );
                             }),
@@ -656,9 +685,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                                   onPressed: openKeyboard),
                               IconButton(
                                 color: Colors.white,
-                                icon: Icon(gFFI.ffiModel.touchMode
-                                    ? Icons.touch_app_rounded
-                                    : Icons.mouse_rounded),
+                                icon: Icon(gFFI.ffiModel.scrollTouchMode
+                                    ? Icons.swipe_vertical_rounded
+                                    : gFFI.ffiModel.touchMode
+                                        ? Icons.touch_app_rounded
+                                        : Icons.mouse_rounded),
                                 onPressed: () => setState(
                                     () => _showGestureHelp = !_showGestureHelp),
                               ),
@@ -764,7 +795,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
           if (showCursorPaint) {
             paints.add(CursorPaint(widget.id));
           }
-          if (gFFI.ffiModel.touchMode) {
+          if (gFFI.ffiModel.scrollTouchMode) {
+            // The scroll mode has no virtual mouse: every touch is a gesture.
+          } else if (gFFI.ffiModel.touchMode) {
             paints.add(FloatingMouse(
               ffi: gFFI,
             ));
@@ -959,6 +992,12 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                 gFFI.ffiModel.toggleTouchMode();
                 final v = gFFI.ffiModel.touchMode ? 'Y' : 'N';
                 bind.mainSetLocalOption(key: kOptionTouchMode, value: v);
+              },
+              scrollMode: gFFI.ffiModel.scrollTouchMode,
+              onScrollModeChange: (s) {
+                gFFI.ffiModel.setScrollTouchMode(s);
+                bind.mainSetLocalOption(
+                    key: kOptionTouchScrollMode, value: s ? 'Y' : 'N');
               },
               virtualMouseMode: gFFI.ffiModel.virtualMouseMode,
               inputModel: gFFI.inputModel,

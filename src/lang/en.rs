@@ -319,5 +319,14 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("link-check-poor", "The link is slow or unsteady."),
         ("link-advice-relay-symmetric", "Both devices are behind a symmetric NAT, so the session goes through the relay. A public IPv6 address on both devices, or a port mapped on one router, allows a direct connection."),
         ("link-advice-relay", "The session goes through the relay. A direct connection is usually faster; it needs sQRTC peer-to-peer turned on and a network that lets the two devices reach each other."),
+        ("Scroll mode", "Scroll mode"),
+        ("Double Tap", "Double tap"),
+        ("Double click", "Double click"),
+        ("Scroll with inertia", "Scroll with inertia"),
+        ("Long press, then move", "Long press, then move"),
+        ("Three-Finger Tap", "Three-finger tap"),
+        ("Show or hide the keyboard", "Show or hide the keyboard"),
+        ("Three-finger swipe up or down", "Three-finger swipe up or down"),
+        ("Show or hide the toolbar", "Show or hide the toolbar"),
     ].iter().cloned().collect();
 }

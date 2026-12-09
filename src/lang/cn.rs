@@ -900,5 +900,14 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("link-check-poor", "链路较慢或不稳定。"),
         ("link-advice-relay-symmetric", "两台设备都在对称型 NAT 之后，因此会话经过中继。两台设备都有公网 IPv6 地址，或在其中一台路由器上映射端口，即可直接连接。"),
         ("link-advice-relay", "会话经过中继。直接连接通常更快，需要开启 sQRTC 点对点直连，并且网络允许两台设备互相访问。"),
+        ("Scroll mode", "滚动模式"),
+        ("Double Tap", "双击"),
+        ("Double click", "鼠标左键双击"),
+        ("Scroll with inertia", "惯性滚动"),
+        ("Long press, then move", "长按后移动"),
+        ("Three-Finger Tap", "三指轻触"),
+        ("Show or hide the keyboard", "显示或隐藏键盘"),
+        ("Three-finger swipe up or down", "三指上滑或下滑"),
+        ("Show or hide the toolbar", "显示或隐藏工具栏"),
     ].iter().cloned().collect();
 }

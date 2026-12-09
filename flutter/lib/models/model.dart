@@ -28,6 +28,7 @@ import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/models/desktop_render_texture.dart';
 import 'package:flutter_hbb/models/terminal_model.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
+import 'package:flutter_hbb/common/widgets/scroll_touch.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_hbb/utils/http_service.dart' as http;
 import 'package:tuple/tuple.dart';
@@ -122,6 +123,7 @@ class FfiModel with ChangeNotifier {
   bool? _secure;
   bool? _direct;
   bool _touchMode = false;
+  bool _scrollTouchMode = false;
   late VirtualMouseMode virtualMouseMode;
   Timer? _timer;
   Timer? _restartReconnectDelayTimer;
@@ -164,6 +166,8 @@ class FfiModel with ChangeNotifier {
   bool get inputBlocked => _inputBlocked;
 
   bool get touchMode => _touchMode;
+  // SuperRemote (SRM29): the scroll mode is the touch mode with other gestures.
+  bool get scrollTouchMode => _touchMode && _scrollTouchMode && !isPeerAndroid;
 
   bool get isPeerAndroid => _pi.platform == kPeerPlatformAndroid;
   bool get isPeerMobile => isPeerAndroid;
@@ -218,6 +222,13 @@ class FfiModel with ChangeNotifier {
   toggleTouchMode() {
     if (!isPeerAndroid) {
       _touchMode = !_touchMode;
+      notifyListeners();
+    }
+  }
+
+  setScrollTouchMode(bool v) {
+    if (!isPeerAndroid && _scrollTouchMode != v) {
+      _scrollTouchMode = v;
       notifyListeners();
     }
   }
@@ -1419,6 +1430,8 @@ class FfiModel with ChangeNotifier {
             sessionId: sessionId, arg: kOptionTouchMode);
         _touchMode = optSession != '';
       }
+      _scrollTouchMode =
+          bind.mainGetLocalOption(key: kOptionTouchScrollMode) == 'Y';
     }
     if (isMobile) {
       virtualMouseMode.loadOptions();
@@ -2764,6 +2777,33 @@ class CanvasModel with ChangeNotifier {
     if (isMobile) {
       isMobileCanvasChanged = true;
     }
+    notifyListeners();
+  }
+
+  // SuperRemote (SRM29), mobile scroll mode: zoom between the picture fitted
+  // to the view and [maxZoom] times that, pan, and keep the picture on the screen.
+  zoomPanFitted(double factor, Offset focalPoint, Offset pan,
+      {double maxZoom = 5.0}) {
+    if (parent.target?.imageModel.image == null) return;
+    final w = getDisplayWidth().toDouble();
+    final h = getDisplayHeight().toDouble();
+    if (w <= 0 || h <= 0 || _size.width <= 0 || _size.height <= 0) return;
+    final fit = min(_size.width / w, _size.height / h);
+    final adjust = getAdjustY();
+    final to = zoomPanWithin(
+      from: CanvasPlacement(_scale, _x, _y),
+      factor: factor,
+      focal: Offset(focalPoint.dx, focalPoint.dy - adjust),
+      pan: pan,
+      minScale: fit,
+      maxScale: fit * maxZoom,
+      view: _size,
+      image: Size(w, h),
+    );
+    _scale = to.scale;
+    _x = to.x;
+    _y = to.y;
+    isMobileCanvasChanged = true;
     notifyListeners();
   }
 

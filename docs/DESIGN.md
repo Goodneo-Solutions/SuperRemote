@@ -85,6 +85,11 @@ permissions from Superroute, audit, post-quantum security, device operations and
   whole disk without that choice — SRM24's rule); an Android device's shared folder mounted on a desktop
   controller; and a device's files reached from an Android controller in the system's Files app, since Android
   mounts no disk for an app.
+- **SRM29 — Touch gestures on phones (product owner 2026-12-08: "手机控制端加单指惯性滚动、长按后拖拽、双指缩放后平移、三指呼出键盘等手势").**
+  A phone or tablet that controls a computer gets a third touch choice, the scroll mode, beside RustDesk's mouse
+  mode and touch mode, which stay as they are (§3.3a). The method follows OpenUU's mobile interaction (MIT);
+  nothing of its code is used, its apps are native. Not taken: fitting the remote window to the phone's
+  proportions, the app library, anything on the controlled side, any change of the protocol.
 
 ## 2. What RustDesk gives us (the base)
 
@@ -155,6 +160,41 @@ our changes (a monthly merge of upstream releases, reviewed).
   - the installer as a card with the app's icon. No RustDesk logo is drawn anywhere.
   Not seen on a screen yet: the session rail and its menus (they need a connected session), every mobile page
   except the home (mobile was only run as the macOS build in a narrow window).
+
+### 3.3a Touch gestures on phones (SRM29, built 2026-12-08 on branch `mobile-touch`)
+
+- **The choice.** The session bar's gesture panel on Android and iOS offers three modes: Mouse mode, Touch mode
+  (both RustDesk's, unchanged) and Scroll mode. The scroll mode is the touch mode with other gestures: the local
+  option `touch-mode` stays `Y` and `touch-scroll-mode` is `Y` beside it, so the choice is kept for every
+  session as the touch mode's is. Not offered when the device is an Android device, where RustDesk fixes the
+  touch mode. The panel lists the mode's gestures.
+- **The gestures.**
+
+  | Gesture | What it does |
+  |---|---|
+  | Tap, double tap | Left click, double click (the second tap clicks the spot of the first) |
+  | One finger moving | Scrolls the remote content under the finger, 1:1, and glides on after the finger lifts; a touch during the glide stops it and is not a click |
+  | Long press (0.3 s, the phone vibrates), then move | Left button held and dragged |
+  | Long press and release, two-finger tap | Right click |
+  | Two fingers, pinch and move | The local view zoomed between 1.0× (the picture fitted to the screen) and 5.0×, and panned; one finger still scrolls |
+  | Three-finger tap | Shows or hides the soft keyboard |
+  | Three-finger swipe up / down | Shows / hides the session's bar |
+
+- **How.** `flutter/lib/common/widgets/scroll_touch.dart` holds the logic without the session: the gestures from
+  raw pointer events (`ScrollTouchMachine`), the glide (`ScrollInertia`: the speed of the last 105 ms, one axis
+  when the swipe is 2.6 times stronger on it, started from 175 px/s, capped at 4200 px/s, 5 % lost each 1/60 s,
+  ended below 26 px/s) and the zoom limits (`zoomPanWithin`). `ScrollTouchRegion` in `remote_input.dart` carries
+  them out: `RawTouchGestureDetectorRegion` builds it in place of its gesture recognisers while the mode is on, so
+  the two other modes run the code they ran before. The virtual mouse is not drawn in the scroll mode.
+- **No protocol change.** A scroll is sent as the trackpad scrolling a desktop controller already sends
+  (`InputModel.scrollByPixels`, mouse type `trackpad`), the remote pointer first moved to where the finger went
+  down: pixels on macOS, wheel units on Windows (120 a notch, about a pixel each), wheel steps on Linux (0.06 a
+  pixel, as RustDesk's trackpad). Clicks and drags are the touch mode's mouse events. The zoom is the
+  controller's own drawing (`CanvasModel.zoomPanFitted`).
+- **Checked:** `flutter/test/scroll_touch_test.dart` (the glide, the zoom limits, every gesture of the table).
+  **Not run:** on a phone or tablet, against any device — the feel of the scroll on Windows and Linux
+  applications, the vibration, three fingers beside the system's own three-finger gestures (screenshot gestures
+  of some Android makers, iOS's editing gestures).
 
 ### 3.4 A mapped drive (SRM24, built 2026-12-05)
 
@@ -751,6 +791,9 @@ programs:
   Not deployed: the server goes first (UDP 3479 checked from outside over IPv4 and IPv6), then the client, both in
   0.1.8 with the redesigned interface. `remote.srsr.ca` checked over IPv6 the same day: TCP 21115–21117 open,
   21118 / 21119 closed, `wss://remote.srsr.ca/ws/id` upgrades, as over IPv4.
+- 2026-12-08 — Touch gestures on phones (SRM29, §3.3a), branch `mobile-touch`: the scroll mode beside the mouse
+  and touch modes in the mobile session's gesture panel. Dart only; `flutter test test/scroll_touch_test.dart`
+  passes. Not run on a phone.
 
 Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.
 

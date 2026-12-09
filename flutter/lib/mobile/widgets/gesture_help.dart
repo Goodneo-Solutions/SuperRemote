@@ -43,28 +43,39 @@ class GestureHelp extends StatefulWidget {
       required this.touchMode,
       required this.onTouchModeChange,
       required this.virtualMouseMode,
-      this.inputModel})
+      this.inputModel,
+      this.scrollMode = false,
+      this.onScrollModeChange})
       : super(key: key);
   final bool touchMode;
   final OnTouchModeChange onTouchModeChange;
+  // SuperRemote (SRM29): the scroll mode, a third choice beside the two. It is
+  // offered only where [onScrollModeChange] is given.
+  final bool scrollMode;
+  final void Function(bool)? onScrollModeChange;
   final VirtualMouseMode virtualMouseMode;
   final InputModel? inputModel;
 
   @override
   State<StatefulWidget> createState() =>
-      _GestureHelpState(touchMode, virtualMouseMode);
+      _GestureHelpState(touchMode, virtualMouseMode, scrollMode);
 }
 
 class _GestureHelpState extends State<GestureHelp> {
   late int _selectedIndex;
   late bool _touchMode;
+  late bool _scrollMode;
   final VirtualMouseMode _virtualMouseMode;
 
-  _GestureHelpState(bool touchMode, VirtualMouseMode virtualMouseMode)
+  _GestureHelpState(
+      bool touchMode, VirtualMouseMode virtualMouseMode, bool scrollMode)
       : _virtualMouseMode = virtualMouseMode {
     _touchMode = touchMode;
-    _selectedIndex = _touchMode ? 1 : 0;
+    _scrollMode = touchMode && scrollMode;
+    _selectedIndex = _scrollMode ? 2 : (_touchMode ? 1 : 0);
   }
+
+  bool get _offersScrollMode => widget.onScrollModeChange != null;
 
   /// Helper to exit relative mouse mode when certain conditions are met.
   /// This reduces code duplication across multiple UI callbacks.
@@ -103,27 +114,43 @@ class _GestureHelpState extends State<GestureHelp> {
                         inactiveBgColor: srTint(context),
                         cornerRadius: 10,
                         radiusStyle: true,
-                        totalSwitches: 2,
-                        minWidth: 150,
-                        fontSize: 15,
+                        totalSwitches: _offersScrollMode ? 3 : 2,
+                        minWidth: _offersScrollMode
+                            ? ((size.width - 32) / 3).clamp(96.0, 150.0)
+                            : 150,
+                        fontSize: _offersScrollMode ? 13 : 15,
                         iconSize: 18,
                         labels: [
                           translate("Mouse mode"),
-                          translate("Touch mode")
+                          translate("Touch mode"),
+                          if (_offersScrollMode) translate("Scroll mode"),
                         ],
-                        icons: [Icons.mouse_rounded, Icons.touch_app_rounded],
+                        icons: [
+                          Icons.mouse_rounded,
+                          Icons.touch_app_rounded,
+                          if (_offersScrollMode) Icons.swipe_vertical_rounded,
+                        ],
                         onToggle: (index) {
                           setState(() {
                             if (_selectedIndex != index) {
                               _selectedIndex = index ?? 0;
-                              _touchMode = index == 0 ? false : true;
-                              widget.onTouchModeChange(_touchMode);
+                              final touchMode = _selectedIndex != 0;
+                              final scrollMode = _selectedIndex == 2;
+                              if (touchMode != _touchMode) {
+                                _touchMode = touchMode;
+                                widget.onTouchModeChange(_touchMode);
+                              }
+                              if (scrollMode != _scrollMode) {
+                                _scrollMode = scrollMode;
+                                widget.onScrollModeChange?.call(_scrollMode);
+                              }
                               // Exit relative mouse mode when switching to touch mode
                               _exitRelativeMouseModeIf(_touchMode);
                             }
                           });
                         },
                       ),
+                      if (!_scrollMode)
                       Transform.translate(
                         offset: const Offset(-10.0, 0.0),
                         child: Row(
@@ -153,7 +180,9 @@ class _GestureHelpState extends State<GestureHelp> {
                           ],
                         ),
                       ),
-                      if (_touchMode && _virtualMouseMode.showVirtualMouse)
+                      if (_touchMode &&
+                          !_scrollMode &&
+                          _virtualMouseMode.showVirtualMouse)
                         Padding(
                           // Indent "Virtual mouse size"
                           padding: const EdgeInsets.only(left: 24.0),
@@ -282,7 +311,60 @@ class _GestureHelpState extends State<GestureHelp> {
                     child: Wrap(
                   spacing: space,
                   runSpacing: 2 * space,
-                  children: _touchMode
+                  children: _scrollMode
+                      ? [
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconMobileTouch,
+                              translate("One-Finger Tap"),
+                              translate("Left Mouse")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFdoubleTap,
+                              translate("Double Tap"),
+                              translate("Double click")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFDragUpDown_,
+                              translate("One-Finger Move"),
+                              translate("Scroll with inertia")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFSwipeRight,
+                              translate("Long press, then move"),
+                              translate("Mouse Drag")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGesturePressHold,
+                              translate("One-Long Tap"),
+                              translate("Right Mouse")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFTap_,
+                              translate("Two-Finger Tap"),
+                              translate("Right Mouse")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGesturePinch,
+                              translate("Pinch to Zoom"),
+                              translate("Canvas Zoom")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFDrag,
+                              translate("Two-Finger Move"),
+                              translate("Canvas Move")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFThreeFingers,
+                              translate("Three-Finger Tap"),
+                              translate("Show or hide the keyboard")),
+                          GestureInfo(
+                              width,
+                              GestureIcons.iconGestureFThreeFingers,
+                              translate("Three-finger swipe up or down"),
+                              translate("Show or hide the toolbar")),
+                        ]
+                      : _touchMode
                       ? [
                           GestureInfo(
                               width,
