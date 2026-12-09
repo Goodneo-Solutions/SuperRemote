@@ -1,3 +1,14 @@
+# 0.2.7
+
+## Languages
+
+- **The app in 14 languages**: the texts added by SuperRemote (connect by ID, Superroute sign-in, My machines, Map drive, Link check, single windows, scroll mode and the RustDesk account) are now in German, Spanish, French, Italian, Dutch, Portuguese, Serbian, Hungarian, Polish, Slovak and Czech too. Before, they were shown in English in those languages.
+- **Chinese texts reviewed**: wrong and awkward wording in simplified and traditional Chinese fixed, for example hole punching is now called 穿透, and the same thing is called by the same name everywhere.
+
+## Account
+
+- **RustDesk account named correctly**: the RustDesk account's entry, sign-in button and notes said "SuperRemote account" in 0.2.6. They now say RustDesk account.
+
 # 0.2.6
 
 ## Account
