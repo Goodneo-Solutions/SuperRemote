@@ -922,5 +922,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("remote-windows-unsupported-tip", "Toto zariadenie nemôže zobrazovať jednotlivé okná."),
         ("remote-windows-no-match-tip", "Vyhľadávaniu nezodpovedá žiadne okno."),
         ("Open all", "Otvoriť všetko"),
+        ("Whole desktop", "Celá pracovná plocha"),
+        ("Fit window to phone screen", "Prispôsobiť okno obrazovke telefónu"),
+        ("Restore window size", "Obnoviť veľkosť okna"),
     ].iter().cloned().collect();
 }

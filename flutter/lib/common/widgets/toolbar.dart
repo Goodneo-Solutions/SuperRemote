@@ -10,6 +10,7 @@ import 'package:flutter_hbb/common/widgets/link_check.dart';
 import 'package:flutter_hbb/common/widgets/login.dart';
 import 'package:flutter_hbb/common/widgets/window_list_dialog.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/mobile/widgets/window_switch.dart';
 import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -601,6 +602,26 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
           child: Text(translate('Remote windows')),
           onPressed: () => showRemoteWindowsDialog(id, ffi)),
     );
+  }
+  // A phone's window session: back to the whole desktop, and the window fitted to the
+  // phone's screen (docs/DESIGN.md 3.6a).
+  if (isMobile && isDefaultConn && ffi.isWindowSession) {
+    v.add(TTextMenu(
+        child: Text(translate('Whole desktop')),
+        onPressed: () async {
+          final refused = await switchPhoneSession(ffi, id);
+          if (refused.isNotEmpty) showToast(refused);
+        }));
+    if (perms['keyboard'] != false) {
+      v.add(TTextMenu(
+          child: Text(translate('Fit window to phone screen')),
+          onPressed: () => fitWindowToPhone(context, ffi)));
+      if (ffi.windowSizeBeforeFit != null) {
+        v.add(TTextMenu(
+            child: Text(translate('Restore window size')),
+            onPressed: () => restoreWindowSize(ffi)));
+      }
+    }
   }
   if (isDesktopConn && isDesktop) {
     v.add(

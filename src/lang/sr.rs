@@ -922,5 +922,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("remote-windows-unsupported-tip", "Ovaj uređaj ne može da prikaže pojedinačne prozore."),
         ("remote-windows-no-match-tip", "Nijedan prozor ne odgovara pretrazi."),
         ("Open all", "Otvori sve"),
+        ("Whole desktop", "Ceo radni sto"),
+        ("Fit window to phone screen", "Prilagodi prozor ekranu telefona"),
+        ("Restore window size", "Vrati veličinu prozora"),
     ].iter().cloned().collect();
 }

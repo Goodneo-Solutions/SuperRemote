@@ -922,5 +922,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("remote-windows-unsupported-tip", ""),
         ("remote-windows-no-match-tip", ""),
         ("Open all", ""),
+        ("Whole desktop", ""),
+        ("Fit window to phone screen", ""),
+        ("Restore window size", ""),
     ].iter().cloned().collect();
 }

@@ -922,5 +922,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("remote-windows-unsupported-tip", "Ez az eszköz nem tud egyes ablakokat megjeleníteni."),
         ("remote-windows-no-match-tip", "Egy ablak sem felel meg a keresésnek."),
         ("Open all", "Összes megnyitása"),
+        ("Whole desktop", "Teljes asztal"),
+        ("Fit window to phone screen", "Ablak igazítása a telefon képernyőjéhez"),
+        ("Restore window size", "Ablakméret visszaállítása"),
     ].iter().cloned().collect();
 }

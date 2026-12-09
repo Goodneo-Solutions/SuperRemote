@@ -76,7 +76,10 @@ class RemotePage extends StatefulWidget {
       this.loginMethod = '',
       this.password,
       this.isSharedPassword,
-      this.forceRelay})
+      this.forceRelay,
+      this.windowId,
+      this.windowTitle,
+      this.connToken})
       : super(key: key);
 
   final String id;
@@ -84,6 +87,24 @@ class RemotePage extends StatefulWidget {
   final String? password;
   final bool? isSharedPassword;
   final bool? forceRelay;
+
+  /// SuperRemote: the device's window this page shows (docs/DESIGN.md 3.6a), or null for the
+  /// desktop. The phone shows one session at a time, so a window replaces the desktop session.
+  final String? windowId;
+  final String? windowTitle;
+
+  /// The way in of the session this page replaces (its password), passed on to this one.
+  final String? connToken;
+
+  static Completer<void>? _closing;
+
+  /// Called before the session page is closed to open another session: [closed] then waits
+  /// for that page, also while it has not begun closing yet.
+  static void expectClose() => _closing = Completer<void>();
+
+  /// Done when the last session page has finished closing its session. The phone has one
+  /// session model; the next session starts only after it.
+  static Future<void> get closed => _closing?.future ?? Future.value();
 
   @override
   State<RemotePage> createState() => _RemotePageState(id);
@@ -131,6 +152,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       password: widget.password,
       isSharedPassword: widget.isSharedPassword,
       forceRelay: widget.forceRelay,
+      windowId: widget.windowId,
+      connToken: widget.connToken,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
@@ -153,6 +176,9 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       if (gFFI.recordingModel.start) {
         showToast(translate('Automatically record outgoing sessions'));
       }
+      // A window session says which window it shows: the phone shows nothing around it.
+      final windowTitle = widget.windowTitle?.trim() ?? '';
+      if (windowTitle.isNotEmpty) showToast(windowTitle);
       _disableAndroidSoftKeyboard(
           isKeyboardVisible: keyboardVisibilityController.isVisible);
       // Seed shortcut action callbacks once the session is ready, so that
@@ -188,41 +214,50 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
 
   @override
   Future<void> dispose() async {
-    HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);
-    WidgetsBinding.instance.removeObserver(this);
-    // Close the session up-front. `gFFI.close()` below only calls `sessionClose`
-    // after several awaits (canvas save, image update, the `enable_soft_keyboard`
-    // platform call), so if the app is backgrounded while this page is disposing,
-    // dispose can be suspended before reaching it and the connection is never torn
-    // down. The reconnect then re-attaches to the leaked session and is stuck on
-    // "Connecting...". Dispatching it here makes teardown happen synchronously on
-    // pop; the `sessionClose` in `gFFI.close()` becomes a no-op once removed.
-    unawaited(bind.sessionClose(sessionId: sessionId));
-    // https://github.com/flutter/flutter/issues/64935
-    super.dispose();
-    gFFI.dialogManager.hideMobileActionsOverlay(store: false);
-    gFFI.inputModel.listenToMouse(false);
-    gFFI.imageModel.disposeImage();
-    gFFI.cursorModel.disposeImages();
-    await gFFI.invokeMethod("enable_soft_keyboard", true);
-    _mobileFocusNode.dispose();
-    _physicalFocusNode.dispose();
-    clearWaylandKeyboardPromptSuppressedForConnection(sessionId.toString());
-    _waylandKeyboardGateWorker?.dispose();
-    inputModel.keyboardInputAllowed = true;
-    await gFFI.close();
-    _timer?.cancel();
-    _iosKeyboardWorkaroundTimer?.cancel();
-    gFFI.dialogManager.dismissAll();
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-        overlays: SystemUiOverlay.values);
-    WakelockManager.disable(_uniqueKey);
-    await keyboardSubscription.cancel();
-    removeSharedStates(widget.id);
-    // `on_voice_call_closed` should be called when the connection is ended.
-    // The inner logic of `on_voice_call_closed` will check if the voice call is active.
-    // Only one client is considered here for now.
-    gFFI.chatModel.onVoiceCallClosed("End connection");
+    // SuperRemote: [RemotePage.closed] is done once the session is closed.
+    final pending = RemotePage._closing;
+    final closing =
+        (pending != null && !pending.isCompleted) ? pending : Completer<void>();
+    RemotePage._closing = closing;
+    try {
+      HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);
+      WidgetsBinding.instance.removeObserver(this);
+      // Close the session up-front. `gFFI.close()` below only calls `sessionClose`
+      // after several awaits (canvas save, image update, the `enable_soft_keyboard`
+      // platform call), so if the app is backgrounded while this page is disposing,
+      // dispose can be suspended before reaching it and the connection is never torn
+      // down. The reconnect then re-attaches to the leaked session and is stuck on
+      // "Connecting...". Dispatching it here makes teardown happen synchronously on
+      // pop; the `sessionClose` in `gFFI.close()` becomes a no-op once removed.
+      unawaited(bind.sessionClose(sessionId: sessionId));
+      // https://github.com/flutter/flutter/issues/64935
+      super.dispose();
+      gFFI.dialogManager.hideMobileActionsOverlay(store: false);
+      gFFI.inputModel.listenToMouse(false);
+      gFFI.imageModel.disposeImage();
+      gFFI.cursorModel.disposeImages();
+      await gFFI.invokeMethod("enable_soft_keyboard", true);
+      _mobileFocusNode.dispose();
+      _physicalFocusNode.dispose();
+      clearWaylandKeyboardPromptSuppressedForConnection(sessionId.toString());
+      _waylandKeyboardGateWorker?.dispose();
+      inputModel.keyboardInputAllowed = true;
+      await gFFI.close();
+      _timer?.cancel();
+      _iosKeyboardWorkaroundTimer?.cancel();
+      gFFI.dialogManager.dismissAll();
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+          overlays: SystemUiOverlay.values);
+      WakelockManager.disable(_uniqueKey);
+      await keyboardSubscription.cancel();
+      removeSharedStates(widget.id);
+      // `on_voice_call_closed` should be called when the connection is ended.
+      // The inner logic of `on_voice_call_closed` will check if the voice call is active.
+      // Only one client is considered here for now.
+      gFFI.chatModel.onVoiceCallClosed("End connection");
+    } finally {
+      closing.complete();
+    }
   }
 
   @override
@@ -1378,8 +1413,11 @@ void showOptions(
     displays.add(const Divider(color: Color(0x33888888)));
   }
 
+  // SuperRemote: a window session is shown scaled to the screen; it has no view style,
+  // resolution, virtual display or privacy mode to choose (docs/DESIGN.md 3.6a).
+  final isWindowSession = gFFI.isWindowSession;
   List<TRadioMenu<String>> viewStyleRadios =
-      await toolbarViewStyle(context, id, gFFI);
+      isWindowSession ? [] : await toolbarViewStyle(context, id, gFFI);
   List<TRadioMenu<String>> imageQualityRadios =
       await toolbarImageQuality(context, id, gFFI);
   List<TRadioMenu<String>> codecRadios = await toolbarCodec(context, id, gFFI);
@@ -1396,8 +1434,9 @@ void showOptions(
   }
 
   List<TToggleMenu> privacyModeList = [];
-  if ((gFFI.ffiModel.pi.features.privacyMode && gFFI.ffiModel.keyboard) ||
-      privacyModeState.isNotEmpty) {
+  if (!isWindowSession &&
+      ((gFFI.ffiModel.pi.features.privacyMode && gFFI.ffiModel.keyboard) ||
+          privacyModeState.isNotEmpty)) {
     privacyModeList = toolbarPrivacyMode(privacyModeState, context, id, gFFI);
     if (privacyModeList.length == 1) {
       displayToggles.add(privacyModeList[0]);
@@ -1504,7 +1543,7 @@ void showOptions(
     }
 
     var popupDialogMenus = List<Widget>.empty(growable: true);
-    final resolution = getResolutionMenu(gFFI, id);
+    final resolution = isWindowSession ? null : getResolutionMenu(gFFI, id);
     if (resolution != null) {
       popupDialogMenus.add(ListTile(
         contentPadding: EdgeInsets.zero,
@@ -1516,7 +1555,8 @@ void showOptions(
         },
       ));
     }
-    final virtualDisplayMenu = getVirtualDisplayMenu(gFFI, id);
+    final virtualDisplayMenu =
+        isWindowSession ? null : getVirtualDisplayMenu(gFFI, id);
     if (virtualDisplayMenu != null) {
       popupDialogMenus.add(ListTile(
         contentPadding: EdgeInsets.zero,

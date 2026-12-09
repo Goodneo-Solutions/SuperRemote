@@ -8,6 +8,7 @@ import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/common/superroute.dart';
 import 'package:flutter_hbb/common/window_session.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/mobile/widgets/window_switch.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
@@ -17,10 +18,13 @@ const kRemoteWindowListTimeout = Duration(seconds: 5);
 
 /// Whether the device of this desktop session can show single windows, and this session may
 /// ask for them: the device answers only a session that has the keyboard and mouse.
+///
+/// On a phone a window session lists them too: there a window replaces the session on the
+/// screen, so another window is chosen from the window session (docs/DESIGN.md 3.6a).
 bool canListRemoteWindows(FFI ffi) =>
-    isDesktop &&
+    (isDesktop || isMobile) &&
     ffi.connType == ConnType.defaultConn &&
-    !ffi.isWindowSession &&
+    (isMobile || !ffi.isWindowSession) &&
     ffi.ffiModel.pi.platformAdditions['sr_window_sessions'] == true &&
     ffi.ffiModel.keyboard;
 
@@ -60,6 +64,11 @@ Future<String> openRemoteWindowFromMain(Map<dynamic, dynamic> args) async {
 
 Future<String> _openRemoteWindow(
     String id, FFI ffi, RemoteWindowEntry window) async {
+  if (isMobile) {
+    if (ffi.windowId == window.id) return '';
+    return switchPhoneSession(ffi, id,
+        windowId: window.id, windowTitle: window.name);
+  }
   final pi = ffi.ffiModel.pi;
   final args = <String, dynamic>{
     'id': id,
@@ -147,6 +156,19 @@ void showRemoteWindowsDialog(String id, FFI ffi) {
 
     Future<void> open(RemoteWindowEntry window) async {
       if (opening != null) return;
+      if (isMobile) {
+        // The page under the list is replaced; the list goes first.
+        done();
+        String refused;
+        try {
+          refused = await _openRemoteWindow(id, ffi, window);
+        } catch (e) {
+          debugPrint('Failed to open the remote window: $e');
+          refused = translate('Failed');
+        }
+        if (refused.isNotEmpty) showToast(refused);
+        return;
+      }
       update(() {
         opening = window.id;
         error = null;
@@ -244,7 +266,9 @@ void showRemoteWindowsDialog(String id, FFI ffi) {
                 ),
               ),
               const SizedBox(width: 12),
-              if (opening == w.id)
+              if (isMobile && ffi.windowId == w.id)
+                Icon(Icons.check_rounded, size: 18, color: srAccent(context))
+              else if (opening == w.id)
                 const SizedBox(
                     width: 16,
                     height: 16,
@@ -286,7 +310,9 @@ void showRemoteWindowsDialog(String id, FFI ffi) {
 
     return CustomAlertDialog(
       title: SrDialogTitle(Icons.web_asset_rounded, translate('Remote windows')),
-      contentBoxConstraints: const BoxConstraints(minWidth: 520, maxWidth: 520),
+      contentBoxConstraints: isMobile
+          ? const BoxConstraints(maxWidth: 520)
+          : const BoxConstraints(minWidth: 520, maxWidth: 520),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -296,7 +322,7 @@ void showRemoteWindowsDialog(String id, FFI ffi) {
               Expanded(
                 child: TextField(
                   controller: search,
-                  autofocus: true,
+                  autofocus: !isMobile,
                   onChanged: (_) => update(() {}),
                   decoration: InputDecoration(
                     isDense: true,
@@ -322,7 +348,12 @@ void showRemoteWindowsDialog(String id, FFI ffi) {
         ],
       ),
       actions: [
-        if (!loading && !noAnswer && supported && windows.isNotEmpty)
+        // A phone shows one window at a time.
+        if (!isMobile &&
+            !loading &&
+            !noAnswer &&
+            supported &&
+            windows.isNotEmpty)
           dialogButton(
             'Open all',
             icon: const Icon(Icons.select_all_rounded),

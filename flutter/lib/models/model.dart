@@ -4147,8 +4147,14 @@ class FFI {
   /// The person's choice for window sessions, kept on this machine: the picture scaled to
   /// the local window (true, the default) or at the remote window's own size, where resizing
   /// the local window resizes the remote one (false).
+  /// A phone always shows the window scaled to its screen (docs/DESIGN.md 3.6a).
   bool get windowSessionScaled =>
+      isMobile ||
       bind.mainGetLocalOption(key: kOptionWindowSessionScaled) != 'N';
+
+  /// A phone's window session: the window's picture size before it was fitted to the phone's
+  /// screen, to give it back; null when it was not fitted.
+  ({int width, int height})? windowSizeBeforeFit;
 
   /// The local window has been given the size of the picture once.
   bool _windowSessionFitted = false;
@@ -4284,6 +4290,7 @@ class FFI {
     closed = false;
     this.windowId = (windowId == null || windowId.isEmpty) ? null : windowId;
     _windowSessionFitted = false;
+    windowSizeBeforeFit = null;
     windowResizer?.dispose();
     windowResizer = isWindowSession
         ? WindowSessionResizer(

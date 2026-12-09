@@ -922,5 +922,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("remote-windows-unsupported-tip", "此裝置無法單獨顯示視窗。"),
         ("remote-windows-no-match-tip", "沒有符合搜尋條件的視窗。"),
         ("Open all", "全部開啟"),
+        ("Whole desktop", "整個桌面"),
+        ("Fit window to phone screen", "視窗符合手機螢幕"),
+        ("Restore window size", "還原視窗大小"),
     ].iter().cloned().collect();
 }

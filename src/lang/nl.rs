@@ -922,5 +922,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("remote-windows-unsupported-tip", "Dit apparaat kan geen afzonderlijke vensters weergeven."),
         ("remote-windows-no-match-tip", "Geen venster komt overeen met de zoekopdracht."),
         ("Open all", "Alles openen"),
+        ("Whole desktop", "Hele bureaublad"),
+        ("Fit window to phone screen", "Venster aan telefoonscherm aanpassen"),
+        ("Restore window size", "Venstergrootte herstellen"),
     ].iter().cloned().collect();
 }

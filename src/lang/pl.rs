@@ -922,5 +922,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("remote-windows-unsupported-tip", "To urządzenie nie może wyświetlać pojedynczych okien."),
         ("remote-windows-no-match-tip", "Żadne okno nie pasuje do wyszukiwania."),
         ("Open all", "Otwórz wszystkie"),
+        ("Whole desktop", "Cały pulpit"),
+        ("Fit window to phone screen", "Dopasuj okno do ekranu telefonu"),
+        ("Restore window size", "Przywróć rozmiar okna"),
     ].iter().cloned().collect();
 }

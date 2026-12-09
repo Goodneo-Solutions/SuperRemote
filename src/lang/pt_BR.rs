@@ -922,5 +922,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("remote-windows-unsupported-tip", "Este dispositivo não pode mostrar janelas individuais."),
         ("remote-windows-no-match-tip", "Nenhuma janela corresponde à pesquisa."),
         ("Open all", "Abrir todas"),
+        ("Whole desktop", "Área de trabalho inteira"),
+        ("Fit window to phone screen", "Ajustar a janela à tela do celular"),
+        ("Restore window size", "Restaurar o tamanho da janela"),
     ].iter().cloned().collect();
 }
