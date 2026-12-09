@@ -370,6 +370,8 @@ pub struct Connection {
     #[cfg(not(target_os = "ios"))]
     offered_drive: Option<crate::drive::Guest>,
     view_camera: bool,
+    // SuperRemote: the slot of the one window this session carries (DESIGN.md 3.6).
+    window_slot: Option<usize>,
     terminal: bool,
     port_forward_socket: Option<Framed<TcpStream, BytesCodec>>,
     port_forward_mux: Option<super::port_forward_mux::PortForwardMux>,
@@ -590,6 +592,7 @@ impl Connection {
             #[cfg(not(target_os = "ios"))]
             offered_drive: None,
             view_camera: false,
+            window_slot: None,
             terminal: false,
             port_forward_socket: None,
             port_forward_mux: None,
@@ -1085,7 +1088,7 @@ impl Connection {
                 Some((instant, value)) = rx_video.recv() => {
                     if !conn.video_ack_required {
                         if let Some(message::Union::VideoFrame(vf)) = &value.union {
-                            video_service::notify_video_frame_fetched(vf.display as usize, id, Some(instant.into()));
+                            video_service::notify_video_frame_fetched(conn.window_slot.unwrap_or(vf.display as usize), id, Some(instant.into()));
                         }
                     }
                     if let Err(err) = conn.stream.send(&value as &Message).await {
@@ -2029,6 +2032,10 @@ impl Connection {
         {
             platform_additions.insert("support_view_camera".into(), json!(true));
         }
+        // SuperRemote: this device offers its windows one at a time.
+        if window_service::supported() {
+            platform_additions.insert("sr_window_sessions".into(), json!(true));
+        }
 
         // Its files can be mounted as a drive by the controller.
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
@@ -2165,6 +2172,22 @@ impl Connection {
 
             try_activate_screen();
 
+            // SuperRemote: a window session has one display, its window's picture.
+            let window_display = self
+                .window_slot
+                .map(|slot| (slot, window_service::display_info(slot)));
+            if let Some((slot, display)) = window_display {
+                match display {
+                    None => res.set_error("The window is not available".to_owned()),
+                    Some(display) => {
+                        self.display_idx = slot;
+                        pi.displays = vec![display];
+                        pi.current_display = 0;
+                        res.set_peer_info(pi);
+                        sub_service = true;
+                    }
+                }
+            } else {
             match super::display_service::update_get_sync_displays_on_login().await {
                 Err(err) => {
                     res.set_error(format!("{}", err));
@@ -2203,6 +2226,7 @@ impl Connection {
                         }
                     }
                 }
+            }
             }
             self.on_remote_authorized();
         }
@@ -2306,8 +2330,16 @@ impl Connection {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 let _h = try_start_record_cursor_pos();
                 self.auto_disconnect_timer = Self::get_auto_disconenct_timer();
-                s.try_add_monitor_service(self.display_idx);
-                s.add_monitor_connection(self.inner.clone(), &noperms, self.display_idx);
+                if let Some(slot) = self.window_slot {
+                    // The pointer's place and the focused display are the desktop's, not the
+                    // window's: a window session is not sent them.
+                    noperms.push(NAME_POS);
+                    noperms.push(NAME_WINDOW_FOCUS);
+                    s.add_window_connection(self.inner.clone(), &noperms, slot);
+                } else {
+                    s.try_add_monitor_service(self.display_idx);
+                    s.add_monitor_connection(self.inner.clone(), &noperms, self.display_idx);
+                }
             }
         }
     }
@@ -2497,6 +2529,13 @@ impl Connection {
     #[inline]
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn input_key(&self, msg: KeyEvent, press: bool) {
+        // SuperRemote: keys go to whatever has the keyboard, so a window session brings its
+        // window to the front first.
+        if press {
+            if let Some(slot) = self.window_slot {
+                window_service::ensure_focused(slot);
+            }
+        }
         // to-do: if is the legacy mode, and the key is function key "LockScreen".
         // Switch to the primary display.
         self.tx_input.send(MessageInput::Key((msg, press))).ok();
@@ -2937,6 +2976,22 @@ impl Connection {
                 return true;
             }
             self.reset_session_scope_for_login();
+            // SuperRemote: a session of one window. It is a desktop session in every right it
+            // needs; only its picture and where its input goes differ.
+            self.window_slot = None;
+            if lr.window_id != 0 {
+                let slot = if lr.union.is_none() && window_service::supported() {
+                    window_service::slot_of(lr.window_id)
+                } else {
+                    None
+                };
+                let Some(slot) = slot else {
+                    self.send_login_error("The window is not available").await;
+                    sleep(1.).await;
+                    return false;
+                };
+                self.window_slot = Some(slot);
+            }
             if !self.check_id_whitelist().await {
                 return false;
             }
@@ -3203,6 +3258,61 @@ impl Connection {
                     self.network_delay = new_delay;
                 }
             }
+        } else if let Some(message::Union::WindowList(l)) = msg.union {
+            // SuperRemote: the device's windows, for a desktop or a window session that is in
+            // and may use the keyboard and mouse - what the list shows, the screen shows too.
+            if l.request && self.authorized && self.is_remote() && self.keyboard {
+                let windows = tokio::task::spawn_blocking(|| {
+                    if !window_service::supported() {
+                        return None;
+                    }
+                    Some(window_service::list())
+                })
+                .await
+                .ok()
+                .flatten();
+                let mut msg_out = Message::new();
+                msg_out.set_window_list(WindowList {
+                    supported: windows.is_some(),
+                    windows: windows
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|w| {
+                            let (width, height) = window_service::picture_size(&w);
+                            WindowEntry {
+                                id: w.id,
+                                app: w.app,
+                                app_id: w.app_id,
+                                title: w.title,
+                                width: width as _,
+                                height: height as _,
+                                minimized: w.minimized,
+                                focused: w.focused,
+                                ..Default::default()
+                            }
+                        })
+                        .collect(),
+                    ..Default::default()
+                });
+                self.send(msg_out).await;
+            }
+        } else if let Some(message::Union::WindowAction(a)) = msg.union {
+            if let (true, true, Some(slot)) = (self.authorized, self.keyboard, self.window_slot) {
+                tokio::task::spawn_blocking(move || {
+                    if a.focus {
+                        window_service::ensure_focused(slot);
+                    }
+                    if a.width > 0 && a.height > 0 {
+                        // Sizes a window could not take anyway are not asked of it.
+                        let (w, h) = (a.width.clamp(64, 16384), a.height.clamp(64, 16384));
+                        if let Err(err) = window_service::resize_picture(slot, w as _, h as _) {
+                            log::warn!("window slot {slot} was not resized: {err}");
+                        }
+                    }
+                })
+                .await
+                .ok();
+            }
         } else if let Some(message::Union::SwitchSidesResponse(_s)) = msg.union {
             #[cfg(feature = "flutter")]
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -3254,6 +3364,36 @@ impl Connection {
                 #[allow(unused_mut)]
                 Some(message::Union::MouseEvent(mut me)) => {
                     if self.is_authed_view_camera_conn() {
+                        return true;
+                    }
+                    // SuperRemote: a window session's positions are its picture's pixels. They
+                    // become desktop positions inside the window; anything outside is dropped.
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    if let Some(slot) = self.window_slot {
+                        let Some((x, y)) = window_service::to_desktop(slot, me.x, me.y) else {
+                            return true;
+                        };
+                        me.x = x;
+                        me.y = y;
+                        if self.peer_keyboard_enabled() && !is_left_up(&me) && me.mask != 0 {
+                            window_service::ensure_focused(slot);
+                        }
+                        if is_left_up(&me) {
+                            CLICK_TIME.store(get_time(), Ordering::SeqCst);
+                        } else {
+                            MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);
+                        }
+                        if self.peer_keyboard_enabled() {
+                            self.input_mouse(
+                                me,
+                                self.inner.id(),
+                                self.lr.my_name.clone(),
+                                self.peer_argb,
+                                true,
+                                false,
+                            );
+                        }
+                        self.update_auto_disconnect_timer();
                         return true;
                     }
                     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -4007,7 +4147,9 @@ impl Connection {
                 },
                 Some(message::Union::Misc(misc)) => match misc.union {
                     Some(misc::Union::SwitchDisplay(s)) => {
-                        self.handle_switch_display(s).await;
+                        if self.window_slot.is_none() {
+                            self.handle_switch_display(s).await;
+                        }
                     }
                     Some(misc::Union::CaptureDisplays(displays)) => {
                         let add = displays.add.iter().map(|d| *d as usize).collect::<Vec<_>>();
@@ -4017,12 +4159,12 @@ impl Connection {
                     }
                     #[cfg(windows)]
                     Some(misc::Union::ToggleVirtualDisplay(t)) => {
-                        if !self.view_camera {
+                        if !self.view_camera && self.window_slot.is_none() {
                             self.toggle_virtual_display(t).await;
                         }
                     }
                     Some(misc::Union::TogglePrivacyMode(t)) => {
-                        if !self.view_camera {
+                        if !self.view_camera && self.window_slot.is_none() {
                             self.toggle_privacy_mode(t).await;
                         }
                     }
@@ -4704,7 +4846,8 @@ impl Connection {
         video_service::refresh();
         self.server.upgrade().map(|s| {
             s.read().unwrap().set_video_service_opt(
-                display.map(|d| (self.video_source(), d)),
+                // A window session's display 0 is its slot.
+                display.map(|d| (self.video_source(), self.window_slot.unwrap_or(d))),
                 video_service::OPTION_REFRESH,
                 super::service::SERVICE_OPTION_VALUE_TRUE,
             );
@@ -4748,11 +4891,15 @@ impl Connection {
         match video_source {
             VideoSource::Monitor => display_service::get_sync_displays().len(),
             VideoSource::Camera => camera::Cameras::get_sync_cameras().len(),
+            // A window session has its one picture and switches to no other.
+            VideoSource::Window => 0,
         }
     }
 
     fn video_source(&self) -> VideoSource {
-        if self.view_camera {
+        if self.window_slot.is_some() {
+            VideoSource::Window
+        } else if self.view_camera {
             VideoSource::Camera
         } else {
             VideoSource::Monitor
@@ -4815,6 +4962,10 @@ impl Connection {
     }
 
     async fn capture_displays(&mut self, add: &[usize], sub: &[usize], set: &[usize]) {
+        if self.window_slot.is_some() {
+            // The controller names its one display, 0; the window stays subscribed as it is.
+            return;
+        }
         let video_source = self.video_source();
         let source_count = Self::video_source_count(video_source);
         // Only add/set can create services; sub only narrows existing subscriptions.

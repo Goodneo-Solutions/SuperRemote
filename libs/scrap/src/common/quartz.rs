@@ -62,7 +62,9 @@ impl crate::TraitCapturer for Capturer {
                         crate::would_block_if_equal(&mut self.saved_raw_data, frame.inner())?;
                         frame.surface_to_bgra(self.height());
                         Ok(Frame::PixelBuffer(PixelBuffer {
-                            frame,
+                            frame: Some(frame),
+                            bytes: &[],
+                            bytes_stride: 0,
                             data: PhantomData,
                             width: self.width(),
                             height: self.height(),
@@ -81,15 +83,36 @@ impl crate::TraitCapturer for Capturer {
 }
 
 pub struct PixelBuffer<'a> {
-    frame: quartz::Frame,
+    // A display's frame is a surface of the system's; SuperRemote's window capture hands
+    // plain bytes (`with_bgra`), and then there is no surface.
+    frame: Option<quartz::Frame>,
+    bytes: &'a [u8],
+    bytes_stride: usize,
     data: PhantomData<&'a [u8]>,
     width: usize,
     height: usize,
 }
 
+impl<'a> PixelBuffer<'a> {
+    /// SuperRemote: a frame that is BGRA bytes, top row first, `stride` bytes a row.
+    pub fn with_bgra(bytes: &'a [u8], width: usize, height: usize, stride: usize) -> Self {
+        PixelBuffer {
+            frame: None,
+            bytes,
+            bytes_stride: stride,
+            data: PhantomData,
+            width,
+            height,
+        }
+    }
+}
+
 impl<'a> crate::TraitPixelBuffer for PixelBuffer<'a> {
     fn data(&self) -> &[u8] {
-        &*self.frame
+        match &self.frame {
+            Some(frame) => &*frame,
+            None => self.bytes,
+        }
     }
 
     fn width(&self) -> usize {
@@ -102,7 +125,10 @@ impl<'a> crate::TraitPixelBuffer for PixelBuffer<'a> {
 
     fn stride(&self) -> Vec<usize> {
         let mut v = Vec::new();
-        v.push(self.frame.stride());
+        v.push(match &self.frame {
+            Some(frame) => frame.stride(),
+            None => self.bytes_stride,
+        });
         v
     }
 

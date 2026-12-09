@@ -81,6 +81,8 @@ pub mod portable_service;
 mod service;
 mod video_qos;
 pub mod video_service;
+// SuperRemote: single windows as a video source.
+pub mod window_service;
 
 #[cfg(all(target_os = "windows", feature = "flutter"))]
 pub mod printer_service;
@@ -117,6 +119,8 @@ pub struct Server {
     connections: ConnMap,
     services: HashMap<String, Box<dyn Service>>,
     id_count: i32,
+    // SuperRemote: the connections that view each window slot.
+    window_viewers: HashMap<usize, std::collections::HashSet<i32>>,
 }
 
 pub type ServerPtr = Arc<RwLock<Server>>;
@@ -128,6 +132,7 @@ pub fn new_for_test() -> ServerPtr {
         connections: HashMap::new(),
         services: HashMap::new(),
         id_count: 1000,
+        window_viewers: HashMap::new(),
     }))
 }
 
@@ -136,6 +141,7 @@ pub fn new() -> ServerPtr {
         connections: HashMap::new(),
         services: HashMap::new(),
         id_count: hbb_common::rand::random::<i32>() % 1000 + 1000, // ensure positive
+        window_viewers: HashMap::new(),
     };
     server.add_service(Box::new(audio_service::new()));
     #[cfg(not(target_os = "ios"))]
@@ -478,6 +484,15 @@ impl Server {
     fn is_video_service_name(name: &str) -> bool {
         name.starts_with(VideoSource::Monitor.service_name_prefix())
             || name.starts_with(VideoSource::Camera.service_name_prefix())
+            || name.starts_with(VideoSource::Window.service_name_prefix())
+    }
+
+    /// SuperRemote: the video service of a window's slot, made when first asked for.
+    pub fn try_add_window_service(&mut self, slot: usize) {
+        let name = video_service::get_service_name(VideoSource::Window, slot);
+        if !self.contains(&name) {
+            self.add_service(Box::new(video_service::new(VideoSource::Window, slot)));
+        }
     }
 
     pub fn try_add_primary_camera_service(&mut self) {
@@ -538,10 +553,45 @@ impl Server {
         self.connections.insert(conn.id(), conn);
     }
 
+    /// SuperRemote: a window session. Every service a desktop session has, with the window's
+    /// picture in place of a display's.
+    pub fn add_window_connection(
+        &mut self,
+        conn: ConnInner,
+        noperms: &Vec<&'static str>,
+        slot: usize,
+    ) {
+        self.try_add_window_service(slot);
+        let window_service_name = video_service::get_service_name(VideoSource::Window, slot);
+        for s in self.services.values() {
+            let name = s.name();
+            if Self::is_video_service_name(&name) && name != window_service_name {
+                continue;
+            }
+            if !noperms.contains(&(&name as _)) {
+                s.on_subscribe(conn.clone());
+            }
+        }
+        self.window_viewers
+            .entry(slot)
+            .or_default()
+            .insert(conn.id());
+        self.connections.insert(conn.id(), conn);
+    }
+
     pub fn remove_connection(&mut self, conn: &ConnInner) {
         for s in self.services.values() {
             s.on_unsubscribe(conn.id());
         }
+        // SuperRemote: a window's slot is given back when its last viewer leaves. Its
+        // service stays, idle, for the next window that takes the slot.
+        self.window_viewers.retain(|slot, viewers| {
+            viewers.remove(&conn.id());
+            if viewers.is_empty() {
+                window_service::release(*slot);
+            }
+            !viewers.is_empty()
+        });
         self.connections.remove(&conn.id());
         #[cfg(target_os = "macos")]
         self.update_enable_retina();

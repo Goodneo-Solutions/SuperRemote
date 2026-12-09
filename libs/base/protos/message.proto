@@ -89,6 +89,8 @@ message LoginRequest {
   // SuperRemote: a session grant from the device's sign-in provider (docs/DESIGN.md §4.2), under a field
   // number RustDesk does not use.
   string provider_grant = 100;
+  // SuperRemote: a session of this one window of the device (DESIGN.md 3.6); 0 = the desktop.
+  uint64 window_id = 101;
 }
 
 message Terminal {
@@ -805,6 +807,34 @@ message TestDelay {
   uint32 target_bitrate = 4;
 }
 
+// SuperRemote: the windows a device offers (DESIGN.md 3.6). The controller asks with
+// `request` set and nothing else; the device answers with the list.
+message WindowEntry {
+  uint64 id = 1;
+  string app = 2;
+  string app_id = 3;
+  string title = 4;
+  int32 width = 5;   // of the picture, in pixels
+  int32 height = 6;
+  bool minimized = 7;
+  bool focused = 8;
+}
+
+message WindowList {
+  bool request = 1;
+  bool supported = 2;
+  repeated WindowEntry windows = 3;
+}
+
+// SuperRemote: what a window session asks of its window.
+message WindowAction {
+  // Resize the window so that its picture has this size in pixels; 0 = no resize.
+  int32 width = 1;
+  int32 height = 2;
+  // Bring the window to the front.
+  bool focus = 3;
+}
+
 message PublicKey {
   bytes asymmetric_value = 1;
   bytes symmetric_value = 2;
@@ -1139,5 +1169,8 @@ message Message {
     PortForwardChannel port_forward_channel = 33;
     // Auto Login: the peer types the password only if it is at its logon or lock screen.
     OSLogin os_login = 34;
+    // SuperRemote: single-window sessions (DESIGN.md 3.6). Field 100 is the link check's.
+    WindowList window_list = 101;
+    WindowAction window_action = 102;
   }
 }
