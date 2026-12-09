@@ -1,0 +1,14 @@
+[package]
+name = "sr_window"
+version = "0.1.0"
+edition = "2021"
+description = "SuperRemote: the windows of this machine - listed, captured one at a time, focused and resized"
+license = "AGPL-3.0"
+
+[dependencies]
+
+# macOS: ScreenCaptureKit and the window list.
+[target.'cfg(target_os = "macos")'.dependencies]
+
+# Windows: Windows.Graphics.Capture and the window list.
+[target.'cfg(target_os = "windows")'.dependencies]
