@@ -2422,6 +2422,8 @@ class CanvasModel with ChangeNotifier {
   double? _windowSessionScale(int displayWidth, int displayHeight) {
     final ffi = parent.target;
     if (ffi == null || !ffi.isWindowSession) return null;
+    // Scaled: the picture fits the local window, as the adaptive style computes it.
+    if (ffi.windowSessionScaled) return null;
     return windowSessionCanvasScale(
       content: size,
       width: displayWidth,
@@ -2432,17 +2434,21 @@ class CanvasModel with ChangeNotifier {
 
   updateViewStyle({refreshMousePos = true, notify = true}) async {
     final isWindowSession = parent.target?.isWindowSession == true;
-    // A window session always shows its window at the window's own size; the peer's view style
-    // is the desktop session's and is neither read nor changed.
+    // A window session shows its window at the window's own size, or - the person's choice
+    // for window sessions - scaled to the local window. The peer's view style is the desktop
+    // session's and is neither read nor changed.
+    final scaled = isWindowSession && parent.target!.windowSessionScaled;
     final style = isWindowSession
-        ? kRemoteViewStyleOriginal
+        ? (scaled ? kRemoteViewStyleAdaptive : kRemoteViewStyleOriginal)
         : await bind.sessionGetViewStyle(sessionId: sessionId);
     if (style == null) {
       return;
     }
 
     updateSize();
-    if (isWindowSession) {
+    // Scaled, a resize of the local window changes the picture's size on screen only; at
+    // the window's own size it resizes the remote window.
+    if (isWindowSession && !scaled) {
       parent.target?.windowResizer?.onContentSize(size);
     }
     final displayWidth = getDisplayWidth();
@@ -2516,7 +2522,9 @@ class CanvasModel with ChangeNotifier {
   tryUpdateScrollStyle(Duration duration, String? style) async {
     if (_scrollStyle == ScrollStyle.scrollauto) return;
     if (parent.target?.isWindowSession == true) {
-      style ??= kRemoteViewStyleOriginal;
+      style ??= parent.target!.windowSessionScaled
+          ? kRemoteViewStyleAdaptive
+          : kRemoteViewStyleOriginal;
     }
     style ??= await bind.sessionGetViewStyle(sessionId: sessionId);
     if (style != kRemoteViewStyleOriginal && style != kRemoteViewStyleCustom) {
@@ -2853,7 +2861,7 @@ class CanvasModel with ChangeNotifier {
         _windowSessionScale(getDisplayWidth(), getDisplayHeight());
     _scale = windowScale ?? _scale;
     _resetCanvasOffset(getDisplayWidth(), getDisplayHeight());
-    if (windowScale == null) {
+    if (windowScale == null && parent.target?.isWindowSession != true) {
       bind.sessionSetViewStyle(
           sessionId: sessionId, value: _lastViewStyle.style);
     }
@@ -4136,6 +4144,22 @@ class FFI {
   String? windowId;
   bool get isWindowSession => windowId != null;
 
+  /// The person's choice for window sessions, kept on this machine: the picture scaled to
+  /// the local window (true) or at the remote window's own size, where resizing the local
+  /// window resizes the remote one (false, the default).
+  bool get windowSessionScaled =>
+      bind.mainGetLocalOption(key: kOptionWindowSessionScaled) == 'Y';
+
+  Future<void> setWindowSessionScaled(bool scaled) async {
+    await bind.mainSetLocalOption(
+        key: kOptionWindowSessionScaled, value: scaled ? 'Y' : '');
+    if (!scaled) {
+      // Back at its own size: the local window takes the picture's size again.
+      await fitWindowSession?.call();
+    }
+    await canvasModel.updateViewStyle();
+  }
+
   /// Follows the person's resizes of a window session's local window.
   WindowSessionResizer? windowResizer;
 
@@ -4152,7 +4176,8 @@ class FFI {
     if (resizer == null) return;
     final d = ffiModel.pi.tryGetDisplayIfNotAllDisplay(display: 0);
     if (d == null) return;
-    if (resizer.onPicture(d.width, d.height, d.scale)) {
+    // Scaled, the local window keeps the size the person gave it.
+    if (resizer.onPicture(d.width, d.height, d.scale) && !windowSessionScaled) {
       fitWindowSession?.call();
     }
   }

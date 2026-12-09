@@ -916,5 +916,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("remote-windows-no-answer-tip", "设备在 5 秒内没有应答。"),
         ("remote-windows-unsupported-tip", "此设备无法单独显示窗口。"),
         ("remote-windows-no-match-tip", "没有符合搜索条件的窗口。"),
+        ("Open all", "全部打开"),
     ].iter().cloned().collect();
 }

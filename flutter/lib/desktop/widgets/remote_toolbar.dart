@@ -2054,7 +2054,23 @@ class _DisplayMenuState extends State<_DisplayMenu> {
       // of that size; it has no view style, display resolution, virtual display or privacy
       // mode to choose. Quality, codec and the other toggles stay.
       if (ffi.isWindowSession) {
+        final scaled = ffi.windowSessionScaled;
         return <Widget>[
+          // At its own size, resizing this window resizes the remote one; scaled, the
+          // picture follows this window and the remote window keeps its size.
+          RdoMenuButton<bool>(
+              value: false,
+              groupValue: scaled,
+              onChanged: (_) => ffi.setWindowSessionScaled(false),
+              ffi: ffi,
+              child: Text(translate('Scale original'))),
+          RdoMenuButton<bool>(
+              value: true,
+              groupValue: scaled,
+              onChanged: (_) => ffi.setWindowSessionScaled(true),
+              ffi: ffi,
+              child: Text(translate('Scale adaptive'))),
+          Divider(),
           imageQuality(),
           codec(),
           cursorToggles(),

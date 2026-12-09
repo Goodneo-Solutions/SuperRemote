@@ -520,6 +520,14 @@ OpenUU's; the code is ours and follows this fork's own structure.
   opens it as a session of its own. A window session started without a window lists them first. Starting an
   application that is not running, per-application sound, a Dock or task bar entry per remote application, and
   fitting a window to a phone are not in this round.
+- **Own size or scaled** (product owner 2026-12-09: "窗口独立远程为何不能选Scale模式"). A window session's display
+  menu has the two choices, kept on the controller for all window sessions (local option
+  `window-session-scaled`): at the window's own size, where resizing the local window resizes the remote one
+  (the default), or scaled to the local window, where the remote window keeps its size and the local window is
+  not fitted to the picture.
+- **Open all** (product owner 2026-12-09: "我是否能一次性打开所有窗口"). The list's Open all opens every window it
+  shows that is not minimized, each in a window of its own, at most 12 at once (each is a connection), and stops
+  at the first one the device refuses.
 - **Order of work.** (1) `sr_window` on macOS and Windows; (2) the video source and the session kind on the
   device; (3) the controller: the list, the session window, resize; (4) a run between two machines.
 

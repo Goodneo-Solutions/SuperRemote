@@ -298,3 +298,6 @@ class WindowSessionResizer {
     _timer = null;
   }
 }
+
+/// The most windows "Open all" opens at once: each is a connection of its own.
+const int kRemoteWindowsOpenAllMax = 12;

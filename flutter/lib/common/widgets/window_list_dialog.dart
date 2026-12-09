@@ -168,6 +168,38 @@ void showRemoteWindowsDialog(String id, FFI ffi) {
       }
     }
 
+    // Every window the list shows that is not minimized, one after the other, each in a
+    // window of its own. It stops at the first one the device refuses.
+    Future<void> openAll() async {
+      if (opening != null) return;
+      final all = filterRemoteWindows(windows, search.text)
+          .where((w) => !w.minimized)
+          .take(kRemoteWindowsOpenAllMax)
+          .toList();
+      if (all.isEmpty) return;
+      for (final window in all) {
+        update(() {
+          opening = window.id;
+          error = null;
+        });
+        String refused;
+        try {
+          refused = await _openRemoteWindow(id, ffi, window);
+        } catch (e) {
+          debugPrint('Failed to open the remote window: $e');
+          refused = translate('Failed');
+        }
+        if (refused.isNotEmpty) {
+          update(() {
+            opening = null;
+            error = refused;
+          });
+          return;
+        }
+      }
+      done();
+    }
+
     Widget line(String text) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 28),
           child: Center(
@@ -290,6 +322,12 @@ void showRemoteWindowsDialog(String id, FFI ffi) {
         ],
       ),
       actions: [
+        if (!loading && !noAnswer && supported && windows.isNotEmpty)
+          dialogButton(
+            'Open all',
+            icon: const Icon(Icons.select_all_rounded),
+            onPressed: opening == null ? openAll : null,
+          ),
         dialogButton(
           'Close',
           icon: const Icon(Icons.close_rounded),

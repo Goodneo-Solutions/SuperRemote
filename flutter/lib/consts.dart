@@ -730,3 +730,6 @@ extension WindowsTargetExt on int {
 }
 
 const kCheckSoftwareUpdateFinish = 'check_software_update_finish';
+
+// SuperRemote: window sessions show their picture scaled to the local window (docs/DESIGN.md 3.6).
+const String kOptionWindowSessionScaled = "window-session-scaled";
