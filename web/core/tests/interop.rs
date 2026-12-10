@@ -865,13 +865,20 @@ fn a_wrong_password_is_asked_for_again_on_the_same_connection() {
         let again = sent(&mut device, &controller.login("secret"));
         assert_eq!(&again.login_request().password[..], &app_password_proof("secret")[..]);
     }
-    // Any other refusal ends the session.
+    // The device asks its person to accept: the connection stays, nothing fails.
     let mut msg = web_msg::Message::new();
     let mut lresp = web_msg::LoginResponse::new();
     lresp.set_error("No Password Access".to_owned());
     msg.set_login_response(lresp);
     let actions = controller.relay_in(&device.enc(&msg.write_to_bytes().unwrap()));
-    assert_eq!(actions, vec![Action::Failed("No Password Access".to_owned())]);
+    assert_eq!(actions, vec![Action::AwaitingAccept]);
+    // Any other refusal ends the session.
+    let mut msg = web_msg::Message::new();
+    let mut lresp = web_msg::LoginResponse::new();
+    lresp.set_error("Connection not allowed".to_owned());
+    msg.set_login_response(lresp);
+    let actions = controller.relay_in(&device.enc(&msg.write_to_bytes().unwrap()));
+    assert_eq!(actions, vec![Action::Failed("Connection not allowed".to_owned())]);
 }
 
 #[test]

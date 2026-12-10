@@ -130,6 +130,7 @@ fn pack(actions: Vec<Action>) -> Vec<u8> {
             }
             Action::Audio(data) => (34, data),
             Action::PasswordWanted(text) => (16, text.into_bytes()),
+            Action::AwaitingAccept => (17, Vec::new()),
             Action::Displays { current, displays } => {
                 let list: Vec<String> = displays
                     .iter()

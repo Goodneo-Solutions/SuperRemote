@@ -118,6 +118,10 @@ pub enum Action {
     /// The device wants its password (again): none was given, or the one given was wrong. The
     /// text is the device's. The page answers with [`Controller::login`].
     PasswordWanted(String),
+    /// The device asks the person at it to accept this session (an attended session: a help grant,
+    /// or a device that takes no password). The connection stays; the session starts with
+    /// [`Action::Connected`] once they accept, and the device closes it if they decline.
+    AwaitingAccept,
     /// The session cannot go on. The text is for the person.
     Failed(String),
     /// The person at the device asks for voice (SRM34). The page asks its person and answers
@@ -310,6 +314,9 @@ pub struct Controller {
 }
 
 /// The device's answers to a login that another password can mend.
+/// The device's answer while its person decides on an attended session (RustDesk's own text).
+const NO_PASSWORD_ACCESS: &str = "No Password Access";
+
 fn wants_password(error: &str) -> bool {
     matches!(error, "Wrong Password" | "Empty Password")
 }
@@ -858,6 +865,11 @@ impl Controller {
             {
                 // The device keeps the connection for another try.
                 vec![Action::PasswordWanted(lr.error().to_owned())]
+            }
+            message::Union::LoginResponse(lr) if lr.has_error() && lr.error() == NO_PASSWORD_ACCESS => {
+                // As RustDesk's own controller: the device waits for its person and keeps the
+                // connection; its LoginResponse with the peer's info follows the acceptance.
+                vec![Action::AwaitingAccept]
             }
 
             message::Union::LoginResponse(mut lr) => {

@@ -3156,9 +3156,10 @@ impl Connection {
                     Some(claims)
                 }
                 crate::provider::Admission::Help(claims) => {
-                    // SuperRemote (SRM35): staff of the provider for the help request this device
-                    // claimed. Attended: the person at the device accepts by hand, and the
-                    // connection window names the staff member and the provider.
+                    // SuperRemote (SRM35, amended 2026-12-10): staff of the provider for the help
+                    // request this device claimed. The visitor asked for full control and opened
+                    // this app with the request's one-time code, so the session starts without a
+                    // second acceptance; the connection window names the staff member and has End.
                     log::info!(
                         "help grant {} of account {} ({}) for help request {}",
                         claims.id,
@@ -3168,14 +3169,15 @@ impl Connection {
                     );
                     let host = crate::help::host_of(&claims);
                     self.help = Some((claims.request.clone(), host));
+                    if !self.send_logon_response_and_keep_alive().await {
+                        return false;
+                    }
                     let name = if claims.account_name.is_empty() {
                         lr.my_name.clone()
                     } else {
                         claims.account_name.clone()
                     };
-                    self.try_start_cm(lr.my_id.clone(), name, false);
-                    self.send_login_error(crate::client::LOGIN_MSG_NO_PASSWORD_ACCESS)
-                        .await;
+                    self.try_start_cm(lr.my_id.clone(), name, self.authorized);
                     return true;
                 }
                 crate::provider::Admission::Refused(reason) => {

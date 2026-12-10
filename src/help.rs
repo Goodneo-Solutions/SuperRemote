@@ -134,13 +134,21 @@ pub struct Session {
     pub wait_until: i64,
     /// The help connections open now.
     pub connections: usize,
-    /// A connection came: the session ends with the last one.
+    /// A connection came: the session ends a while after the last one closed.
     pub connected: bool,
+    /// After the last connection closed: until when the staff may connect again with a new grant.
+    pub idle_until: i64,
 }
+
+/// How long a help session stays after its last connection closed, so a connection the staff's
+/// browser lost can be opened again with a new one-time grant (2026-12-10).
+pub const RECONNECT_GRACE_S: i64 = 120;
 
 impl Session {
     fn alive(&self, now: i64) -> bool {
-        self.connections > 0 || (!self.connected && now <= self.wait_until)
+        self.connections > 0
+            || (!self.connected && now <= self.wait_until)
+            || (self.connected && now <= self.idle_until)
     }
 }
 
@@ -194,6 +202,7 @@ pub fn session_from(
         wait_until: now + WAIT_SECS,
         connections: 0,
         connected: false,
+        idle_until: 0,
     })
 }
 
@@ -314,18 +323,20 @@ pub fn host_of(claims: &Claims) -> String {
         .unwrap_or_default()
 }
 
-/// A help connection closed: the session ends with its last one, so nothing reaches the device
-/// through it afterwards.
+/// A help connection closed. With its last one the session waits [`RECONNECT_GRACE_S`] for the
+/// staff to connect again (each time with a new one-time grant), then nothing reaches the device
+/// through it.
 pub fn disconnected(request: &str) {
     let mut session = SESSION.lock().unwrap();
     if let Some(s) = session.as_mut().filter(|s| s.request == request) {
         s.connections = s.connections.saturating_sub(1);
         if s.connections == 0 {
+            s.idle_until = now() + RECONNECT_GRACE_S;
             log::info!(
-                "help session for request {} ended with its last connection",
-                request
+                "help session for request {}: last connection closed, open for {} s more",
+                request,
+                RECONNECT_GRACE_S
             );
-            *session = None;
         }
     }
 }
@@ -537,9 +548,31 @@ mod tests {
             ),
             None
         );
-        // Once a connection came and left, the session is over even within the wait.
+        // A connection that came and left: the staff may connect again with a new grant until the
+        // grace after the last one is over (2026-12-10).
+        let lost = Session {
+            connected: true,
+            idle_until: NOW + RECONNECT_GRACE_S,
+            connections: 0,
+            wait_until: NOW - 1,
+            ..s.clone()
+        };
+        assert!(matches!(
+            decide(
+                Some(&lost),
+                &mut used,
+                &help_grant("h-9", "rh_abc", "help"),
+                true,
+                ID,
+                KEY,
+                NOW
+            ),
+            Some(Admission::Help(_))
+        ));
+        // Past the grace the session is over, even within the first wait.
         let over = Session {
             connected: true,
+            idle_until: NOW - 1,
             connections: 0,
             ..s.clone()
         };
@@ -558,6 +591,7 @@ mod tests {
         // A connection open past the wait keeps the session for a second staff member.
         let open = Session {
             connected: true,
+            idle_until: 0,
             connections: 1,
             wait_until: NOW - 1,
             ..s

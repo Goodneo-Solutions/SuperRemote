@@ -149,6 +149,10 @@ class Session {
           if (this.o.onPassword) this.o.onPassword(text(payload));
           else this._fail(text(payload));
           break;
+        case 17:
+          // The person at the device is asked to accept; the session starts when they do.
+          this._state('awaiting-accept');
+          break;
         default: this._action(kind, payload);
       }
     }
