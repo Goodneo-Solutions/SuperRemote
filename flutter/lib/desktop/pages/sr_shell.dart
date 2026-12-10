@@ -772,17 +772,26 @@ class _MachineCardState extends State<_MachineCard> {
             const Spacer(),
             Row(
               children: [
+                // An icon, not the word: a narrow card wrapped the word letter by letter.
                 Expanded(
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: SrColors.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(9)),
+                  child: Tooltip(
+                    message: translate('Desktop'),
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: SrColors.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        minimumSize: const Size(44, 36),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(9)),
+                      ),
+                      onPressed: enabled ? () => widget.onOpen() : null,
+                      child: Semantics(
+                        label: translate('Desktop'),
+                        child: const Icon(Icons.desktop_windows_rounded,
+                            size: 18),
+                      ),
                     ),
-                    onPressed: enabled ? () => widget.onOpen() : null,
-                    child: Text(translate('Desktop')),
                   ),
                 ),
                 const SizedBox(width: 8),
