@@ -1,3 +1,16 @@
+# 0.2.9
+
+## Remote help
+
+- **Help from a website**: a visitor on a website that offers remote help can be joined by the site's support staff, typing with each other and sending files over a post-quantum encrypted channel.
+- **Screen and pointing**: when staff ask, the visitor may share their screen; staff can point and draw circles and arrows on it. The visitor's computer is never operated from a shared screen.
+- **Full control**: the visitor may allow full control by opening SuperRemote with a one-time link. The app names the staff member, shows End at all times, and keeps nothing after the help session ends. Not on iPhone or iPad.
+- **Help requests in the app**: staff signed in with a provider that offers remote help see its open requests and connect once the visitor allows full control.
+
+## Voice
+
+- **Voice in a session**: either side of a session may ask to talk by voice, in the app and in the browser. Voice starts only after the other side accepts, can be muted and ended at any time, and is never accepted automatically.
+
 # 0.2.8
 
 ## Single windows
