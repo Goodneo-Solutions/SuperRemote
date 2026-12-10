@@ -95,6 +95,14 @@ permissions from Superroute, audit, post-quantum security, device operations and
   for a window that stays on top of the others, and come back, without the session ending (§3.2d). The idea is
   after OpenUU's web client (MIT); the code is this repository's own. Installing as an app (PWA) is the
   embedding page's matter, not the library's.
+- **SRM34 — Voice in a session (product owner 2026-12-09: "使用 SuperRemote 远程操作时，也可以支持语音对话（默认不打开，
+  打开需要对方手工同意）").** Every session may have voice. It is off at the start. Either side may ask, and it
+  starts only when the other person accepts by hand (§3.7).
+- **SRM35 — Help sessions (product owner 2026-12-09).** A provider may open help sessions for visitors of its
+  clients' websites. With no install, typing, voice and screen sharing from the browser: staff point and never
+  operate. With full control, the regular SuperRemote app joins the same session ("访客直接下载 SuperRemote 如果选
+  完全控制"), with no quick-support program. Everything goes over SuperRemote's post-quantum channel, never WebRTC
+  media (§3.8).
 
 ## 2. What RustDesk gives us (the base)
 
@@ -588,6 +596,66 @@ window sessions are refused by the same devices.
   of its own with a session of its own, so it can be placed anywhere, and a pop-out window or one kept on top
   works for it as for a display. Not in this round: Open all in the browser, fitting a window to a browser
   window, and starting an application that is not running.
+
+### 3.7 Voice in a session (SRM34, settled 2026-12-09; not built)
+
+Product owner, 2026-12-09: "使用 SuperRemote 远程操作时，也可以支持语音对话（默认不打开，打开需要对方手工同意）".
+
+- **Settled:** voice is available in every session. It is off when a session starts. Either side may ask for it,
+  and it starts only when the person on the other side accepts by hand. Either side can end it at any time.
+- **Proposal for the build:**
+  - RustDesk's voice call (`VoiceCallRequest` / `VoiceCallResponse`, Opus over the session's own connection) is
+    kept as the transport, so voice is as post-quantum as the session (SRM16).
+  - Today only the controlling side asks and the device's connection window answers. SuperRemote adds the other
+    direction: the person at the device may ask from the connection window, and the controller shows the request
+    with **Accept** / **Decline**.
+  - Nothing is ever accepted by itself: no setting, and no exception for unattended devices. A device with nobody
+    at it simply never accepts.
+  - While voice is on, both sides show it and a **Mute** / **End voice** control.
+  - The browser (`web/`): the core carries the same messages. The page records and plays audio with the browser's
+    own capture and WebCodecs Opus, never WebRTC media, so voice stays inside the encrypted session.
+    `DesktopSession` gains `requestVoice()`, `endVoice()`, `mute(on)` and the events `voice-request`,
+    `voice-on` and `voice-off`.
+  - A provider is told nothing of the voice itself, only that the session had voice (start and end times) for
+    its session records. Voice is never recorded.
+
+### 3.8 Help sessions (SRM35, settled 2026-12-09; not built)
+
+Product owner, 2026-12-09: a client puts a help button on its website. A visitor who clicks it gets help from the
+client's staff, by typing and voice, and with remote support either from the browser or, for full control, with
+SuperRemote, which the visitor downloads ("访客直接下载 SuperRemote 如果选完全控制"). The provider's side (the
+button, who may answer, the ticket) is the provider's design; for Superroute, its
+`docs/SUPERREMOTE-HELP-DESIGN.md`. What SuperRemote itself does:
+
+- **Settled:** two levels. With no install, the visitor shares a screen from the browser; staff see it and point on
+  it, and do not operate it. With full control, the regular SuperRemote app joins the same help session; there is
+  no separate quick-support program. Typing, voice and screen sharing all travel over SuperRemote's post-quantum
+  channel, also in the browser, and never over WebRTC media. Several staff may be in one help session at once
+  (product owner, 2026-12-09: "允许多个客服同时进入，可以上传文件"). Files may be sent in the help chat: in the
+  browser they are the provider's (Superroute keeps them with the ticket). During full control the app's own
+  file transfer works as in any session.
+- **Proposals for the build:**
+  - **Several staff:** each gets their own encrypted channel to the shared side. One points or controls at a
+    time; the others watch until they take over.
+  - **A help session is a relay room for one help request.** The provider issues a grant for each participant:
+    the visitor's page, each staff member and, later, the visitor's app. The room carries the encrypted channel
+    of each participant to the staff member's side. The relay sees ciphertext only, as for every session (§5).
+  - **The browser as the shared side.** The web core gets a sharer role. The visitor's page captures the chosen
+    screen (`getDisplayMedia`), encodes it with WebCodecs (VP9, else VP8) and sends it as video frames of the
+    session protocol, together with chat messages and voice (SRM34). The staff side decodes it as it decodes a
+    device's screen.
+  - **Pointing in a help session:** the staff side sends pointer positions and short marks as a message of their
+    own, which the sharer draws over its page or its preview. Input events are never sent to a sharer: a browser
+    cannot be controlled, and the sharer refuses them.
+  - **Full control: `superremote://help/<request>?code=<join code>`.** The app exchanges the one-time join code
+    with the provider for a help grant. It then opens an attended session as the controlled side. The connection
+    window shows the provider's name for the staff member and **End**. It is not bound to any owner and accepts no
+    other connection through the help grant. Nothing of it stays after the session: no saved password and no
+    unattended access. A device that is already bound (SRM18) stays bound to its own owner and is never moved.
+  - Controlled platforms are those of SRM1 (macOS, Windows, Linux, Android). On an iPhone or iPad the app can join
+    for typing, voice and screen viewing only.
+  - **Chat** uses RustDesk's chat message over the same channel. The provider keeps the text (for Superroute, as
+    ticket comments).
 
 ## 4. Access: without an account, or through a sign-in provider
 
