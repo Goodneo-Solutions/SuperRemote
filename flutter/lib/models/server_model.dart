@@ -616,6 +616,21 @@ class ServerModel with ChangeNotifier {
     );
   }
 
+  /// SuperRemote (SRM34): the person at the device asks the controller for voice. Shown as
+  /// waiting until the controller answers.
+  void requestVoiceCall(Client client) {
+    bind.cmRequestVoiceCall(id: client.id);
+    client.outgoingVoiceCall = true;
+    notifyListeners();
+  }
+
+  /// SuperRemote (SRM34): mutes or unmutes the microphone of this device in the voice call.
+  void muteVoiceCall(Client client, bool muted) {
+    bind.cmMuteVoiceCall(id: client.id, muted: muted);
+    client.voiceMuted = muted;
+    notifyListeners();
+  }
+
   handleVoiceCall(Client client, bool accept) {
     parent.target?.invokeMethod("cancel_notification", client.id);
     bind.cmHandleIncomingVoiceCall(id: client.id, accept: accept);
@@ -761,6 +776,8 @@ class ServerModel with ChangeNotifier {
       if (index != -1) {
         _clients[index].inVoiceCall = client.inVoiceCall;
         _clients[index].incomingVoiceCall = client.incomingVoiceCall;
+        _clients[index].outgoingVoiceCall = client.outgoingVoiceCall;
+        _clients[index].voiceMuted = client.voiceMuted;
         if (client.incomingVoiceCall) {
           if (isAndroid) {
             showVoiceCallDialog(client);
@@ -828,6 +845,11 @@ class Client {
   bool fromSwitch = false;
   bool inVoiceCall = false;
   bool incomingVoiceCall = false;
+  // SuperRemote (SRM34): this device asked for voice; its microphone is muted.
+  bool outgoingVoiceCall = false;
+  bool voiceMuted = false;
+  // SuperRemote (SRM35): the provider's host when this is a help connection, else empty.
+  String help = "";
 
   RxInt unreadChatMessageCount = 0.obs;
 
@@ -857,6 +879,9 @@ class Client {
     fromSwitch = json['from_switch'];
     inVoiceCall = json['in_voice_call'];
     incomingVoiceCall = json['incoming_voice_call'];
+    outgoingVoiceCall = json['outgoing_voice_call'] ?? false;
+    voiceMuted = json['voice_muted'] ?? false;
+    help = json['help'] ?? '';
   }
 
   Map<String, dynamic> toJson() {
@@ -882,6 +907,9 @@ class Client {
     data['from_switch'] = fromSwitch;
     data['in_voice_call'] = inVoiceCall;
     data['incoming_voice_call'] = incomingVoiceCall;
+    data['outgoing_voice_call'] = outgoingVoiceCall;
+    data['voice_muted'] = voiceMuted;
+    data['help'] = help;
     return data;
   }
 

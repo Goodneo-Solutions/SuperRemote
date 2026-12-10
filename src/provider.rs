@@ -120,6 +120,9 @@ fn store(new: State) {
 pub enum Admission {
     /// A valid grant: the session opens for this account without a password.
     Granted(Claims),
+    /// A help grant for the help session the device runs (docs/DESIGN.md §3.8): the person at
+    /// the device accepts the connection by hand.
+    Help(Claims),
     /// Refused, with what the controller is told.
     Refused(String),
     /// No grant, and the device takes a password as RustDesk does.
@@ -176,6 +179,10 @@ pub fn decide(
 
 /// The device's answer to a login request.
 pub fn admit_login(lr: &LoginRequest) -> Admission {
+    // A help session's own grants first; any other grant and any other login as before.
+    if let Some(answer) = crate::help::admit_login(&lr.provider_grant, lr.union.is_none()) {
+        return answer;
+    }
     decide(
         &state(),
         &mut USED.lock().unwrap(),

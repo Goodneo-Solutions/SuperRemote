@@ -13,13 +13,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/superroute.dart';
+import 'package:flutter_hbb/common/superremote_help.dart';
 import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
-enum SrSection { machines, connect, device }
+enum SrSection { machines, connect, device, help }
 
 class SrShell extends StatefulWidget {
   /// Connecting by ID: the ID field and the lists of peers.
@@ -69,6 +70,7 @@ class _SrShellState extends State<SrShell> {
                 const _MachinesPage(),
                 widget.connectPage,
                 _DevicePage(notices: widget.deviceNotices),
+                const _HelpPage(),
               ],
             ),
           ),
@@ -123,6 +125,19 @@ class _Rail extends StatelessWidget {
               selected: section == SrSection.device,
               onTap: () => onSelect(SrSection.device),
             ),
+          // SuperRemote (SRM35): only while the provider answers the help list for this person.
+          Obx(() {
+            final account = SuperrouteAccount.instance;
+            if (!account.signedIn.value || !account.helpOffered.value) {
+              return const SizedBox.shrink();
+            }
+            return _RailItem(
+              icon: Icons.support_agent_rounded,
+              label: translate('Remote help'),
+              selected: section == SrSection.help,
+              onTap: () => onSelect(SrSection.help),
+            );
+          }),
           const Spacer(),
           if (!bind.isDisableSettings())
             _RailItem(
@@ -206,6 +221,40 @@ BoxDecoration _cardDecoration(BuildContext context, {bool hover = false}) =>
     srCardDecoration(context, hover: hover);
 
 Color _muted(BuildContext context) => srMuted(context);
+
+// --- Help requests (SRM35) ---
+
+class _HelpPage extends StatelessWidget {
+  const _HelpPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final account = SuperrouteAccount.instance;
+      if (!account.signedIn.value || !account.helpOffered.value) {
+        return const SizedBox.shrink();
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _pageTitle(context, translate('Help requests'), actions: [
+            IconButton(
+              tooltip: translate('Refresh'),
+              onPressed: () => account.loadHelpRequests(),
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+          ]),
+          const Expanded(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(28, 8, 28, 16),
+              child: HelpRequestsView(),
+            ),
+          ),
+        ],
+      );
+    });
+  }
+}
 
 // --- Machines ---
 

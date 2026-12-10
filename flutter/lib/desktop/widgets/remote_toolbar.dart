@@ -3258,13 +3258,34 @@ class _VoiceCallMenu extends StatelessWidget {
       return [
         audioInput,
         Divider(),
+        // SuperRemote (SRM34): Mute / End voice on both sides.
         MenuButton(
-          child: Text(translate('End call')),
+          child: Text(translate(
+              ffi.chatModel.voiceMuted.value ? 'Unmute' : 'Mute')),
+          onPressed: () =>
+              ffi.chatModel.muteVoiceCall(!ffi.chatModel.voiceMuted.value),
+          ffi: ffi,
+        ),
+        MenuButton(
+          child: Text(translate('End voice')),
           onPressed: () => bind.sessionCloseVoiceCall(sessionId: ffi.sessionId),
           ffi: ffi,
         ),
       ];
     }
+
+    incomingChildrenGetter(_IconSubmenuButtonState state) => [
+          MenuButton(
+            child: Text(translate('Accept')),
+            onPressed: () => ffi.chatModel.answerVoiceCall(true),
+            ffi: ffi,
+          ),
+          MenuButton(
+            child: Text(translate('Decline')),
+            onPressed: () => ffi.chatModel.answerVoiceCall(false),
+            ffi: ffi,
+          ),
+        ];
 
     return Obx(
       () {
@@ -3273,11 +3294,20 @@ class _VoiceCallMenu extends StatelessWidget {
             return buildCallWaiting(context);
           case VoiceCallStatus.connected:
             return _IconSubmenuButton(
-              tooltip: 'Voice call',
+              tooltip: ffi.chatModel.voiceMuted.value ? 'Muted' : 'Voice on',
               svg: 'assets/voice_call.svg',
               color: _ToolbarTheme.blueColor,
               hoverColor: _ToolbarTheme.hoverBlueColor,
               menuChildrenGetter: menuChildrenGetter,
+              ffi: ffi,
+            );
+          case VoiceCallStatus.incoming:
+            return _IconSubmenuButton(
+              tooltip: 'voice-request-from-device-tip',
+              svg: 'assets/voice_call.svg',
+              color: _ToolbarTheme.redColor,
+              hoverColor: _ToolbarTheme.hoverRedColor,
+              menuChildrenGetter: incomingChildrenGetter,
               ffi: ffi,
             );
           default:

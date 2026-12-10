@@ -855,7 +855,7 @@ class ConnectionManager extends StatelessWidget {
                           style: Theme.of(context).textTheme.bodyMedium,
                         ).marginOnly(bottom: 5),
                   client.authorized
-                      ? _buildDisconnectButton(client)
+                      ? _buildDisconnectButton(serverModel, client)
                       : _buildNewConnectionHint(serverModel, client),
                   if (client.incomingVoiceCall && !client.inVoiceCall)
                     ..._buildNewVoiceCallHint(context, serverModel, client),
@@ -863,7 +863,7 @@ class ConnectionManager extends StatelessWidget {
             .toList());
   }
 
-  Widget _buildDisconnectButton(Client client) {
+  Widget _buildDisconnectButton(ServerModel serverModel, Client client) {
     final disconnectButton = FilledButton.icon(
       style: srPrimaryButtonStyle().copyWith(
           backgroundColor: const MaterialStatePropertyAll(SrColors.danger)),
@@ -872,22 +872,47 @@ class ConnectionManager extends StatelessWidget {
         bind.cmCloseConnection(connId: client.id);
         gFFI.invokeMethod("cancel_notification", client.id);
       },
-      label: Text(translate("Disconnect")),
+      // SuperRemote (SRM35): a help session ends here, and with it the help.
+      label: Text(translate(client.help.isNotEmpty ? "End" : "Disconnect")),
     );
-    final buttons = [disconnectButton];
+    final buttons = <Widget>[disconnectButton];
     if (client.inVoiceCall) {
-      buttons.insert(
-        0,
+      // SuperRemote (SRM34): Mute / End voice.
+      buttons.insertAll(0, [
+        IconButton(
+          tooltip: translate(client.voiceMuted ? 'Unmute' : 'Mute'),
+          icon: Icon(
+              client.voiceMuted ? Icons.mic_off_rounded : Icons.mic_rounded),
+          onPressed: () =>
+              serverModel.muteVoiceCall(client, !client.voiceMuted),
+        ),
         FilledButton.icon(
           style: srPrimaryButtonStyle().copyWith(
               backgroundColor: const MaterialStatePropertyAll(SrColors.danger)),
           icon: const Icon(Icons.phone_rounded),
-          label: Text(translate("Stop")),
+          label: Text(translate("End voice")),
           onPressed: () {
             bind.cmCloseVoiceCall(id: client.id);
             gFFI.invokeMethod("cancel_notification", client.id);
           },
         ),
+      ]);
+    } else if (!client.incomingVoiceCall && !client.isFileTransfer) {
+      // SuperRemote (SRM34): the person here may ask for voice; it starts only when the person
+      // at the controller accepts.
+      buttons.insert(
+        0,
+        client.outgoingVoiceCall
+            ? TextButton.icon(
+                icon: const Icon(Icons.phone_in_talk_rounded),
+                label: Text(translate('voice-waiting-tip')),
+                onPressed: () => bind.cmCloseVoiceCall(id: client.id),
+              )
+            : TextButton.icon(
+                icon: const Icon(Icons.call_rounded),
+                label: Text(translate('Ask for voice')),
+                onPressed: () => serverModel.requestVoiceCall(client),
+              ),
       );
     }
 
@@ -911,7 +936,8 @@ class ConnectionManager extends StatelessWidget {
           onPressed: () {
             serverModel.sendLoginResponse(client, false);
           }).marginOnly(right: 15),
-      if (serverModel.approveMode != 'password')
+      // SuperRemote (SRM35): a help connection is always accepted by hand here.
+      if (serverModel.approveMode != 'password' || client.help.isNotEmpty)
         FilledButton.icon(
             style: srPrimaryButtonStyle(),
             icon: const Icon(Icons.check_rounded),
@@ -931,12 +957,12 @@ class ConnectionManager extends StatelessWidget {
       ).marginOnly(bottom: 5),
       Row(mainAxisAlignment: MainAxisAlignment.end, children: [
         TextButton(
-            child: Text(translate("Dismiss")),
+            child: Text(translate("Decline")),
             onPressed: () {
               serverModel.handleVoiceCall(client, false);
             }).marginOnly(right: 15),
-        if (serverModel.approveMode != 'password')
-          FilledButton.icon(
+        // SuperRemote (SRM34): voice is answered by hand whatever the approve mode is.
+        FilledButton.icon(
               style: srPrimaryButtonStyle(),
               icon: const Icon(Icons.check_rounded),
               label: Text(translate("Accept")),
@@ -1015,7 +1041,10 @@ class ClientInfo extends StatelessWidget {
                         style: const TextStyle(
                             fontSize: 16, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 2),
-                    Text(srGroupId(client.peerId),
+                    Text(
+                        client.help.isNotEmpty
+                            ? '${translate('Help session')} · ${client.help}'
+                            : srGroupId(client.peerId),
                         style:
                             TextStyle(fontSize: 12.5, color: srMuted(context)))
                   ]))

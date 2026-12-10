@@ -1839,6 +1839,20 @@ pub fn session_close_voice_call(session_id: SessionID) {
     }
 }
 
+/// SuperRemote (SRM34): the controller accepts or declines the voice call the device asked for.
+pub fn session_answer_voice_call(session_id: SessionID, accept: bool) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.answer_voice_call(accept);
+    }
+}
+
+/// SuperRemote (SRM34): the controller mutes or unmutes its microphone in the voice call.
+pub fn session_mute_voice_call(session_id: SessionID, muted: bool) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.mute_voice_call(muted);
+    }
+}
+
 pub fn session_get_conn_token(session_id: SessionID) -> SyncReturn<Option<String>> {
     if let Some(session) = sessions::get_session_by_session_id(&session_id) {
         SyncReturn(session.get_conn_token())
@@ -1853,6 +1867,16 @@ pub fn cm_handle_incoming_voice_call(id: i32, accept: bool) {
 
 pub fn cm_close_voice_call(id: i32) {
     crate::ui_cm_interface::close_voice_call(id);
+}
+
+/// SuperRemote (SRM34): the person at the device asks the controller for voice.
+pub fn cm_request_voice_call(id: i32) {
+    crate::ui_cm_interface::request_voice_call(id);
+}
+
+/// SuperRemote (SRM34): the person at the device mutes or unmutes the microphone.
+pub fn cm_mute_voice_call(id: i32, muted: bool) {
+    crate::ui_cm_interface::mute_voice_call(id, muted);
 }
 
 pub fn set_voice_call_input_device(_is_cm: bool, _device: String) {
@@ -3393,4 +3417,53 @@ pub mod server_side {
     ) -> jboolean {
         jboolean::from(crate::server::is_clipboard_service_ok())
     }
+}
+
+/// SuperRemote (SRM35): reads a help link `superremote://help/<request>?code=…&host=…`. JSON
+/// `{"request", "code", "host", "api"}`, or `{"error"}` when it is not a valid help link.
+pub fn main_help_parse_link(link: String) -> SyncReturn<String> {
+    SyncReturn(match crate::help::parse_link(&link) {
+        Ok(l) => serde_json::json!({
+            "request": l.request, "code": l.code, "api": l.api(), "host": l.host,
+        })
+        .to_string(),
+        Err(err) => {
+            log::warn!("help link refused: {}", err);
+            serde_json::json!({ "error": err }).to_string()
+        }
+    })
+}
+
+/// SuperRemote (SRM35): this device's ID and public key, as the claim names them:
+/// `{"device_id", "public_key"}`.
+pub fn main_help_device() -> SyncReturn<String> {
+    SyncReturn(
+        serde_json::json!({
+            "device_id": config::Config::get_id(),
+            "public_key": crate::encode64(config::Config::get_key_pair().1),
+        })
+        .to_string(),
+    )
+}
+
+/// SuperRemote (SRM35): starts the help session the interface claimed (the claim's answer with
+/// the provider's grant key) where connections are answered. "" when it runs, else why not.
+pub fn main_help_start(answer: String) -> String {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return crate::help::start(&answer);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    return crate::ipc::help_start_sync(answer);
+}
+
+/// SuperRemote (SRM35): ends the help session before anyone connected.
+pub fn main_help_end() {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    crate::help::end();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    crate::ipc::help_end_sync();
+}
+
+/// SuperRemote (SRM35): the remote ID a help grant from the provider is for (staff side).
+pub fn main_help_grant_remote_id(grant: String) -> SyncReturn<String> {
+    SyncReturn(crate::help::remote_id_of(&grant))
 }

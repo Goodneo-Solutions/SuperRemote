@@ -5215,6 +5215,10 @@ pub enum Data {
     ElevateWithLogon(String, String),
     NewVoiceCall,
     CloseVoiceCall,
+    /// SuperRemote (SRM34): the answer to the voice call the person at the device asked for.
+    AnswerVoiceCall(bool),
+    /// SuperRemote (SRM34): this side's microphone muted (true) or not in the voice call.
+    MuteVoiceCall(bool),
     ContinueInsecureConnection,
     ResetDecoder(Option<usize>),
     RenameFile((i32, String, String, bool)),

@@ -23,6 +23,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:get/get_rx/src/rx_workers/utils/debouncer.dart';
 import 'package:provider/provider.dart';
+import 'common/superremote_help.dart';
 import 'package:uni_links/uni_links.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
@@ -2471,6 +2472,12 @@ List<String>? urlLinkToCmdArgs(Uri uri) {
   if (uri.authority.isEmpty &&
       uri.path.split('').every((char) => char == '/')) {
     return [];
+  } else if (uri.authority == "help") {
+    // SuperRemote (SRM35): a help link of a provider's page. Shown in the main window once it
+    // is up; it opens no session by itself.
+    final link = uri.toString();
+    Timer(const Duration(milliseconds: 600), () => openHelpLink(link));
+    return null;
   } else if (uri.authority == "connection" && uri.path.startsWith("/new/")) {
     // For compatibility
     command = '--connect';

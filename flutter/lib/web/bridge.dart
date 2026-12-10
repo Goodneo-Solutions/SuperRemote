@@ -2148,5 +2148,47 @@ class RustdeskImpl {
     throw UnimplementedError("mainDeployDevice");
   }
 
+  // SuperRemote (SRM34): voice asked for by the device, and Mute. The browser's controller is
+  // the web/ core's, not this Flutter build's.
+  Future<void> sessionAnswerVoiceCall(
+      {required UuidValue sessionId, required bool accept, dynamic hint}) {
+    throw UnimplementedError("sessionAnswerVoiceCall");
+  }
+
+  Future<void> sessionMuteVoiceCall(
+      {required UuidValue sessionId, required bool muted, dynamic hint}) {
+    throw UnimplementedError("sessionMuteVoiceCall");
+  }
+
+  Future<void> cmRequestVoiceCall({required int id, dynamic hint}) {
+    throw UnimplementedError("cmRequestVoiceCall");
+  }
+
+  Future<void> cmMuteVoiceCall(
+      {required int id, required bool muted, dynamic hint}) {
+    throw UnimplementedError("cmMuteVoiceCall");
+  }
+
+  // SuperRemote (SRM35): a browser is never the controlled side of a full-control help session.
+  String mainHelpParseLink({required String link, dynamic hint}) {
+    return '{"error":"not available in the browser"}';
+  }
+
+  String mainHelpDevice({dynamic hint}) {
+    return '{}';
+  }
+
+  Future<String> mainHelpStart({required String answer, dynamic hint}) {
+    return Future(() => 'not available in the browser');
+  }
+
+  Future<void> mainHelpEnd({dynamic hint}) {
+    return Future(() {});
+  }
+
+  String mainHelpGrantRemoteId({required String grant, dynamic hint}) {
+    return '';
+  }
+
   void dispose() {}
 }

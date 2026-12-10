@@ -432,6 +432,10 @@ pub struct Connection {
     from_switch: bool,
     voice_call_request_timestamp: Option<NonZeroI64>,
     voice_calling: bool,
+    /// SuperRemote (SRM34): the voice call the person at the device asked for, by its time.
+    voice_call_outgoing_timestamp: Option<NonZeroI64>,
+    /// SuperRemote (SRM35): the help request this connection was admitted for, and its provider.
+    help: Option<(String, String)>,
     options_in_login: Option<OptionMessage>,
     #[cfg(not(any(target_os = "ios")))]
     pressed_modifiers: HashSet<rdev::Key>,
@@ -642,6 +646,8 @@ impl Connection {
             audio_sender: None,
             voice_call_request_timestamp: None,
             voice_calling: false,
+            voice_call_outgoing_timestamp: None,
+            help: None,
             options_in_login: None,
             #[cfg(not(any(target_os = "ios")))]
             pressed_modifiers: Default::default(),
@@ -991,8 +997,15 @@ impl Connection {
                         ipc::Data::VoiceCallResponse(accepted) => {
                             conn.handle_voice_call(accepted).await;
                         }
+                        ipc::Data::RequestVoiceCall => {
+                            conn.request_voice_call().await;
+                        }
+                        ipc::Data::MuteVoiceCall(muted) => {
+                            crate::audio_service::set_voice_muted(muted);
+                        }
                         ipc::Data::CloseVoiceCall(_reason) => {
                             log::debug!("Close the voice call from the ipc.");
+                            conn.voice_call_outgoing_timestamp = None;
                             conn.close_voice_call().await;
                             // Notify the peer that we closed the voice call.
                             let msg = new_voice_call_request(false);
@@ -2451,6 +2464,7 @@ impl Connection {
             block_input: self.block_input,
             privacy_mode: self.privacy_mode,
             from_switch: self.from_switch,
+            help: self.help.as_ref().map(|(_, host)| host.clone()).unwrap_or_default(),
         });
     }
 
@@ -3140,6 +3154,29 @@ impl Connection {
                         claims.purpose
                     );
                     Some(claims)
+                }
+                crate::provider::Admission::Help(claims) => {
+                    // SuperRemote (SRM35): staff of the provider for the help request this device
+                    // claimed. Attended: the person at the device accepts by hand, and the
+                    // connection window names the staff member and the provider.
+                    log::info!(
+                        "help grant {} of account {} ({}) for help request {}",
+                        claims.id,
+                        claims.account_id,
+                        claims.account_name,
+                        claims.request
+                    );
+                    let host = crate::help::host_of(&claims);
+                    self.help = Some((claims.request.clone(), host));
+                    let name = if claims.account_name.is_empty() {
+                        lr.my_name.clone()
+                    } else {
+                        claims.account_name.clone()
+                    };
+                    self.try_start_cm(lr.my_id.clone(), name, false);
+                    self.send_login_error(crate::client::LOGIN_MSG_NO_PASSWORD_ACCESS)
+                        .await;
+                    return true;
                 }
                 crate::provider::Admission::Refused(reason) => {
                     log::warn!("login from {} refused: {}", lr.my_id, reason);
@@ -4369,11 +4406,15 @@ impl Connection {
                         // Notify the connection manager.
                         self.send_to_cm(Data::VoiceCallIncoming);
                     } else {
+                        self.voice_call_outgoing_timestamp = None;
                         self.close_voice_call().await;
                     }
                 }
-                Some(message::Union::VoiceCallResponse(_response)) => {
-                    // TODO: Maybe we can do a voice call from cm directly.
+                Some(message::Union::VoiceCallResponse(response)) => {
+                    // SuperRemote (SRM34): the controller's answer to the voice call the person
+                    // at the device asked for. Only the answer to that request counts.
+                    self.handle_voice_call_answer(response.req_timestamp, response.accepted)
+                        .await;
                 }
                 Some(message::Union::ScreenshotRequest(request)) => {
                     if let Some(tx) = self.inner.tx.clone() {
@@ -5180,6 +5221,44 @@ impl Connection {
             }
         } else {
             log::warn!("Possible a voice call attack.");
+        }
+    }
+
+    /// SuperRemote (SRM34): the person at the device asks the controller for voice. Nothing
+    /// starts until the person at the controller accepts.
+    async fn request_voice_call(&mut self) {
+        if self.voice_calling || !self.authorized {
+            return;
+        }
+        let msg = new_voice_call_request(true);
+        self.voice_call_outgoing_timestamp = NonZeroI64::new(msg.voice_call_request().req_timestamp);
+        self.send(msg).await;
+    }
+
+    /// SuperRemote (SRM34): the controller answered the device's request.
+    async fn handle_voice_call_answer(&mut self, req_timestamp: i64, accepted: bool) {
+        match self.voice_call_outgoing_timestamp.take() {
+            Some(ts) if ts.get() == req_timestamp => {}
+            _ => {
+                log::warn!("voice call answer to no request of this device");
+                return;
+            }
+        }
+        if !accepted {
+            self.send_to_cm(Data::CloseVoiceCall("declined".to_owned()));
+            return;
+        }
+        crate::audio_service::set_voice_call_input_device(crate::get_default_sound_input(), false);
+        self.send_to_cm(Data::StartVoiceCall);
+        self.voice_calling = true;
+        if self.is_authed_view_camera_conn() {
+            if let Some(s) = self.server.upgrade() {
+                s.write().unwrap().subscribe(
+                    super::audio_service::NAME,
+                    self.inner.clone(),
+                    self.audio_enabled(),
+                );
+            }
         }
     }
 
@@ -7040,6 +7119,10 @@ impl Default for PortableState {
 
 impl Drop for Connection {
     fn drop(&mut self) {
+        // SuperRemote (SRM35): a help session ends with its last connection.
+        if let Some((request, _)) = self.help.take() {
+            crate::help::disconnected(&request);
+        }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.release_pressed_modifiers();
 

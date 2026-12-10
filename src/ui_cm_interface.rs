@@ -149,6 +149,12 @@ pub struct Client {
     pub from_switch: bool,
     pub in_voice_call: bool,
     pub incoming_voice_call: bool,
+    /// SuperRemote (SRM34): the person at the device asked for voice and waits for the answer.
+    pub outgoing_voice_call: bool,
+    /// SuperRemote (SRM34): this side's microphone is muted in the voice call.
+    pub voice_muted: bool,
+    /// SuperRemote (SRM35): the provider's host when this is a help connection, else empty.
+    pub help: String,
     #[serde(skip)]
     #[cfg(not(any(target_os = "ios")))]
     tx: UnboundedSender<Data>,
@@ -235,6 +241,7 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
         block_input: bool,
         privacy_mode: bool,
         from_switch: bool,
+        help: String,
         #[cfg(not(any(target_os = "ios")))] tx: mpsc::UnboundedSender<Data>,
     ) {
         let client = Client {
@@ -261,6 +268,9 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
             tx,
             in_voice_call: false,
             incoming_voice_call: false,
+            outgoing_voice_call: false,
+            voice_muted: false,
+            help,
         };
         CLIENTS
             .write()
@@ -325,7 +335,9 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
     fn voice_call_started(&self, id: i32) {
         if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
             client.incoming_voice_call = false;
+            client.outgoing_voice_call = false;
             client.in_voice_call = true;
+            client.voice_muted = false;
             self.ui_handler.update_voice_call_state(client);
         }
     }
@@ -343,7 +355,9 @@ impl<T: InvokeUiCM> ConnectionManager<T> {
     fn voice_call_closed(&self, id: i32, _reason: &str) {
         if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
             client.incoming_voice_call = false;
+            client.outgoing_voice_call = false;
             client.in_voice_call = false;
+            client.voice_muted = false;
             self.ui_handler.update_voice_call_state(client);
         }
     }
@@ -554,9 +568,9 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                         }
                         Ok(Some(data)) => {
                             match data {
-                                Data::Login{id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, file_transfer_enabled: _file_transfer_enabled, restart, recording, block_input, privacy_mode, from_switch} => {
+                                Data::Login{id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, file_transfer_enabled: _file_transfer_enabled, restart, recording, block_input, privacy_mode, from_switch, help} => {
                                     log::debug!("conn_id: {}", id);
-                                    self.cm.add_connection(id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, restart, recording, block_input, privacy_mode, from_switch, self.tx.clone());
+                                    self.cm.add_connection(id, is_file_transfer, is_view_camera, is_terminal, port_forward, peer_id, name, avatar, authorized, keyboard, clipboard, audio, file, restart, recording, block_input, privacy_mode, from_switch, help, self.tx.clone());
                                     self.conn_id = id;
                                     #[cfg(target_os = "windows")]
                                     {
@@ -908,6 +922,7 @@ pub async fn start_listen<T: InvokeUiCM>(
                 block_input,
                 privacy_mode,
                 from_switch,
+                help,
                 ..
             }) => {
                 current_id = id;
@@ -930,6 +945,7 @@ pub async fn start_listen<T: InvokeUiCM>(
                     block_input,
                     privacy_mode,
                     from_switch,
+                    help,
                     tx.clone(),
                 );
             }
@@ -1804,6 +1820,37 @@ pub fn handle_incoming_voice_call(id: i32, accept: bool) {
         #[cfg(not(any(target_os = "ios")))]
         allow_err!(client.tx.send(Data::VoiceCallResponse(accept)));
     };
+}
+
+/// SuperRemote (SRM34): the person at the device asks the controller for voice. It starts only
+/// when the person at the controller accepts. The interface shows the request as it sends it.
+#[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
+pub fn request_voice_call(id: i32) {
+    #[cfg(not(any(target_os = "ios")))]
+    if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
+        if !client.authorized || client.in_voice_call || client.incoming_voice_call {
+            return;
+        }
+        client.outgoing_voice_call = true;
+        allow_err!(client.tx.send(Data::RequestVoiceCall));
+    }
+    #[cfg(target_os = "ios")]
+    let _ = id;
+}
+
+/// SuperRemote (SRM34): mutes or unmutes the device's microphone in the voice call.
+#[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
+pub fn mute_voice_call(id: i32, muted: bool) {
+    #[cfg(not(any(target_os = "ios")))]
+    if let Some(client) = CLIENTS.write().unwrap().get_mut(&id) {
+        if !client.in_voice_call {
+            return;
+        }
+        client.voice_muted = muted;
+        allow_err!(client.tx.send(Data::MuteVoiceCall(muted)));
+    }
+    #[cfg(target_os = "ios")]
+    let _ = (id, muted);
 }
 
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]

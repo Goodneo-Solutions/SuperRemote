@@ -23,6 +23,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const NAME: &'static str = "audio";
 pub const AUDIO_DATA_SIZE_U8: usize = 960 * 4; // 10ms in 48000 stereo
 static RESTARTING: AtomicBool = AtomicBool::new(false);
+/// SuperRemote (SRM34): this side's microphone is muted in a voice call: silence is sent.
+static VOICE_MUTED: AtomicBool = AtomicBool::new(false);
 
 lazy_static::lazy_static! {
     static ref VOICE_CALL_INPUT_DEVICE: Arc::<Mutex::<Option<String>>> = Default::default();
@@ -56,8 +58,24 @@ pub fn set_voice_call_input_device(device: Option<String>, set_if_present: bool)
     if *VOICE_CALL_INPUT_DEVICE.lock().unwrap() == device {
         return;
     }
+    if device.is_none() {
+        // A voice call that ends takes its mute with it.
+        VOICE_MUTED.store(false, Ordering::SeqCst);
+    }
     *VOICE_CALL_INPUT_DEVICE.lock().unwrap() = device;
     restart();
+}
+
+/// SuperRemote (SRM34): mutes or unmutes this side's microphone in a voice call. Only while a
+/// voice call has the microphone: the sound of the device's screen session is never muted here.
+#[inline]
+pub fn set_voice_muted(muted: bool) {
+    VOICE_MUTED.store(muted, Ordering::SeqCst);
+}
+
+#[inline]
+pub fn is_voice_muted() -> bool {
+    VOICE_MUTED.load(Ordering::SeqCst)
 }
 
 #[inline]
@@ -659,6 +677,13 @@ impl AudioEncoder {
 }
 
 fn send_f32(data: &[f32], encoder: &mut AudioEncoder, sp: &GenericService) {
+    let silence;
+    let data = if VOICE_MUTED.load(Ordering::SeqCst) && get_voice_call_input_device().is_some() {
+        silence = vec![0f32; data.len()];
+        &silence[..]
+    } else {
+        data
+    };
     if !encoder.should_encode(data) {
         return;
     }

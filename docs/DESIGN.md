@@ -597,7 +597,7 @@ window sessions are refused by the same devices.
   works for it as for a display. Not in this round: Open all in the browser, fitting a window to a browser
   window, and starting an application that is not running.
 
-### 3.7 Voice in a session (SRM34, settled 2026-12-09; not built)
+### 3.7 Voice in a session (SRM34, settled 2026-12-09; built in the app 2026-12-10 on branch `help-app`)
 
 Product owner, 2026-12-09: "使用 SuperRemote 远程操作时，也可以支持语音对话（默认不打开，打开需要对方手工同意）".
 
@@ -618,6 +618,23 @@ Product owner, 2026-12-09: "使用 SuperRemote 远程操作时，也可以支持
     `voice-on` and `voice-off`.
   - A provider is told nothing of the voice itself, only that the session had voice (start and end times) for
     its session records. Voice is never recorded.
+- **As built in the app (2026-12-10, branch `help-app`):**
+  - The device asks: the connection window (desktop and Android) has **Ask for voice** for a desktop session that
+    is in; it sends `VoiceCallRequest { is_connect: true }` with its own time (`Connection::request_voice_call`),
+    shows that it waits, and the same button cancels (`is_connect: false`). The controller shows it as a dialog
+    and in the toolbar's voice button with **Accept** / **Decline** (`chatModel.answerVoiceCall`), and answers
+    `VoiceCallResponse` with the device's time. The device takes only the answer to its own request
+    (`handle_voice_call_answer`); on Accept both sides start as for the controller's own request. A controller in
+    the iPhone / iPad app has no voice and declines. A RustDesk controller ignores the request (RustDesk left it
+    as a TODO), so the device keeps waiting until the person there cancels.
+  - Nothing is accepted by itself anywhere: no option, and the device's voice answer on Android is now shown
+    whatever the approve mode is (it was hidden with "password only").
+  - Voice on shows on both sides with **Mute** / **End voice**. Mute is the side's own: the microphone frames
+    become silence (`audio_service::set_voice_muted`, only while a voice call holds the microphone; it resets when
+    the call ends). The device's Mute goes to its connection over the IPC (`Data::MuteVoiceCall`).
+  - Not built: the provider's record of voice times. The SuperRemote server never sees voice (it is inside the
+    session's encryption) and the device sends the provider no session report, so there is no report to extend
+    additively; a provider learns of voice only if a later round adds a device report.
 
 ### 3.8 Help sessions (SRM35, settled 2026-12-09; the help channel built 2026-12-09 on branch `help-voice-design`)
 
@@ -692,6 +709,51 @@ button, who may answer, the ticket) is the provider's design; for Superroute, it
     unattended access. A device that is already bound (SRM18) stays bound to its own owner and is never moved.
   - Controlled platforms are those of SRM1 (macOS, Windows, Linux, Android). On an iPhone or iPad the app can join
     for typing, voice and screen viewing only.
+- **Full control as built in the app (2026-12-10, branch `help-app`):**
+  - **The link.** `superremote://help/<request>?code=<code>&host=<host>` is read by `help::parse_link`
+    (`src/help.rs`): the request and the code are letters, digits, `_` and `-` (code 4–128), the host is a name with
+    an optional port and nothing else (no user, path or scheme); the provider is always `https://<host>`. Desktop
+    (macOS, Windows, Linux) and Android take it through the app's URI scheme; the app asks the person first
+    (**Allow** / **Cancel**, naming the host). On an iPhone or iPad, and in the browser's Flutter build, the app
+    says that the device cannot be controlled and that the help goes on in the browser: the native app does not
+    join the help channel for typing or voice in this round.
+  - **The claim.** On Allow the app asks `GET https://<host>/api/v1/remote-devices/grant-key` (the provider's
+    ML-DSA-65 key for grants) and `POST https://<host>/api/v1/remote-help/control/claim {request, code, device_id,
+    public_key}` (`device_id` = this device's SuperRemote ID, `public_key` its Ed25519 key in base64, as in
+    the registration poll). The answer may be `{grant, staff, host}` at the top or under `data`. The app hands
+    `{request, host (the link's), grant_key, grant, staff}` to the process that answers connections (the service's
+    IPC on the desktop, `Data::HelpStart`; in-process on Android), which checks the grant itself: signed with that
+    key, purpose `help`, this device's ID and key, and the link's request (`grant::admit_help`).
+  - **The help session** lives in that process's memory only (`help::Session`): nothing is written, the device's
+    registration and binding (SRM18) are not touched, no password is saved and no unattended access is set. It
+    waits 10 minutes for a connection, ends with its last connection, or with **End help** before anyone came.
+  - **Admission** (`help::decide`, ahead of the device's own rules in `provider::admit_login`): a login with a
+    `help` grant signed with the session's key, for this device, its key and the session's request, once per
+    grant, for the desktop only (a terminal, file transfer, camera or tunnel login with a help grant is refused).
+    It is attended: the connection window asks the person to accept, whatever the approve mode, and names the
+    staff member (the grant's `name`) with "Help session · <host>"; its button reads **End**. A help grant of the
+    same key for another request is refused; any other grant or login goes to the device's own rules unchanged.
+    A file transfer window opened from the session is a login of its own and needs its own grant.
+  - **The server** (`server/src/provider.rs`): a device that belongs to nobody is relayed to with a help grant for
+    its ID and key, as with a relay ticket (`help_granted`), and the session is reported to the provider with the
+    help grant's id. A bound device in a help session is reached and relayed with the help grant as with any grant.
+  - **Grant form the app expects from the provider (additive to the grant of §10).** `srg1`, claims as for any
+    grant plus `request` = the help request's public id; `purpose` = `help`; `remote_id` / `device_key` = the
+    claiming device's ID and key; `device_id` may be 0 (the visitor's device is not one of the provider's devices);
+    `sub` / `name` = the staff member (in the claim's own grant: whoever the provider names); lifetime at most 600
+    seconds, as every grant.
+- **The staff's help list as built in the app (2026-12-10, branch `help-app`):**
+  - Signed in with a provider, the app asks `GET /api/v1/remote-help/requests`; only when it answers does the
+    desktop rail show **Remote help** and the phone's Superroute dialog a **Help requests** entry. Each request
+    reads `request` (or `public_id` / `id`), `visitor_name`, `status`, and `control_ready` (or `claimed`) for the
+    visitor's device having claimed. The list is read again every 10 seconds while shown.
+  - **Connect** (once claimed) calls `POST …/{request}/join`, then `POST …/{request}/control` for the help grant
+    and opens an ordinary desktop session to the grant's `remote_id` (from the answer, else read from the grant)
+    with the grant as any session grant. **Message to the visitor** sends `POST …/{request}/messages {id, text}`.
+  - Not built: the conversation in the app. The help channel (`web/core/src/help.rs`) is a wasm crate on the
+    browser's WebSocket and the join answer's pairs are not used natively; the staff read the conversation and
+    the visitor's messages on the provider's page. Reusing the module natively needs a native WebSocket relay leg
+    in the app (the help channel's Rust has no browser dependency in its key schedule and frame sealing).
   - **Chat** between browsers goes over the help channel above. In a full-control session in the app it uses
     RustDesk's chat message over the session. The provider keeps the text (for Superroute, as ticket comments, sent
     by each page over HTTPS).
@@ -1089,6 +1151,16 @@ programs:
   `web/core` passes; `node web/tests/help_channel_test.mjs` passes against a local `hbbr`. No page uses it yet;
   the relay is unchanged. Not built: the visitor's screen sharing, pointing and voice (phase 2), full control
   through the app (phase 3).
+
+- 2026-12-10 — Voice in a session (SRM34, §3.7) and full control for help sessions with the staff's help list
+  (SRM35, §3.8), branch `help-app`: `src/help.rs`, `grant::admit_help` and the `request` claim
+  (`libs/hbb_common`), the help-grant relay rule in `server/src/provider.rs`, the device's voice request and Mute
+  in the connection, the controller's Accept / Decline and Mute, the help link, the claim, the help session in the
+  service, the staff's list and Connect; strings in the 14 languages. `cargo test` passes for `grant` in
+  `libs/hbb_common`, for `provider` in `server/` and for `help::` and `provider::` in the app; `cargo check
+  --features flutter` and `flutter analyze` (no errors) pass. The app was not built or run: no screen of this was
+  seen, no voice was heard, and no help session was tried against a provider; Superroute's side of phase 3 is
+  not built yet.
 
 Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.
 

@@ -364,6 +364,9 @@ pub enum Data {
         block_input: bool,
         privacy_mode: bool,
         from_switch: bool,
+        /// SuperRemote (SRM35): the provider's host when this is a help connection, else empty.
+        #[serde(default)]
+        help: String,
     },
     ChatMessage {
         text: String,
@@ -425,6 +428,15 @@ pub enum Data {
     StartVoiceCall,
     VoiceCallResponse(bool),
     CloseVoiceCall(String),
+    /// SuperRemote (SRM34): the person at the device asks the controller for voice.
+    RequestVoiceCall,
+    /// SuperRemote (SRM34): this side's microphone muted (true) or not in a voice call.
+    MuteVoiceCall(bool),
+    /// SuperRemote (SRM35): the interface hands the process that answers connections the help
+    /// session it claimed (the claim's answer, JSON); that process answers with "" or why not.
+    HelpStart(String),
+    /// SuperRemote (SRM35): the person at the device ends the help session.
+    HelpEnd,
     #[cfg(windows)]
     SyncWinCpuUsage(Option<f64>),
     FileTransferLog((String, String)),
@@ -864,6 +876,11 @@ impl Drop for CheckIfRestart {
 
 async fn handle(data: Data, stream: &mut Connection) {
     match data {
+        Data::HelpStart(answer) => {
+            let result = crate::help::start(&answer);
+            allow_err!(stream.send(&Data::HelpStart(result)).await);
+        }
+        Data::HelpEnd => crate::help::end(),
         Data::SystemInfo(_) => {
             let info = format!(
                 "log_path: {}, config: {}, username: {}",
@@ -2476,4 +2493,38 @@ mod test {
     fn test_select_server_uid_fails_when_multiple_servers_are_ambiguous() {
         assert!(select_server_uid_for_user_main_ipc(&[501, 502], None, false).is_err());
     }
+}
+
+/// SuperRemote (SRM35): hands the claimed help session to the process that answers connections.
+/// "" when it runs there, else why not.
+pub async fn help_start(answer: String) -> String {
+    let result = async {
+        let mut c = connect(1000, "").await?;
+        c.send(&Data::HelpStart(answer)).await?;
+        if let Some(Data::HelpStart(result)) = c.next_timeout(3000).await? {
+            return Ok::<_, hbb_common::anyhow::Error>(result);
+        }
+        Ok("help: no answer from the service".to_owned())
+    };
+    match result.await {
+        Ok(r) => r,
+        Err(err) => format!("help: the service is not running ({err})"),
+    }
+}
+
+/// SuperRemote (SRM35): ends the help session in the process that answers connections.
+pub async fn help_end() {
+    if let Ok(mut c) = connect(1000, "").await {
+        allow_err!(c.send(&Data::HelpEnd).await);
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn help_start_sync(answer: String) -> String {
+    help_start(answer).await
+}
+
+#[tokio::main(flavor = "current_thread")]
+pub async fn help_end_sync() {
+    help_end().await
 }

@@ -4,7 +4,7 @@ use crate::clipboard::{clipboard_listener, update_clipboard, ClipboardSide};
 use crate::{audio_service, clipboard::CLIPBOARD_INTERVAL, ConnInner, CLIENT_SERVER};
 use crate::{
     client::{
-        self, new_voice_call_request, Client, Data, Interface, MediaData, MediaSender,
+        self, new_voice_call_request, new_voice_call_response, Client, Data, Interface, MediaData, MediaSender,
         QualityStatus, MILLI1, SEC30,
     },
     common::get_default_sound_input,
@@ -79,6 +79,8 @@ pub struct Remote<T: InvokeUiSession> {
     // Stop sending local audio to remote client.
     stop_voice_call_sender: Option<std::sync::mpsc::Sender<()>>,
     voice_call_request_timestamp: Option<NonZeroI64>,
+    /// SuperRemote (SRM34): the voice call the device asked for, by its time, until answered.
+    peer_voice_call_request: Option<i64>,
     read_jobs: Vec<fs::TransferJob>,
     write_jobs: Vec<fs::TransferJob>,
     remove_jobs: HashMap<i32, RemoveJob>,
@@ -149,6 +151,7 @@ impl<T: InvokeUiSession> Remote<T> {
             video_format: CodecFormat::Unknown,
             stop_voice_call_sender: None,
             voice_call_request_timestamp: None,
+            peer_voice_call_request: None,
             elevation_requested: false,
             peer_info: Default::default(),
             video_threads: Default::default(),
@@ -1358,7 +1361,26 @@ impl<T: InvokeUiSession> Remote<T> {
                 allow_err!(peer.send(&msg).await);
                 self.handler.on_voice_call_waiting();
             }
+            Data::AnswerVoiceCall(accept) => {
+                // SuperRemote (SRM34): only the person at the controller answers, by hand.
+                if let Some(ts) = self.peer_voice_call_request.take() {
+                    allow_err!(peer.send(&new_voice_call_response(ts, accept)).await);
+                    if accept {
+                        self.handler.on_voice_call_started();
+                        self.stop_voice_call_sender = self.start_voice_call();
+                    } else {
+                        self.handler.on_voice_call_closed("");
+                    }
+                }
+            }
+            Data::MuteVoiceCall(_muted) => {
+                #[cfg(not(target_os = "ios"))]
+                if self.stop_voice_call_sender.is_some() {
+                    crate::audio_service::set_voice_muted(_muted);
+                }
+            }
             Data::CloseVoiceCall => {
+                self.peer_voice_call_request = None;
                 self.stop_voice_call();
                 let msg = new_voice_call_request(false);
                 self.handler
@@ -2549,9 +2571,19 @@ impl<T: InvokeUiSession> Remote<T> {
                 }
                 Some(message::Union::VoiceCallRequest(request)) => {
                     if request.is_connect {
-                        // TODO: maybe we will do a voice call from the peer in the future.
+                        // SuperRemote (SRM34): the person at the device asks for voice. It is
+                        // shown with Accept / Decline and never accepted by itself.
+                        if self.stop_voice_call_sender.is_none()
+                            && self.voice_call_request_timestamp.is_none()
+                        {
+                            self.peer_voice_call_request = Some(request.req_timestamp);
+                            self.handler.on_voice_call_incoming();
+                        }
                     } else {
                         log::debug!("The remote has requested to close the voice call");
+                        if self.peer_voice_call_request.take().is_some() {
+                            self.handler.on_voice_call_closed("");
+                        }
                         if let Some(sender) = self.stop_voice_call_sender.take() {
                             allow_err!(sender.send(()));
                             self.handler.on_voice_call_closed("");

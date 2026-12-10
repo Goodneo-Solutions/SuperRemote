@@ -972,12 +972,29 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       VoiceCallStatus.waitingForResponse,
       VoiceCallStatus.connected
     ].contains(gFFI.chatModel.voiceCallStatus.value);
+    final status = gFFI.chatModel.voiceCallStatus.value;
+    final muted = gFFI.chatModel.voiceMuted.value;
     final menus = [
       makeTextMenu('Text chat', Icon(Icons.chat_bubble_outline_rounded, color: SrColors.primary),
           () => onPressedTextChat(widget.id)),
-      isInVoice
+      // SuperRemote (SRM34): the device asked for voice; Mute while it is on.
+      if (status == VoiceCallStatus.incoming) ...[
+        makeTextMenu('Accept',
+            Icon(Icons.call_rounded, color: SrColors.primary),
+            () => gFFI.chatModel.answerVoiceCall(true)),
+        makeTextMenu('Decline',
+            Icon(Icons.phone_disabled_rounded, color: SrColors.danger),
+            () => gFFI.chatModel.answerVoiceCall(false)),
+      ],
+      if (status == VoiceCallStatus.connected)
+        makeTextMenu(
+            muted ? 'Unmute' : 'Mute',
+            Icon(muted ? Icons.mic_rounded : Icons.mic_off_rounded,
+                color: SrColors.primary),
+            () => gFFI.chatModel.muteVoiceCall(!muted)),
+      if (status != VoiceCallStatus.incoming) isInVoice
           ? makeTextMenu(
-              'End voice call',
+              'End voice',
               SvgPicture.asset(
                 'assets/call_wait.svg',
                 colorFilter:

@@ -48,6 +48,8 @@ mod trusted_devices;
 mod superedge;
 // SuperRemote: registration with the sign-in provider and session grants (SRM19).
 mod provider;
+// SuperRemote: help sessions for a provider's visitors (SRM35).
+mod help;
 #[cfg(not(target_os = "ios"))]
 pub mod drive;
 #[cfg(not(target_os = "ios"))]

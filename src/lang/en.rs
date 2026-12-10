@@ -335,5 +335,14 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("remote-windows-no-answer-tip", "The device did not answer within 5 seconds."),
         ("remote-windows-unsupported-tip", "This device cannot show single windows."),
         ("remote-windows-no-match-tip", "No window matches the search."),
+        ("voice-waiting-tip", "Waiting for the other side to accept voice"),
+        ("voice-request-from-device-tip", "The person at the device asks for voice. Voice starts only if you accept."),
+        ("help-link-invalid-tip", "This help link is not valid."),
+        ("help-ios-tip", "An iPhone or iPad cannot be controlled. Continue the help in the browser."),
+        ("help-allow-tip", "Allow the staff of this provider to control this device for this help request? You accept their connection again when it arrives. Nothing of the session is kept afterwards."),
+        ("help-start-failed-tip", "The help session could not be started on this device. Check that the SuperRemote service is running."),
+        ("help-waiting-tip", "This device waits up to 10 minutes for the staff to connect. Accept the connection when it arrives. End in the connection window ends the help session."),
+        ("help-requests-tip", "Open help requests you may answer. Connect is available once the visitor has allowed full control in SuperRemote."),
+        ("help-not-claimed-tip", "The visitor's device has not allowed full control yet."),
     ].iter().cloned().collect();
 }

@@ -69,6 +69,9 @@ class ChatModel with ChangeNotifier {
   bool _usingPhysicalChatInput = false;
 
   Rx<VoiceCallStatus> get voiceCallStatus => _voiceCallStatus;
+
+  /// SuperRemote (SRM34): this side's microphone is muted in the voice call.
+  final RxBool voiceMuted = false.obs;
   RxBool get softKeyboardRequested => _softKeyboardRequested;
 
   TextEditingController textController = TextEditingController();
@@ -596,6 +599,8 @@ class ChatModel with ChangeNotifier {
   }
 
   void onVoiceCallStarted() {
+    _closeVoiceRequestDialog();
+    voiceMuted.value = false;
     _voiceCallStatus.value = VoiceCallStatus.connected;
     if (isAndroid) {
       parent.target?.invokeMethod("on_voice_call_started");
@@ -603,6 +608,8 @@ class ChatModel with ChangeNotifier {
   }
 
   void onVoiceCallClosed(String reason) {
+    _closeVoiceRequestDialog();
+    voiceMuted.value = false;
     _voiceCallStatus.value = VoiceCallStatus.notStarted;
     if (isAndroid) {
       // We can always invoke "on_voice_call_closed"
@@ -614,11 +621,57 @@ class ChatModel with ChangeNotifier {
   void onVoiceCallIncoming() {
     if (isConnManager) {
       _voiceCallStatus.value = VoiceCallStatus.incoming;
+      return;
     }
+    // SuperRemote (SRM34): the person at the device asks for voice. The person here answers by
+    // hand; nothing accepts it by itself. The app on an iPhone or iPad has no voice: declined.
+    if (isIOS) {
+      bind.sessionAnswerVoiceCall(sessionId: sessionId, accept: false);
+      return;
+    }
+    _voiceCallStatus.value = VoiceCallStatus.incoming;
+    _showVoiceRequestDialog();
   }
 
   void closeVoiceCall() {
     bind.sessionCloseVoiceCall(sessionId: sessionId);
+  }
+
+  /// SuperRemote (SRM34): the controller accepts or declines the device's request for voice.
+  void answerVoiceCall(bool accept) {
+    _closeVoiceRequestDialog();
+    if (!accept) _voiceCallStatus.value = VoiceCallStatus.notStarted;
+    bind.sessionAnswerVoiceCall(sessionId: sessionId, accept: accept);
+  }
+
+  /// SuperRemote (SRM34): mutes or unmutes this side's microphone.
+  void muteVoiceCall(bool muted) {
+    voiceMuted.value = muted;
+    bind.sessionMuteVoiceCall(sessionId: sessionId, muted: muted);
+  }
+
+  String get _voiceRequestTag => '$sessionId-voice-request';
+
+  void _showVoiceRequestDialog() {
+    final dialogManager = parent.target?.dialogManager;
+    if (dialogManager == null) return;
+    dialogManager.show(tag: _voiceRequestTag, (setState, close, context) {
+      return CustomAlertDialog(
+        title: Text(translate('Voice call')),
+        content: Text(translate('voice-request-from-device-tip')),
+        actions: [
+          dialogButton('Accept', onPressed: () => answerVoiceCall(true)),
+          dialogButton('Decline',
+              onPressed: () => answerVoiceCall(false), isOutline: true),
+        ],
+        onSubmit: () => answerVoiceCall(true),
+        onCancel: () => answerVoiceCall(false),
+      );
+    });
+  }
+
+  void _closeVoiceRequestDialog() {
+    parent.target?.dialogManager.dismissByTag(_voiceRequestTag);
   }
 }
 

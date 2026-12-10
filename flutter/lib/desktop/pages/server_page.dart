@@ -520,7 +520,12 @@ class _CmHeaderState extends State<_CmHeader>
                           fontWeight: FontWeight.w600, fontSize: 14.5),
                     ),
                     Text(
-                      kind == null ? client.peerId : "${client.peerId} · $kind",
+                      // SuperRemote (SRM35): a help session names the provider instead.
+                      client.help.isNotEmpty
+                          ? '${translate('Help session')} · ${client.help}'
+                          : kind == null
+                              ? client.peerId
+                              : "${client.peerId} · $kind",
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: muted, fontSize: 11.5),
@@ -948,6 +953,21 @@ class _CmControlPanel extends StatelessWidget {
                     text: "Audio input",
                     textColor: Colors.white),
               ),
+              // SuperRemote (SRM34): Mute / End voice.
+              Expanded(
+                child: buildButton(
+                  context,
+                  color: SrColors.deep,
+                  onClick: () => model.muteVoiceCall(client, !client.voiceMuted),
+                  icon: Icon(
+                    client.voiceMuted ? Icons.mic_rounded : Icons.mic_off_rounded,
+                    color: Colors.white,
+                    size: 14,
+                  ),
+                  text: client.voiceMuted ? 'Unmute' : 'Mute',
+                  textColor: Colors.white,
+                ),
+              ),
               Expanded(
                 child: buildButton(
                   context,
@@ -958,12 +978,37 @@ class _CmControlPanel extends StatelessWidget {
                     color: Colors.white,
                     size: 14,
                   ),
-                  text: "Stop voice call",
+                  text: "End voice",
                   textColor: Colors.white,
                 ),
               )
             ],
           ),
+        ),
+        // SuperRemote (SRM34): the person here may ask for voice too; it starts only when the
+        // person at the controller accepts.
+        Offstage(
+          offstage: client.inVoiceCall ||
+              client.incomingVoiceCall ||
+              client.type_() != ClientType.remote,
+          child: client.outgoingVoiceCall
+              ? buildButton(context,
+                  color: Colors.transparent,
+                  border: Border.all(color: srLineColor(context)),
+                  onClick: () => closeVoiceCall(),
+                  icon: Icon(Icons.phone_in_talk_rounded,
+                      color: srAccent(context), size: 14),
+                  text: 'voice-waiting-tip',
+                  textColor: null,
+                  tooltip: 'Cancel')
+              : buildButton(context,
+                  color: Colors.transparent,
+                  border: Border.all(color: srLineColor(context)),
+                  onClick: () => model.requestVoiceCall(client),
+                  icon: Icon(Icons.call_rounded,
+                      color: srAccent(context), size: 14),
+                  text: 'Ask for voice',
+                  textColor: null),
         ),
         Offstage(
           offstage: !client.incomingVoiceCall,
@@ -991,7 +1036,7 @@ class _CmControlPanel extends StatelessWidget {
                     color: Colors.white,
                     size: 14,
                   ),
-                  text: "Dismiss",
+                  text: "Decline",
                   textColor: Colors.white,
                 ),
               )
@@ -1031,7 +1076,8 @@ class _CmControlPanel extends StatelessWidget {
               child: buildButton(context,
                   color: SrColors.danger,
                   onClick: handleDisconnect,
-                  text: 'Disconnect',
+                  // SuperRemote (SRM35): a help session ends here, and with it the help.
+                  text: client.help.isNotEmpty ? 'End' : 'Disconnect',
                   icon: Icon(
                     Icons.link_off_rounded,
                     color: Colors.white,
@@ -1068,7 +1114,8 @@ class _CmControlPanel extends StatelessWidget {
         bind.mainGetBuildinOption(
                 key: kOptionHideElevateButtonInAcceptWindow) !=
             'Y';
-    final showAccept = model.approveMode != 'password';
+    // SuperRemote (SRM35): a help connection is always accepted by hand here.
+    final showAccept = model.approveMode != 'password' || client.help.isNotEmpty;
     return Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [

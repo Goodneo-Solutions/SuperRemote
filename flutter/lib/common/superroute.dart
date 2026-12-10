@@ -16,6 +16,7 @@ import 'package:http/http.dart' as http;
 
 import '../common.dart';
 import '../models/platform_model.dart';
+import 'superremote_help.dart';
 
 const String kSuperrouteDefaultApi = 'https://api.superroute.ca';
 const String _kOptionApi = 'provider-api';
@@ -87,6 +88,29 @@ class TerminalShortcut {
           value: jsonEncode(shortcuts.map((s) => s.toJson()).toList()));
 }
 
+/// A help request the signed-in person may answer (docs/DESIGN.md §3.8, the provider's
+/// `GET /api/v1/remote-help/requests`).
+class HelpRequest {
+  final String id;
+  final String visitor;
+  final String status;
+  final String level;
+  final String openedAt;
+
+  /// The visitor's device has claimed full control: Connect can ask for a help grant.
+  final bool claimed;
+
+  HelpRequest.fromJson(Map<String, dynamic> j)
+      : id = (j['request'] ?? j['public_id'] ?? j['id'] ?? '').toString(),
+        visitor = (j['visitor_name'] ?? j['name'] ?? '').toString(),
+        status = (j['status'] ?? '').toString(),
+        level = (j['level'] ?? '').toString(),
+        openedAt = (j['opened_at'] ?? '').toString(),
+        claimed = j['control_ready'] == true ||
+            j['claimed'] == true ||
+            j['device_claimed'] == true;
+}
+
 /// What the provider answered: a body, or the refusal to show.
 class SuperrouteResult {
   final Map<String, dynamic>? body;
@@ -105,6 +129,11 @@ class SuperrouteAccount {
   final RxBool signedIn = false.obs;
   final RxList<SuperrouteDevice> devices = <SuperrouteDevice>[].obs;
   final RxBool loading = false.obs;
+
+  /// SuperRemote (SRM35): the provider answers the help list for this person. The list is shown
+  /// only then.
+  final RxBool helpOffered = false.obs;
+  final RxList<HelpRequest> helpRequests = <HelpRequest>[].obs;
 
   // A sign-in that is not remembered lives here only: nothing of it is written to this
   // machine, and it ends when the app is closed.
@@ -215,6 +244,8 @@ class SuperrouteAccount {
       await bind.mainSetLocalOption(key: key, value: '');
     }
     devices.clear();
+    helpOffered.value = false;
+    helpRequests.clear();
     restore();
   }
 
@@ -227,6 +258,70 @@ class SuperrouteAccount {
         .whereType<Map<String, dynamic>>()
         .map(SuperrouteDevice.fromJson)
         .toList();
+    unawaited(loadHelpRequests());
+    return null;
+  }
+
+  static Map<String, dynamic> _data(Map<String, dynamic>? body) {
+    final data = body?['data'];
+    return data is Map<String, dynamic> ? data : (body ?? {});
+  }
+
+  /// SuperRemote (SRM35): the open help requests this person may answer. A provider that does not
+  /// answer the call offers no help list: nothing of it is shown, and nothing is said.
+  Future<String?> loadHelpRequests() async {
+    if (!signedIn.value) return null;
+    final result = await _call('GET', '/api/v1/remote-help/requests');
+    if (!result.ok) {
+      helpOffered.value = false;
+      helpRequests.clear();
+      return result.error;
+    }
+    final data = _data(result.body);
+    final list = data['requests'] ?? result.body?['requests'] ?? result.body?['data'];
+    helpRequests.value = ((list is List) ? list : [])
+        .whereType<Map<String, dynamic>>()
+        .map(HelpRequest.fromJson)
+        .where((r) => r.id.isNotEmpty)
+        .toList();
+    helpOffered.value = true;
+    return null;
+  }
+
+  /// Joins a help request as this person (the provider counts them in it).
+  Future<String?> joinHelp(HelpRequest request) async {
+    final result = await _call(
+        'POST', '/api/v1/remote-help/requests/${Uri.encodeComponent(request.id)}/join');
+    return result.ok ? null : result.error;
+  }
+
+  /// Sends a message to the visitor through the provider (it keeps it with the request).
+  Future<String?> sendHelpMessage(HelpRequest request, String text) async {
+    final id =
+        '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${request.id.hashCode.toRadixString(36)}';
+    final result = await _call('POST',
+        '/api/v1/remote-help/requests/${Uri.encodeComponent(request.id)}/messages',
+        body: {'id': id, 'text': text});
+    return result.ok ? null : result.error;
+  }
+
+  /// Asks the provider for a help grant for the visitor's device and opens an ordinary session
+  /// with it. The device still accepts it by hand.
+  Future<String?> connectHelp(BuildContext context, HelpRequest request) async {
+    final result = await _call('POST',
+        '/api/v1/remote-help/requests/${Uri.encodeComponent(request.id)}/control');
+    if (!result.ok) return result.error;
+    final data = _data(result.body);
+    final grant = (data['grant'] ?? '').toString();
+    if (grant.isEmpty) return translate('help-not-claimed-tip');
+    var remoteId = (data['remote_id'] ?? '').toString();
+    if (remoteId.isEmpty) {
+      remoteId = bind.mainHelpGrantRemoteId(grant: grant);
+    }
+    if (remoteId.isEmpty) return translate('Failed');
+    await bind.mainSetLocalOption(
+        key: '$_kLocalGrantPrefix$remoteId', value: grant);
+    if (context.mounted) connect(context, remoteId);
     return null;
   }
 
@@ -720,6 +815,17 @@ void showSuperrouteDialog() {
                     children: account.devices.map(deviceRow).toList()),
               ),
             ),
+            // SuperRemote (SRM35): only while the provider answers the help list.
+            if (account.helpOffered.value)
+              TextButton.icon(
+                onPressed: () {
+                  close();
+                  showHelpRequestsDialog();
+                },
+                icon: const Icon(Icons.support_agent_rounded, size: 18),
+                label: Text(
+                    '${translate('Help requests')} (${account.helpRequests.length})'),
+              ),
             const Divider(),
             Row(
               children: [

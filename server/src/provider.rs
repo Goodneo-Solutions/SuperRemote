@@ -9,7 +9,9 @@
 //!   with its ID and password: then it is found and relayed as a device of RustDesk's is;
 //! * a device that shows no binding belongs to nobody: it is found as RustDesk's devices are,
 //!   and connects directly — the relay carries a session to it only for a controller that
-//!   shows the provider's **relay ticket** for it (someone signed in with the provider).
+//!   shows the provider's **relay ticket** for it (someone signed in with the provider), or a
+//!   **help grant** for it and its key (staff answering a help request the device claimed,
+//!   docs/DESIGN.md §3.8).
 //!
 //! The device checks the grant again itself. Without a provider key the server is RustDesk's.
 
@@ -108,7 +110,7 @@ pub fn may_reach(
 }
 
 /// Whether the relay carries a session to a device: to a bound device with a grant, to a
-/// device that belongs to nobody with a relay ticket for it.
+/// device that belongs to nobody with a relay ticket for it or a help grant for it.
 pub fn may_relay(
     provider_key: Option<&[u8]>,
     bound_until: i64,
@@ -119,9 +121,23 @@ pub fn may_relay(
 ) -> bool {
     match provider_key {
         None => true,
-        Some(key) if bound_until <= now => ticketed(key, grant, id, now),
+        Some(key) if bound_until <= now => {
+            ticketed(key, grant, id, now) || help_granted(key, grant, id, pk, now)
+        }
         Some(_) => may_reach(provider_key, bound_until, grant, id, pk, now),
     }
+}
+
+/// Whether the text is the provider's grant of a help session on this device and its key. A
+/// device that belongs to nobody takes one only while it runs a help session for the grant's
+/// request; it checks that itself.
+fn help_granted(provider_key: &[u8], grant_text: &str, id: &str, pk: &[u8], now: i64) -> bool {
+    matches!(
+        grant::verify(grant_text, provider_key, now),
+        Ok(claims) if claims.purpose == grant::PURPOSE_HELP
+            && claims.remote_id == id
+            && claims.device_key == base64::encode(pk, Variant::Original)
+    )
 }
 
 /// Whether the text is the provider's relay ticket for this device.
@@ -175,7 +191,8 @@ impl Path {
 }
 
 /// The grant a request for a bound device was let through with: its id, for the report.
-/// `None`: the device is not bound, or no provider is set.
+/// For a device that belongs to nobody, only a help grant is reported. `None`: no grant to
+/// report, or no provider is set.
 pub fn grant_id(
     provider_key: Option<&[u8]>,
     bound_until: i64,
@@ -183,10 +200,11 @@ pub fn grant_id(
     now: i64,
 ) -> Option<String> {
     let provider_key = provider_key?;
-    if bound_until <= now {
+    let claims = grant::verify(grant_text, provider_key, now).ok()?;
+    if bound_until <= now && claims.purpose != grant::PURPOSE_HELP {
         return None;
     }
-    grant::verify(grant_text, provider_key, now).ok().map(|c| c.id)
+    Some(claims.id)
 }
 
 /// The body of one report. No address of anyone is in it: the provider knows who asked for the
@@ -374,6 +392,32 @@ mod tests {
         let bound = NOW + 1000;
         assert!(!may_reach(Some(&key), bound, &ticket_for(ID), ID, &pk(), NOW));
         assert!(!may_relay(Some(&key), bound, &ticket_for(ID), ID, &pk(), NOW));
+    }
+
+    fn help_grant_for(id: &str, pk: &[u8]) -> String {
+        grant::testing::grant(&SEED, &serde_json::json!({
+            "v": 1, "jti": "h-1", "device_id": 0, "remote_id": id,
+            "device_key": base64::encode(pk, Variant::Original), "sub": 9, "name": "Ana",
+            "purpose": "help", "request": "rh_abc", "iat": NOW - 5, "exp": NOW + 115}))
+    }
+
+    #[test]
+    fn a_device_that_belongs_to_nobody_is_relayed_with_a_help_grant_for_it() {
+        let key = provider();
+        let help = help_grant_for(ID, &pk());
+        assert!(may_relay(Some(&key), 0, &help, ID, &pk(), NOW));
+        assert!(!may_relay(Some(&key), 0, &help_grant_for("555000112", &pk()), ID, &pk(), NOW));
+        assert!(!may_relay(Some(&key), 0, &help_grant_for(ID, b"another-key"), ID, &pk(), NOW));
+        assert!(!may_relay(Some(&key), 0, &help, ID, &pk(), NOW + 3600), "an expired help grant");
+        assert!(!may_relay(Some(&key), 0, &help.replace("srg1.", "srg1.x"), ID, &pk(), NOW));
+        // Only a help grant: a desktop grant still carries nothing to a device of nobody.
+        assert!(!may_relay(Some(&key), 0, &text(VECTOR, "grant"), ID, &pk(), NOW));
+        // A bound device in a help session is reached with the help grant as with any grant.
+        assert!(may_reach(Some(&key), NOW + 1000, &help, ID, &pk(), NOW));
+        assert!(may_relay(Some(&key), NOW + 1000, &help, ID, &pk(), NOW));
+        // Reported, for a device of nobody as for a bound one.
+        assert_eq!(grant_id(Some(&key), 0, &help, NOW).as_deref(), Some("h-1"));
+        assert_eq!(grant_id(Some(&key), 0, &ticket_for(ID), NOW), None);
     }
 
     #[test]

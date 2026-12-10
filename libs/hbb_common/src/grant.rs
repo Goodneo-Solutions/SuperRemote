@@ -27,6 +27,9 @@ pub const MAX_LIFETIME_SECS: i64 = 600;
 
 pub const PURPOSE_DESKTOP: &str = "desktop";
 pub const PURPOSE_TERMINAL: &str = "terminal";
+/// A help session (docs/DESIGN.md §3.8): staff of a provider's client control a visitor's device
+/// for one help request. The device takes it only while it runs a help session for that request.
+pub const PURPOSE_HELP: &str = "help";
 
 /// What a grant says, after its signature was checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +48,9 @@ pub struct Claims {
     pub purpose: String,
     pub issued_at: i64,
     pub expires_at: i64,
+    /// The provider's id of the help request a `help` grant is for (claim `request`). Empty in
+    /// every other grant.
+    pub request: String,
 }
 
 /// Checks the form, the signature and the times of a grant. `now`: seconds since the epoch.
@@ -151,6 +157,7 @@ fn claims_of(v: &serde_json::Value, now: i64) -> ResultType<Claims> {
         purpose,
         issued_at,
         expires_at,
+        request: text("request").unwrap_or_default(),
     })
 }
 
@@ -268,6 +275,10 @@ pub mod testing {
     pub fn ticket(seed: &[u8; 32], payload: &serde_json::Value) -> String {
         statement(seed, TICKET_PREFIX, TICKET_DOMAIN, payload)
     }
+
+    pub fn grant(seed: &[u8; 32], payload: &serde_json::Value) -> String {
+        statement(seed, PREFIX, DOMAIN, payload)
+    }
 }
 
 /// What a device asks of a grant before it opens a session: a valid grant, for this device and
@@ -294,6 +305,23 @@ pub fn admit(
             claims.purpose,
             purpose
         );
+    }
+    Ok(claims)
+}
+
+/// What a device running a help session asks of a grant: a valid `help` grant for this device
+/// and its key, and for the help request the device claimed (`request`, never empty).
+pub fn admit_help(
+    grant: &str,
+    provider_public_key: &[u8],
+    remote_id: &str,
+    device_key: &str,
+    request: &str,
+    now: i64,
+) -> ResultType<Claims> {
+    let claims = admit(grant, provider_public_key, remote_id, device_key, PURPOSE_HELP, now)?;
+    if request.is_empty() || claims.request != request {
+        bail!("grant refused: for another help request");
     }
     Ok(claims)
 }
@@ -447,6 +475,31 @@ mod tests {
         assert!(!verify_binding(&payload(Some(false)), &key, 1500).unwrap().password_access);
         // A binding of a provider that says nothing of it: the password is not let in.
         assert!(!verify_binding(&payload(None), &key, 1500).unwrap().password_access);
+    }
+
+    fn help_grant(request: &str, remote_id: &str, key: &str) -> String {
+        testing::grant(&SEED, &serde_json::json!({
+            "v": 1, "jti": "h-1", "device_id": 0, "remote_id": remote_id, "device_key": key,
+            "sub": 9, "name": "Ana", "purpose": "help", "request": request, "iat": 1000, "exp": 1300}))
+    }
+
+    #[test]
+    fn a_help_grant_opens_only_the_help_request_it_names_on_its_device() {
+        let (key, desktop) = vector();
+        let grant = help_grant("rh_abc", "555000111", DEVICE_KEY);
+        let claims = admit_help(&grant, &key, "555000111", DEVICE_KEY, "rh_abc", 1100).unwrap();
+        assert_eq!((claims.purpose.as_str(), claims.request.as_str(), claims.account_name.as_str()), ("help", "rh_abc", "Ana"));
+        assert!(refusal(admit_help(&grant, &key, "555000111", DEVICE_KEY, "rh_other", 1100)).contains("another help request"));
+        assert!(refusal(admit_help(&grant, &key, "555000111", DEVICE_KEY, "", 1100)).contains("another help request"));
+        assert!(refusal(admit_help(&grant, &key, "555000112", DEVICE_KEY, "rh_abc", 1100)).contains("another device"));
+        assert!(refusal(admit_help(&grant, &key, "555000111", "b3RoZXI=", "rh_abc", 1100)).contains("another key"));
+        assert!(admit_help(&grant, &key, "555000111", DEVICE_KEY, "rh_abc", 1300 + CLOCK_SKEW_SECS + 1).is_err());
+        assert!(admit_help(&grant, &testing::public_key(&[8u8; 32]), "555000111", DEVICE_KEY, "rh_abc", 1100).is_err());
+        // A help grant opens no desktop or terminal session, and a desktop grant is no help grant.
+        assert!(refusal(admit(&grant, &key, "555000111", DEVICE_KEY, PURPOSE_DESKTOP, 1100)).contains("help session"));
+        assert!(refusal(admit_help(&desktop, &key, "555000111", DEVICE_KEY, "rh_abc", ISSUED + 5)).contains("desktop session"));
+        // A grant without the claim names no request.
+        assert_eq!(verify(&desktop, &key, ISSUED + 5).unwrap().request, "");
     }
 
     #[test]

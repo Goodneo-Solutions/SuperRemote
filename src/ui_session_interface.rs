@@ -1689,6 +1689,22 @@ impl<T: InvokeUiSession> Session<T> {
         self.send(Data::CloseVoiceCall);
     }
 
+    /// SuperRemote (SRM34): accepts or declines the voice call the device asked for.
+    #[inline]
+    pub fn answer_voice_call(&self, accept: bool) {
+        #[cfg(target_os = "linux")]
+        if accept {
+            std::thread::spawn(crate::ipc::start_pa);
+        }
+        self.send(Data::AnswerVoiceCall(accept));
+    }
+
+    /// SuperRemote (SRM34): mutes or unmutes this side's microphone in the voice call.
+    #[inline]
+    pub fn mute_voice_call(&self, muted: bool) {
+        self.send(Data::MuteVoiceCall(muted));
+    }
+
     pub fn send_selected_session_id(&self, sid: String) {
         if let Ok(sid) = sid.parse::<u32>() {
             self.lc.write().unwrap().selected_windows_session_id = Some(sid);
