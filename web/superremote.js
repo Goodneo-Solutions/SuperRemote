@@ -10,9 +10,11 @@
 // place of a grant; the addresses and the key are RustDesk's unless the page names others. Such
 // a session is not post-quantum ('connected' says post_quantum: false), and the page must say so.
 //
-// HelpChannel (DESIGN.md §3.8): typing between a provider's staff member and a visitor of a
-// website, browser to browser through the relay, under an exchange of their own (X25519 and
-// ML-KEM-768, keyed by the pair secret the provider gave both ends).
+// HelpChannel (DESIGN.md §3.8): typing, a shared screen, voice and pointing between a provider's
+// staff member and a visitor of a website, browser to browser through the relay, under an
+// exchange of their own (X25519 and ML-KEM-768, keyed by the pair secret the provider gave both
+// ends). Pictures and sound are WebCodecs' (VP9 / VP8, Opus) inside the sealed frames, never
+// WebRTC media.
 
 import init, { WebController, WebHelpChannel } from './pkg/superremote_web_core.js';
 
@@ -308,11 +310,22 @@ function modifiersOf(event) {
  * DesktopSession.canPopOut and DesktopSession.canPictureInPicture say what this browser has;
  * onView({ place, canvas, home, window, display, reason }) tells the page where a view went.
  * See popOut below.
+ * Voice (DESIGN.md 3.7, SRM34), off at the start and on only when the other side accepts by hand:
+ * requestVoice(mic?) asks the person at the device; acceptVoice(mic) / declineVoice() answer the
+ * device's request; startVoice(mic), mute(on), endVoice(). onState tells 'voice-request',
+ * 'voice-on' and 'voice-off' ({ reason: 'declined' | 'ended' | 'closed' }) without changing
+ * `state`; session.voice is 'off', 'asking', 'asked' or 'on'. Opus through WebCodecs inside the
+ * session, played with WebAudio; DesktopSession.voiceSupported says whether the browser can.
  */
 export class DesktopSession extends Session {
   /** Whether this browser can show a desktop at all. */
   static get supported() {
     return typeof globalThis.VideoDecoder === 'function' && typeof globalThis.EncodedVideoChunk === 'function';
+  }
+
+  /** Whether this browser can speak in a session (WebCodecs Opus, WebAudio, a microphone). */
+  static get voiceSupported() {
+    return mediaSupport().voice;
   }
 
   /** What this browser decodes, as the bits the core takes. */
@@ -361,6 +374,7 @@ export class DesktopSession extends Session {
     // showDisplays, one view for each display shown.
     this.main = this._view(options.canvas, -1);
     this.views = [this.main];
+    this.voice = 'off';
   }
 
   /** Whether Control and Command (the Windows key) change places on the way to the device. */
@@ -489,7 +503,122 @@ export class DesktopSession extends Session {
         for (const w of waiters) { clearTimeout(w.timer); w.resolve(listed); }
         break;
       }
+      // Voice (DESIGN.md 3.7, SRM34): the core keeps the rule that nothing starts without the
+      // other side's accept, and passes the device's sound on only while voice is on.
+      case 30:
+        this.voice = 'asked';
+        this._voiceEvent('voice-request');
+        break;
+      case 31:
+        this.voice = 'on';
+        if (this.voiceMic) this._micOn(this.voiceMic);
+        this._voiceEvent('voice-on', { muted: !!this.muted });
+        break;
+      case 32: {
+        const was = this.voice;
+        this._voiceDown();
+        if (was !== 'off') this._voiceEvent('voice-off', { reason: text(payload) || 'ended' });
+        break;
+      }
+      case 33: {
+        const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+        this.voiceFormat = { sampleRate: view.getUint32(0, true), channels: view.getUint32(4, true) };
+        break;
+      }
+      case 34:
+        if (this.voiceLink && this.voice === 'on') this.voiceLink.play(payload.slice(), this.voiceFormat);
+        break;
     }
+  }
+
+  // ---- voice (SRM34) ----
+
+  /** The voice events go to onState and leave `state` as it is. */
+  _voiceEvent(name, detail) {
+    try { this.o.onState && this.o.onState(name, detail); } catch (e) { /* the page's own */ }
+  }
+
+  _voiceLinkMade() {
+    if (!this.voiceLink) {
+      this.voiceLink = new VoiceLink(mediaOf(this.o), (packet) => {
+        if (this.live && this.voice === 'on') this._run(this.core.audioFrame(packet));
+      });
+      this.voiceLink.muted = !!this.muted;
+    }
+    return this.voiceLink;
+  }
+
+  _micOn(mic) {
+    if (this.micStarted) return true;
+    try {
+      // The device's player takes Opus at 48 kHz mono whatever the microphone gives.
+      this._run(this.core.audioFormat(VOICE_RATE, 1));
+      this._voiceLinkMade().startMic(mic);
+      this.micStarted = true;
+      return true;
+    } catch (e) { return false; }
+  }
+
+  _voiceDown() {
+    this.voice = 'off';
+    this.voiceMic = null;
+    this.micStarted = false;
+    this.voiceFormat = null;
+    if (this.voiceLink) { this.voiceLink.stop(); this.voiceLink = null; }
+  }
+
+  /**
+   * Asks the person at the device for voice. `mic` (the page's getUserMedia stream, optional)
+   * starts when they accept; without it the page listens and may startVoice(mic) later. Call it
+   * from the person's click: the sound may start only from one.
+   */
+  requestVoice(mic) {
+    if (!this.live || (this.voice || 'off') !== 'off') return false;
+    this._voiceLinkMade().context();
+    this.voiceMic = mic || null;
+    this.voice = 'asking';
+    this._run(this.core.requestVoice(Date.now()));
+    return true;
+  }
+
+  /** Accepts the device's request for voice ('voice-request') with this side's microphone. */
+  acceptVoice(mic) {
+    if (!this.live || this.voice !== 'asked' || !mic) return false;
+    this._voiceLinkMade().context();
+    this.voiceMic = mic;
+    this._run(this.core.answerVoice(true, Date.now()));
+    return true;
+  }
+
+  declineVoice() {
+    if (!this.live || this.voice !== 'asked') return false;
+    this._run(this.core.answerVoice(false, Date.now()));
+    return true;
+  }
+
+  /** This side's microphone once voice is on, when requestVoice had none. */
+  startVoice(mic) {
+    if (this.voice !== 'on' || !mic) return false;
+    this.voiceMic = mic;
+    return this._micOn(mic);
+  }
+
+  /** Mutes this side's microphone, or lets it speak again. */
+  mute(on) {
+    this.muted = !!on;
+    if (this.voiceLink) this.voiceLink.muted = this.muted;
+    return (this.voice || 'off') !== 'off';
+  }
+
+  /** Ends voice, or withdraws this side's request. */
+  endVoice() {
+    if ((this.voice || 'off') === 'off') return false;
+    if (this.live) this._run(this.core.endVoice());
+    if (this.voice !== 'off') {
+      this._voiceDown();
+      this._voiceEvent('voice-off', { reason: 'ended' });
+    }
+    return true;
   }
 
   // ---- pictures ----
@@ -1123,6 +1252,10 @@ export class DesktopSession extends Session {
   }
 
   _release() {
+    if (this.voice && this.voice !== 'off') {
+      this._voiceDown();
+      this._voiceEvent('voice-off', { reason: 'closed' });
+    }
     for (const off of this.listeners) off();
     this.listeners = [];
     this.listening = false;
@@ -1221,6 +1354,536 @@ function browserName() {
   return m ? `${m[1] === 'Edg' ? 'Edge' : m[1]} ${m[2]}` : 'Browser';
 }
 
+// --- Sound and pictures in the page (DESIGN.md §3.7 voice, §3.8 screen sharing) ---
+//
+// Everything goes inside the session or the help channel, encoded with the browser's WebCodecs:
+// never WebRTC media, so voice and the shared screen are as post-quantum as the channel.
+
+/** The browser's media classes, or those a page or a test hands in as options.media. */
+function mediaOf(o) {
+  const given = (o && o.media) || {};
+  const g = globalThis;
+  const pick = (name) => (name in given ? given[name] : g[name]);
+  return {
+    VideoEncoder: pick('VideoEncoder'),
+    VideoDecoder: pick('VideoDecoder'),
+    EncodedVideoChunk: pick('EncodedVideoChunk'),
+    VideoFrame: pick('VideoFrame'),
+    AudioEncoder: pick('AudioEncoder'),
+    AudioDecoder: pick('AudioDecoder'),
+    EncodedAudioChunk: pick('EncodedAudioChunk'),
+    AudioData: pick('AudioData'),
+    AudioContext: pick('AudioContext') || pick('webkitAudioContext'),
+    MediaStreamTrackProcessor: pick('MediaStreamTrackProcessor'),
+    document: pick('document'),
+    navigator: pick('navigator'),
+    now: given.now || (() => (typeof performance === 'object' ? performance.now() : Date.now())),
+  };
+}
+
+/** What this browser can do: share a screen, watch one, speak. */
+function mediaSupport(o) {
+  const m = mediaOf(o);
+  const devices = m.navigator && m.navigator.mediaDevices;
+  const fn = (x) => typeof x === 'function';
+  return {
+    screen: fn(m.VideoEncoder) && !!devices && fn(devices.getDisplayMedia)
+      && (fn(m.MediaStreamTrackProcessor) || (fn(m.VideoFrame) && !!m.document)),
+    view: fn(m.VideoDecoder) && fn(m.EncodedVideoChunk),
+    voice: fn(m.AudioEncoder) && fn(m.AudioDecoder) && fn(m.EncodedAudioChunk) && fn(m.AudioData)
+      && fn(m.AudioContext) && !!devices && fn(devices.getUserMedia),
+  };
+}
+
+const VOICE_RATE = 48000;
+const VOICE_FRAME_US = 20000; // 20 ms Opus packets
+const OPUS_RATES = [8000, 12000, 16000, 24000, 48000];
+const JITTER_S = 0.06; // what is held before the first packet plays, and after a gap
+const LATE_S = 0.4; // further behind than this, packets are dropped until it catches up
+
+/**
+ * One side's voice: the microphone encoded to Opus (WebCodecs) and handed to `send`, and the
+ * other side's Opus packets decoded and played with WebAudio behind a small jitter buffer.
+ */
+class VoiceLink {
+  constructor(m, send) {
+    this.m = m;
+    this.send = send;
+    this.muted = false;
+    this.over = false;
+    this.playAt = 0;
+    this.stamp = 0;
+    this.sent = 0;
+    this.played = 0;
+  }
+
+  /** The sound's context. Made from the person's click: a browser starts sound only then. */
+  context() {
+    if (!this.ctx) {
+      try {
+        this.ctx = new this.m.AudioContext({ sampleRate: VOICE_RATE, latencyHint: 'interactive' });
+      } catch (e) {
+        this.ctx = new this.m.AudioContext();
+      }
+    }
+    try {
+      const resumed = this.ctx.resume && this.ctx.resume();
+      if (resumed && resumed.catch) resumed.catch(() => {});
+    } catch (e) { /* closed */ }
+    return this.ctx;
+  }
+
+  /** Starts sending the microphone of `stream` (the page's getUserMedia). */
+  startMic(stream) {
+    const track = stream && stream.getAudioTracks && stream.getAudioTracks()[0];
+    if (!track) throw new Error('The stream has no microphone.');
+    if (this.encoder) return;
+    this.encoder = new this.m.AudioEncoder({
+      output: (chunk) => {
+        if (this.over || this.muted) return;
+        const bytes = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(bytes);
+        this.sent += 1;
+        this.send(bytes);
+      },
+      error: () => { this.encoder = null; },
+    });
+    this.rate = 0;
+    if (typeof this.m.MediaStreamTrackProcessor === 'function') this._read(track, stream);
+    else this._tap(stream);
+  }
+
+  _encode(samples, rate, timestamp) {
+    if (this.over || this.muted || !this.encoder) return;
+    try {
+      if (this.rate !== rate) {
+        this.encoder.configure({
+          codec: 'opus', sampleRate: rate, numberOfChannels: 1, bitrate: 32000,
+          opus: { frameDuration: VOICE_FRAME_US },
+        });
+        this.rate = rate;
+      }
+      const data = new this.m.AudioData({
+        format: 'f32-planar', sampleRate: rate, numberOfFrames: samples.length, numberOfChannels: 1,
+        timestamp, data: samples,
+      });
+      this.encoder.encode(data);
+      data.close();
+    } catch (e) { /* this piece is lost; the next goes on */ }
+  }
+
+  /** The microphone's own pieces (Chrome, Edge), the first channel of each. */
+  async _read(track, stream) {
+    let reader;
+    try { reader = new this.m.MediaStreamTrackProcessor({ track }).readable.getReader(); } catch (e) { this._tap(stream); return; }
+    this.reader = reader;
+    for (;;) {
+      let got;
+      try { got = await reader.read(); } catch (e) { break; }
+      if (got.done) break;
+      const piece = got.value;
+      if (this.over) { piece.close(); break; }
+      try {
+        if (!OPUS_RATES.includes(piece.sampleRate)) {
+          // Opus takes its own rates only: the context (48 kHz) resamples instead.
+          piece.close();
+          this.reader = null;
+          try { reader.cancel(); } catch (e) { /* done */ }
+          this._tap(stream);
+          return;
+        }
+        const mono = new Float32Array(piece.numberOfFrames);
+        piece.copyTo(mono, { planeIndex: 0, format: 'f32-planar' });
+        this._encode(mono, piece.sampleRate, piece.timestamp);
+      } catch (e) { /* a piece that does not copy is skipped */ }
+      try { piece.close(); } catch (e) { /* closed */ }
+    }
+  }
+
+  /** The microphone through the sound context (browsers without the track processor). */
+  _tap(stream) {
+    if (this.over) return;
+    const ctx = this.context();
+    const source = ctx.createMediaStreamSource(stream);
+    const tap = ctx.createScriptProcessor(2048, 1, 1);
+    let at = 0;
+    tap.onaudioprocess = (event) => {
+      const samples = new Float32Array(event.inputBuffer.getChannelData(0));
+      this._encode(samples, ctx.sampleRate, Math.round((at * 1e6) / ctx.sampleRate));
+      at += samples.length;
+    };
+    source.connect(tap);
+    tap.connect(ctx.destination); // silent: the tap writes nothing to its output
+    this.tapped = { source, tap };
+  }
+
+  /** Plays one Opus packet of the other side; `format` { sampleRate, channels } as it said. */
+  play(bytes, format) {
+    if (this.over || !bytes.length) return;
+    const rate = (format && format.sampleRate) || VOICE_RATE;
+    const channels = (format && format.channels) || 1;
+    const key = `${rate}/${channels}`;
+    if (!this.decoder || this.decoderKey !== key || this.decoder.state === 'closed') {
+      this._closeDecoder();
+      try {
+        this.decoder = new this.m.AudioDecoder({ output: (d) => this._out(d), error: () => this._closeDecoder() });
+        this.decoder.configure({ codec: 'opus', sampleRate: rate, numberOfChannels: channels });
+        this.decoderKey = key;
+      } catch (e) { this._closeDecoder(); return; }
+    }
+    this.stamp += VOICE_FRAME_US;
+    try {
+      this.decoder.decode(new this.m.EncodedAudioChunk({ type: 'key', timestamp: this.stamp, data: bytes }));
+    } catch (e) { this._closeDecoder(); }
+  }
+
+  _out(decoded) {
+    try {
+      const ctx = this.ctx;
+      if (this.over || !ctx) return;
+      const frames = decoded.numberOfFrames;
+      const channels = decoded.numberOfChannels;
+      const buffer = ctx.createBuffer(channels, frames, decoded.sampleRate);
+      for (let c = 0; c < channels; c += 1) {
+        const plane = new Float32Array(frames);
+        decoded.copyTo(plane, { planeIndex: c, format: 'f32-planar' });
+        buffer.copyToChannel(plane, c);
+      }
+      const now = ctx.currentTime;
+      if (this.playAt < now) this.playAt = now + JITTER_S;
+      else if (this.playAt - now > LATE_S) return;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(this.playAt);
+      this.playAt += buffer.duration;
+      this.played += 1;
+    } catch (e) {
+      /* a packet that does not play is skipped */
+    } finally {
+      try { decoded.close(); } catch (e) { /* closed */ }
+    }
+  }
+
+  _closeDecoder() {
+    if (this.decoder && this.decoder.state !== 'closed') { try { this.decoder.close(); } catch (e) { /* closed */ } }
+    this.decoder = null;
+  }
+
+  stop() {
+    if (this.over) return;
+    this.over = true;
+    if (this.reader) { try { this.reader.cancel(); } catch (e) { /* done */ } }
+    if (this.tapped) {
+      try { this.tapped.source.disconnect(); this.tapped.tap.disconnect(); } catch (e) { /* gone */ }
+      this.tapped.tap.onaudioprocess = null;
+    }
+    if (this.encoder && this.encoder.state !== 'closed') { try { this.encoder.close(); } catch (e) { /* closed */ } }
+    this.encoder = null;
+    this._closeDecoder();
+    if (this.ctx) { try { const c = this.ctx.close(); if (c && c.catch) c.catch(() => {}); } catch (e) { /* closed */ } }
+  }
+}
+
+// The help channel's frames. A frame's plaintext is either the page's JSON (it begins with "{")
+// or a media frame, which begins with its kind:
+//   video (1): kind u8 · flags u8 (1 key frame) · codec u8 (1 VP9, 3 VP8) · 0 · picture number
+//              u32 BE · piece u16 BE · pieces u16 BE · time ms u32 BE · width u16 BE · height u16 BE
+//              · the piece of the encoded picture. A picture over one frame goes in pieces, in
+//              order, each frame at most 64 KiB in all.
+//   voice (2): kind u8 · 0 · packet number u32 BE · time ms u32 BE · one Opus packet (48 kHz, mono).
+// Media frames go only to an end that said it takes them ({t:"caps", media: 1}).
+const MEDIA_VIDEO = 1;
+const MEDIA_VOICE = 2;
+const VIDEO_HEAD = 20;
+const VOICE_HEAD = 10;
+const HELP_FRAME_MAX = 64 * 1024;
+const VIDEO_PIECE_MAX = HELP_FRAME_MAX - VIDEO_HEAD;
+const VIDEO_PIECES_MAX = 256;
+const SCREEN_CODECS = [{ id: 1, name: 'vp09.00.10.08' }, { id: 3, name: 'vp8' }];
+const SCREEN_CODEC_NAMES = { 1: 'vp09.00.10.08', 3: 'vp8' };
+const KEY_EVERY_MS = 5000;
+const BACKLOG_MAX = 1536 * 1024; // bytes waiting in the socket before pictures are skipped
+
+/** The visitor's shared screen: pictures of a stream, encoded and cut into frames. */
+class ScreenSender {
+  constructor(m, stream, options, out) {
+    this.m = m;
+    this.stream = stream;
+    this.fps = Math.min(30, Math.max(1, Number((options && options.maxFps) || 10)));
+    this.gap = 1000 / this.fps;
+    this.out = out; // { ready(), send(bytes) → bool, ended() }
+    this.over = false;
+    this.lastAt = -Infinity;
+    this.keyAt = -Infinity;
+    this.needKey = true;
+    this.number = 0;
+    this.sentPictures = 0;
+  }
+
+  async start() {
+    const track = this.stream && this.stream.getVideoTracks && this.stream.getVideoTracks()[0];
+    if (!track) throw new Error('The stream has no picture.');
+    this.track = track;
+    const m = this.m;
+    for (const codec of SCREEN_CODECS) {
+      try {
+        const answer = await m.VideoEncoder.isConfigSupported({
+          codec: codec.name, width: 1920, height: 1080, framerate: this.fps, latencyMode: 'realtime',
+        });
+        if (answer && answer.supported) { this.codec = codec; break; }
+      } catch (e) { /* not this one */ }
+    }
+    if (!this.codec) throw new Error('This browser cannot encode VP9 or VP8.');
+    if (this.over) return;
+    this.encoder = new m.VideoEncoder({
+      output: (chunk) => this._encoded(chunk),
+      error: () => { this.encoder = null; this.needKey = true; },
+    });
+    // The browser's own "Stop sharing" ends the track.
+    this.ended = () => this.out.ended();
+    if (track.addEventListener) track.addEventListener('ended', this.ended);
+    if (typeof m.MediaStreamTrackProcessor === 'function') this._read(track);
+    else this._poll();
+  }
+
+  async _read(track) {
+    let reader;
+    try { reader = new this.m.MediaStreamTrackProcessor({ track }).readable.getReader(); } catch (e) { this._poll(); return; }
+    this.reader = reader;
+    for (;;) {
+      let got;
+      try { got = await reader.read(); } catch (e) { break; }
+      if (got.done) break;
+      this._picture(got.value);
+      if (this.over) break;
+    }
+  }
+
+  /** Without the track processor: the stream in a video element, taken at the frame rate. */
+  _poll() {
+    const m = this.m;
+    const video = m.document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = this.stream;
+    const played = video.play && video.play();
+    if (played && played.catch) played.catch(() => {});
+    this.video = video;
+    const tick = () => {
+      if (this.over) return;
+      if (video.readyState >= 2 && video.videoWidth) {
+        try { this._picture(new m.VideoFrame(video, { timestamp: Math.round(m.now() * 1000) })); } catch (e) { /* not yet */ }
+      }
+      this.timer = setTimeout(tick, this.gap);
+    };
+    tick();
+  }
+
+  _picture(frame) {
+    const now = this.m.now();
+    const skip = this.over || !this.encoder || now - this.lastAt < this.gap - 1;
+    if (skip || !this.out.ready() || this.encoder.encodeQueueSize > 2) {
+      // A picture skipped for the line, not for the rate, is followed by a whole one.
+      if (!skip) this.needKey = true;
+      try { frame.close(); } catch (e) { /* closed */ }
+      return;
+    }
+    this.lastAt = now;
+    const width = frame.displayWidth;
+    const height = frame.displayHeight;
+    try {
+      if (this.width !== width || this.height !== height) {
+        this.encoder.configure({
+          codec: this.codec.name, width, height, framerate: this.fps, latencyMode: 'realtime',
+          bitrate: Math.round(Math.min(4e6, Math.max(3e5, width * height * 1.2))),
+        });
+        this.width = width;
+        this.height = height;
+        this.needKey = true;
+      }
+      const key = this.needKey || now - this.keyAt >= KEY_EVERY_MS;
+      if (key) { this.keyAt = now; this.needKey = false; }
+      this.encoder.encode(frame, { keyFrame: key });
+    } catch (e) {
+      this.needKey = true;
+    } finally {
+      try { frame.close(); } catch (e) { /* closed */ }
+    }
+  }
+
+  /** One encoded picture → its frames. */
+  _encoded(chunk) {
+    if (this.over) return;
+    const data = new Uint8Array(chunk.byteLength);
+    chunk.copyTo(data);
+    const pieces = Math.max(1, Math.ceil(data.length / VIDEO_PIECE_MAX));
+    if (pieces > VIDEO_PIECES_MAX) { this.needKey = true; return; }
+    this.number = (this.number + 1) >>> 0;
+    const time = Math.floor(chunk.timestamp / 1000) >>> 0;
+    for (let i = 0; i < pieces; i += 1) {
+      const part = data.subarray(i * VIDEO_PIECE_MAX, Math.min(data.length, (i + 1) * VIDEO_PIECE_MAX));
+      const frame = new Uint8Array(VIDEO_HEAD + part.length);
+      const view = new DataView(frame.buffer);
+      frame[0] = MEDIA_VIDEO;
+      frame[1] = chunk.type === 'key' ? 1 : 0;
+      frame[2] = this.codec.id;
+      view.setUint32(4, this.number);
+      view.setUint16(8, i);
+      view.setUint16(10, pieces);
+      view.setUint32(12, time);
+      view.setUint16(16, Math.min(this.width || 0, 65535));
+      view.setUint16(18, Math.min(this.height || 0, 65535));
+      frame.set(part, VIDEO_HEAD);
+      if (!this.out.send(frame)) { this.needKey = true; return; }
+    }
+    this.sentPictures += 1;
+  }
+
+  stop() {
+    if (this.over) return;
+    this.over = true;
+    clearTimeout(this.timer);
+    if (this.reader) { try { this.reader.cancel(); } catch (e) { /* done */ } }
+    if (this.track && this.track.removeEventListener && this.ended) this.track.removeEventListener('ended', this.ended);
+    if (this.video) { try { this.video.pause(); this.video.srcObject = null; } catch (e) { /* gone */ } }
+    if (this.encoder && this.encoder.state !== 'closed') { try { this.encoder.close(); } catch (e) { /* closed */ } }
+    this.encoder = null;
+  }
+}
+
+/** The staff member's view of the shared screen: frames put together, decoded, drawn. */
+class ScreenReceiver {
+  constructor(m, handle) {
+    this.m = m;
+    this.handle = handle;
+    this.picture = null;
+    this.decoder = null;
+    this.codec = 0;
+    this.keyed = false;
+    this.asked = -Infinity;
+    this.stamp = 0;
+    this.decoded = 0;
+  }
+
+  attach(canvas) {
+    this.canvas = canvas;
+    this.context = null;
+    this.keyed = false;
+    this._askKey(true);
+  }
+
+  /** One video frame of the channel. */
+  frame(bytes) {
+    if (bytes.length <= VIDEO_HEAD) return;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const head = {
+      key: (bytes[1] & 1) === 1,
+      codec: bytes[2],
+      number: view.getUint32(4),
+      piece: view.getUint16(8),
+      pieces: view.getUint16(10),
+      width: view.getUint16(16),
+      height: view.getUint16(18),
+    };
+    if (!SCREEN_CODEC_NAMES[head.codec] || head.pieces < 1 || head.pieces > VIDEO_PIECES_MAX || head.piece >= head.pieces) {
+      this.picture = null;
+      return;
+    }
+    const part = bytes.subarray(VIDEO_HEAD);
+    if (head.piece === 0) {
+      this.picture = { ...head, parts: [part], size: part.length };
+    } else {
+      const p = this.picture;
+      if (!p || p.number !== head.number || p.parts.length !== head.piece || p.pieces !== head.pieces) {
+        // A piece out of its picture: the picture is lost, and a whole one is asked for.
+        this.picture = null;
+        this.keyed = false;
+        this._askKey();
+        return;
+      }
+      p.parts.push(part);
+      p.size += part.length;
+    }
+    const p = this.picture;
+    if (p.parts.length < p.pieces) return;
+    this.picture = null;
+    let data = p.parts[0];
+    if (p.parts.length > 1) {
+      data = new Uint8Array(p.size);
+      let at = 0;
+      for (const one of p.parts) { data.set(one, at); at += one.length; }
+    }
+    this.handle._screenPicture(p);
+    this._decode(p, data);
+  }
+
+  _decode(p, data) {
+    const m = this.m;
+    if (!this.canvas) { this.keyed = false; return; }
+    if (!this.decoder || this.codec !== p.codec || this.decoder.state === 'closed') {
+      this._close();
+      try {
+        this.decoder = new m.VideoDecoder({
+          output: (frame) => this._draw(frame),
+          error: () => { this._close(); this._askKey(); },
+        });
+        this.decoder.configure({ codec: SCREEN_CODEC_NAMES[p.codec], optimizeForLatency: true });
+        this.codec = p.codec;
+      } catch (e) { this._close(); return; }
+    }
+    if (!this.keyed) {
+      if (!p.key) { this._askKey(); return; }
+      this.keyed = true;
+    }
+    this.stamp += 1;
+    try {
+      this.decoder.decode(new m.EncodedVideoChunk({ type: p.key ? 'key' : 'delta', timestamp: this.stamp * 1000, data }));
+    } catch (e) {
+      this._close();
+      this._askKey();
+    }
+  }
+
+  _draw(frame) {
+    try {
+      const canvas = this.canvas;
+      if (!canvas || this.handle.screen !== 'on') return;
+      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+        canvas.width = frame.displayWidth;
+        canvas.height = frame.displayHeight;
+        this.context = null;
+      }
+      this.context = this.context || canvas.getContext('2d', { alpha: false, desynchronized: true });
+      this.context.drawImage(frame, 0, 0);
+      this.decoded += 1;
+    } catch (e) {
+      /* the canvas is gone */
+    } finally {
+      try { frame.close(); } catch (e) { /* closed */ }
+    }
+  }
+
+  /** Asks the visitor's page for a whole picture, at most once a second. */
+  _askKey(now) {
+    const t = this.m.now();
+    if (!now && t - this.asked < 1000) return;
+    this.asked = t;
+    this.handle._send({ t: 'key-request' });
+  }
+
+  _close() {
+    if (this.decoder && this.decoder.state !== 'closed') { try { this.decoder.close(); } catch (e) { /* closed */ } }
+    this.decoder = null;
+    this.keyed = false;
+  }
+
+  off() {
+    this._close();
+    this.picture = null;
+  }
+}
+
 // --- The help channel (DESIGN.md §3.8, SRM35) ---
 
 /** Why a help channel closed, as onState('closed', { reason }) says it. */
@@ -1304,15 +1967,24 @@ class HelpLeg {
           this.secure = true;
           clearTimeout(this.wait);
           this.handle._state('secure');
+          this.handle._secure(this);
           break;
         case 21: {
+          // A media frame begins with its kind; the page's JSON with "{".
+          if (payload.length && payload[0] !== 0x7b) {
+            if (!this.handle._media(this, payload)) { this._end('protocol'); return; }
+            break;
+          }
           let message;
           try { message = JSON.parse(text(payload)); } catch (e) { message = null; }
           if (!message || typeof message !== 'object' || Array.isArray(message) || typeof message.t !== 'string') {
             this._end('protocol');
             return;
           }
-          try { this.o.onMessage && this.o.onMessage(message); } catch (e) { /* the page's own */ }
+          const passed = this.handle._incoming(message);
+          if (passed) {
+            try { this.o.onMessage && this.o.onMessage(passed); } catch (e) { /* the page's own */ }
+          }
           if (message.t === 'bye') this._end('bye');
           break;
         }
@@ -1324,10 +1996,21 @@ class HelpLeg {
 
   send(message) {
     if (this.over || !this.secure || !message || typeof message.t !== 'string') return false;
+    return this.sendBytes(new TextEncoder().encode(JSON.stringify(message)));
+  }
+
+  /** One frame of bytes (the page's JSON or a media frame), sealed and sent. */
+  sendBytes(bytes) {
+    if (this.over || !this.secure) return false;
     let frame;
-    try { frame = this.core.send(new TextEncoder().encode(JSON.stringify(message))); } catch (e) { return false; }
+    try { frame = this.core.send(bytes); } catch (e) { return false; }
     this.ws.send(frame);
     return true;
+  }
+
+  /** Bytes the socket has not sent yet. */
+  backlog() {
+    return (this.ws && Number(this.ws.bufferedAmount)) || 0;
   }
 
   close(reason) {
@@ -1351,62 +2034,488 @@ class HelpLeg {
   }
 }
 
+// Messages the channel keeps to itself, and what a visitor's page never takes from a pair: a
+// browser is not controlled, so nothing that looks like input passes.
+const HELP_OWN = new Set(['caps', 'key-request']);
+const HELP_INPUT = new Set(['input', 'mouse', 'key', 'keydown', 'keyup', 'click', 'wheel', 'scroll', 'touch', 'pointer-event']);
+const POINT_GAP_MS = 1000 / 30;
+const MARK_KINDS = ['circle', 'arrow'];
+
+/** The staff in one visitor's page: one of them points at a time (RH25). */
+class HelpGroup {
+  constructor() {
+    this.members = new Set();
+    this.holder = null;
+    this.holderName = null;
+  }
+
+  take(member, by) {
+    this.holder = member;
+    this.holderName = by === undefined || by === null ? null : String(by).slice(0, 120);
+    for (const other of this.members) {
+      if (other !== member) other._send({ t: 'control', by: this.holderName });
+    }
+  }
+
+  leave(member) {
+    this.members.delete(member);
+    if (this.holder === member) {
+      this.holder = null;
+      this.holderName = null;
+      for (const other of this.members) other._send({ t: 'control', by: null });
+    }
+  }
+}
+
+const VISITOR_GROUP = new HelpGroup();
+const unit = (v) => (Number.isFinite(v) ? Math.round(Math.min(1, Math.max(0, v)) * 10000) / 10000 : null);
+
+/** What HelpChannel.open answers: one end of a help pair, with its screen, voice and pointer. */
+class HelpHandle {
+  constructor(o) {
+    this.o = o;
+    this.m = mediaOf(o);
+    this.role = o.role;
+    this.leg = null;
+    this.closedState = null;
+    this.state = 'connecting';
+    this.screen = 'off';
+    this.voice = 'off';
+    this.peer = null;
+    this.pointerHeldBy = null;
+    this.lastPointAt = -Infinity;
+    this.marks = 0;
+    this.group = o.role === 'visitor' ? (o.group || VISITOR_GROUP) : null;
+    if (this.group) this.group.members.add(this);
+    this.receiver = o.role === 'staff' ? new ScreenReceiver(this.m, this) : null;
+  }
+
+  get reason() { return this.closedState; }
+
+  _state(state, detail) {
+    if (this.state === state && state !== 'closed') return;
+    this.state = state;
+    this._event(state, detail);
+  }
+
+  /** onState also tells of screen and voice; they do not change `state`, the channel's own. */
+  _event(name, detail) {
+    try { this.o.onState && this.o.onState(name, detail); } catch (e) { /* the page's own */ }
+  }
+
+  _closed(from, reason) {
+    if (from !== this.leg) return;
+    this.closedState = reason;
+    this._mediaDown('closed');
+    this._state('closed', { reason });
+  }
+
+  _secure() {
+    const can = mediaSupport(this.o);
+    this.peer = null;
+    this._send({
+      t: 'caps', v: 1, media: 1, screen: this.role === 'visitor' ? can.screen : can.view, voice: can.voice,
+      name: this.o.name === undefined ? null : String(this.o.name),
+    });
+    const g = this.group;
+    if (g && g.holder && g.holder !== this) this._send({ t: 'control', by: g.holderName });
+  }
+
+  _send(message) { return this.leg ? this.leg.send(message) : false; }
+
+  _secureNow() { return !!(this.leg && this.leg.secure); }
+
+  /** The other end takes media frames. */
+  _mediaReady() { return this._secureNow() && !!(this.peer && this.peer.media); }
+
+  send(message) { return this._send(message); }
+
+  close() {
+    if (this.leg) this.leg.close('closed');
+  }
+
+  reopen(pair) {
+    // A new pair of the provider (uuid, secret, relay), or the same one again.
+    if (pair && typeof pair === 'object') {
+      for (const k of ['uuid', 'secret', 'relay', 'serverKey', 'serverPqPin']) if (k in pair) this.o[k] = pair[k];
+    }
+    const old = this.leg;
+    this.leg = null;
+    if (old) old.close('closed');
+    this._mediaDown('closed');
+    if (this.group) this.group.members.add(this);
+    this.closedState = null;
+    this.state = null;
+    this.leg = new HelpLeg(this.o, this);
+    this.leg.start();
+    return this;
+  }
+
+  _mediaDown(reason) {
+    clearTimeout(this.pointTimer);
+    this.pointTimer = null;
+    this.pendingPoint = null;
+    this.pointerHeldBy = null;
+    if (this.group) this.group.leave(this);
+    this._voiceOff(reason);
+    if (this.sender) { this.sender.stop(); this.sender = null; }
+    this._screenOff(reason);
+  }
+
+  /** A message of the other end: what the page is given, or null. */
+  _incoming(msg) {
+    const visitor = this.role === 'visitor';
+    switch (msg.t) {
+      case 'caps':
+        this.peer = { media: !!msg.media, screen: !!msg.screen, voice: !!msg.voice, name: typeof msg.name === 'string' ? msg.name : null };
+        return null;
+      case 'key-request':
+        if (visitor && this.sender) this.sender.needKey = true;
+        return null;
+      case 'screen-request':
+        return visitor ? { t: 'screen-request' } : null;
+      case 'screen-off':
+        if (visitor) return null;
+        this._screenOff('stopped');
+        return { t: 'screen-off' };
+      case 'point':
+      case 'mark':
+        return visitor ? this._pointIn(msg) : null;
+      case 'control':
+        if (visitor) {
+          this.group.take(this, msg.by === undefined ? (this.peer && this.peer.name) : msg.by);
+          return { t: 'control', by: this.group.holderName };
+        }
+        this.pointerHeldBy = msg.by === null || msg.by === undefined ? null : String(msg.by);
+        return { t: 'control', by: this.pointerHeldBy };
+      case 'voice-request':
+        if (this.voice === 'off') { this.voice = 'asked'; return { t: 'voice-request' }; }
+        // Both asked at once: each has said yes by asking.
+        if (this.voice === 'asking') { this._voiceAccepted(); return { t: 'voice-accepted' }; }
+        return null;
+      case 'voice-accepted':
+        if (this.voice !== 'asking') return null; // no accept without this side's request
+        this._voiceAccepted();
+        return { t: 'voice-accepted' };
+      case 'voice-declined':
+        if (this.voice !== 'asking') return null;
+        this._voiceOff('declined');
+        return { t: 'voice-declined' };
+      case 'screen-declined':
+        return visitor ? null : { t: 'screen-declined' };
+      case 'voice-end':
+        if (this.voice === 'off') return null;
+        this._voiceOff('peer_ended');
+        return { t: 'voice-end' };
+      case 'voice-mute':
+        return this.voice === 'on' || this.voice === 'accepted' ? { t: 'voice-mute', on: !!msg.on } : null;
+      default:
+        if (HELP_OWN.has(msg.t)) return null;
+        if (visitor && HELP_INPUT.has(msg.t)) return null;
+        return msg;
+    }
+  }
+
+  /** A media frame of the other end; false when it is not one. */
+  _media(leg, bytes) {
+    if (leg !== this.leg) return true;
+    switch (bytes[0]) {
+      case MEDIA_VIDEO:
+        // Only a visitor shares a screen; a staff member's page takes pictures.
+        if (this.role === 'staff') this.receiver.frame(bytes);
+        return true;
+      case MEDIA_VOICE:
+        if (bytes.length > VOICE_HEAD && this.voiceLink && (this.voice === 'on' || this.voice === 'accepted')) {
+          this.voiceLink.play(bytes.subarray(VOICE_HEAD));
+        }
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  // ---- screen ----
+
+  /**
+   * The visitor shares a screen: `stream` from the page's own getDisplayMedia, `options.maxFps`
+   * (10 by default). Resolves true when sharing started.
+   */
+  async startScreen(stream, options) {
+    if (this.role !== 'visitor' || this.closedState) return false;
+    if (this.sender) { this.sender.stop(); this.sender = null; }
+    const sender = new ScreenSender(this.m, stream, options, {
+      ready: () => this._mediaReady() && this.leg.backlog() < BACKLOG_MAX,
+      send: (bytes) => (this.leg ? this.leg.sendBytes(bytes) : false),
+      ended: () => { if (this.sender === sender) this.stopScreen(); },
+    });
+    this.sender = sender;
+    try {
+      await sender.start();
+    } catch (e) {
+      if (this.sender === sender) this.sender = null;
+      sender.stop();
+      return false;
+    }
+    if (this.sender !== sender) return false;
+    this.screen = 'on';
+    this._event('screen-on', { sharing: true });
+    return true;
+  }
+
+  /** The visitor says no to a staff member's screen request: { t: 'screen-declined' } there. */
+  declineScreen() {
+    return this.role === 'visitor' && this._send({ t: 'screen-declined' });
+  }
+
+  /** The visitor stops sharing. The page stops its own stream. */
+  stopScreen() {
+    if (this.role !== 'visitor' || !this.sender) return false;
+    this.sender.stop();
+    this.sender = null;
+    this._send({ t: 'screen-off' });
+    this._screenOff('stopped');
+    return true;
+  }
+
+  /** The staff member's canvas for the shared screen. */
+  attachScreen(canvas) {
+    if (this.role !== 'staff' || !canvas) return false;
+    this.receiver.attach(canvas);
+    return true;
+  }
+
+  /** The staff member asks the visitor to share a screen: { t: 'screen-request' } there. */
+  requestScreen() {
+    return this.role === 'staff' && this._send({ t: 'screen-request' });
+  }
+
+  _screenPicture(p) {
+    if (this.screen === 'on') return;
+    this.screen = 'on';
+    this._event('screen-on', { width: p.width, height: p.height });
+  }
+
+  _screenOff(reason) {
+    if (this.receiver) this.receiver.off();
+    if (this.screen === 'off') return;
+    this.screen = 'off';
+    this._event('screen-off', { reason });
+  }
+
+  // ---- voice ----
+
+  _voiceLink() {
+    if (!this.voiceLink) {
+      let number = 0;
+      this.voiceLink = new VoiceLink(this.m, (packet) => {
+        if (this.voice !== 'on' || !this._mediaReady()) return;
+        const frame = new Uint8Array(VOICE_HEAD + packet.length);
+        const view = new DataView(frame.buffer);
+        frame[0] = MEDIA_VOICE;
+        number = (number + 1) >>> 0;
+        view.setUint32(2, number);
+        view.setUint32(6, Math.floor(this.m.now()) >>> 0);
+        frame.set(packet, VOICE_HEAD);
+        this.leg.sendBytes(frame);
+      });
+      this.voiceLink.muted = !!this.muted;
+    }
+    return this.voiceLink;
+  }
+
+  /** Asks the other side for voice; `mic` (optional) starts at once when they accept. */
+  requestVoice(mic) {
+    if (!this._secureNow() || this.voice !== 'off') return false;
+    this._voiceLink().context(); // from the click: the sound may start later
+    this.voiceMic = mic || null;
+    this.voice = 'asking';
+    this._send({ t: 'voice-request' });
+    return true;
+  }
+
+  /** Accepts the other side's request with this side's microphone. */
+  acceptVoice(mic) {
+    if (this.voice !== 'asked' || !mic) return false;
+    this._voiceLink().context();
+    if (!this._voiceOn(mic)) return false;
+    this._send({ t: 'voice-accepted' });
+    return true;
+  }
+
+  declineVoice() {
+    if (this.voice !== 'asked') return false;
+    this.voice = 'off';
+    this._send({ t: 'voice-declined' });
+    return true;
+  }
+
+  /** After { t: 'voice-accepted' }: this side's microphone. */
+  startVoice(mic) {
+    if (this.voice !== 'accepted' || !mic) return false;
+    return this._voiceOn(mic);
+  }
+
+  /** Mutes this side's microphone, or lets it speak again. */
+  mute(on) {
+    this.muted = !!on;
+    if (this.voiceLink) this.voiceLink.muted = this.muted;
+    if (this.voice === 'on') this._send({ t: 'voice-mute', on: this.muted });
+    return this.voice !== 'off';
+  }
+
+  /** Ends voice, or withdraws this side's request. */
+  endVoice() {
+    if (this.voice === 'off') return false;
+    this._send({ t: 'voice-end' });
+    this._voiceOff('ended');
+    return true;
+  }
+
+  _voiceAccepted() {
+    this.voice = 'accepted';
+    this._voiceLink();
+    if (this.voiceMic) this._voiceOn(this.voiceMic);
+  }
+
+  _voiceOn(mic) {
+    try { this._voiceLink().startMic(mic); } catch (e) { return false; }
+    this.voice = 'on';
+    this._event('voice-on', { muted: !!this.muted });
+    return true;
+  }
+
+  _voiceOff(reason) {
+    const was = this.voice;
+    this.voice = 'off';
+    this.voiceMic = null;
+    if (this.voiceLink) { this.voiceLink.stop(); this.voiceLink = null; }
+    if (was !== 'off') this._event('voice-off', { reason });
+  }
+
+  // ---- pointing ----
+
+  /** The staff member's pointer on the shared picture: x and y from 0 to 1, at most 30 a second. */
+  point(x, y) {
+    if (this.role !== 'staff' || !this._secureNow() || this.pointerHeldBy !== null) return false;
+    const px = unit(x);
+    const py = unit(y);
+    if (px === null || py === null) return false;
+    this.pendingPoint = { x: px, y: py };
+    if (this.pointTimer) return true;
+    const wait = this.lastPointAt + POINT_GAP_MS - this.m.now();
+    if (wait <= 0) this._flushPoint();
+    else this.pointTimer = setTimeout(() => { this.pointTimer = null; this._flushPoint(); }, wait);
+    return true;
+  }
+
+  _flushPoint() {
+    const p = this.pendingPoint;
+    this.pendingPoint = null;
+    if (!p || this.pointerHeldBy !== null) return;
+    this.lastPointAt = this.m.now();
+    this._send({ t: 'point', x: p.x, y: p.y });
+  }
+
+  /** A short mark on the shared picture: { kind: 'circle' | 'arrow', x, y, ttl_ms }. */
+  mark(mark) {
+    if (this.role !== 'staff' || !this._secureNow() || this.pointerHeldBy !== null || !mark) return false;
+    if (!MARK_KINDS.includes(mark.kind)) return false;
+    const x = unit(mark.x);
+    const y = unit(mark.y);
+    if (x === null || y === null) return false;
+    const ttl = Number.isFinite(mark.ttl_ms) ? Math.round(Math.min(10000, Math.max(500, mark.ttl_ms))) : 3000;
+    this.marks += 1;
+    return this._send({ t: 'mark', id: this.marks, kind: mark.kind, x, y, ttl_ms: ttl });
+  }
+
+  /** Takes the pointer from another staff member in the same request. */
+  takePointer() {
+    if (this.role !== 'staff' || !this._secureNow()) return false;
+    this.pointerHeldBy = null;
+    return this._send({ t: 'control', by: this.o.name === undefined ? null : String(this.o.name) });
+  }
+
+  /** A point or mark at the visitor's page: from the staff member who has the pointer only. */
+  _pointIn(msg) {
+    const g = this.group;
+    if (g.holder && g.holder !== this) return null;
+    const x = unit(msg.x);
+    const y = unit(msg.y);
+    if (x === null || y === null) return null;
+    let out;
+    if (msg.t === 'point') out = { t: 'point', x, y };
+    else {
+      if (!MARK_KINDS.includes(msg.kind)) return null;
+      const ttl = Number.isFinite(msg.ttl_ms) ? Math.round(Math.min(10000, Math.max(500, msg.ttl_ms))) : 3000;
+      out = { t: 'mark', id: msg.id, kind: msg.kind, x, y, ttl_ms: ttl };
+    }
+    // The first to point takes the pointer.
+    if (!g.holder) g.take(this, this.peer && this.peer.name);
+    out.by = g.holderName;
+    return out;
+  }
+}
+
 /**
  * The help channel: one end of a help pair the provider gave this page.
  *
- * HelpChannel.open({ relay, uuid, secret, role, serverKey, serverPqPin, onMessage, onState,
- *                    WebSocket, wasm, waitMs }) → { send(obj), close(), reopen(), state }
+ * HelpChannel.open({ relay, uuid, secret, role, serverKey, serverPqPin, name, onMessage, onState,
+ *                    WebSocket, wasm, waitMs, media, group }) → handle
  * - relay: the relay's WebSocket address (wss://…); uuid: the pair's id; secret: base64url of
- *   the pair's 32 bytes; role: 'staff' (starts the exchange) or 'visitor'.
+ *   the pair's 32 bytes; role: 'staff' (starts the exchange) or 'visitor'. name: this end's
+ *   name, told to the other end (a staff member's names who points).
  * - serverKey: the SuperRemote server's public key (base64), as for a session; serverPqPin: the
  *   pin of its ML-DSA-65 key, optional.
  * - onState(state, detail): 'connecting' → 'secure' → 'closed' with detail { reason } (one of
- *   HELP_CLOSE_REASONS). onMessage(obj): a message of the other end, an object with a string t:
- *   { t: 'chat', id, text, at }, { t: 'typing' }, { t: 'file', id, name, size }, { t: 'bye' }.
+ *   HELP_CLOSE_REASONS); handle.state is that. onState also tells of media, without changing
+ *   handle.state: 'screen-on' ({ width, height } at a staff member's page with the first picture;
+ *   { sharing: true } at the visitor's), 'screen-off' ({ reason: 'stopped' | 'closed' }),
+ *   'voice-on' and 'voice-off' ({ reason: 'ended' | 'peer_ended' | 'declined' | 'closed' }).
+ * - onMessage(obj): a message of the other end, an object with a string t: { t: 'chat', id, text,
+ *   at }, { t: 'typing' }, { t: 'file', id, name, size }, { t: 'bye' }, and of media:
+ *   'screen-request' (visitor), 'screen-off' (staff), 'voice-request', 'voice-accepted',
+ *   'voice-declined', 'voice-end', 'screen-declined' (staff), 'voice-mute' { on }, 'point' { x, y, by } and 'mark' { id,
+ *   kind, x, y, ttl_ms, by } (visitor; from the staff member who has the pointer only),
+ *   'control' { by } (who points now; by null: nobody).
  * - send(obj) seals and sends one message once secure, and answers whether it went.
  * - close() says goodbye and closes. reopen(pair?) starts again, with the same pair or the
  *   provider's new one ({ uuid, secret, relay }), after 'no_peer': the relay keeps a waiting leg
  *   30 s and then drops it, which this end sees as 'no_peer' (waitMs, default 35 s, is the
  *   page's own limit). A pair is reopened only after its leg was dropped: a uuid still waiting at
- *   the relay would be joined to the leg that gave up.
+ *   the relay would be joined to the leg that gave up. Closing ends the screen and voice.
+ * Screen (§3.8): the visitor's startScreen(stream, { maxFps }) → Promise<boolean> (the page calls
+ *   getDisplayMedia itself), stopScreen(), declineScreen(); the staff member's attachScreen(canvas),
+ *   requestScreen(). handle.screen is 'on' or 'off'.
+ * Voice (SRM34), nothing starts without the other side's click: requestVoice(mic?),
+ *   acceptVoice(mic), declineVoice(), startVoice(mic) after 'voice-accepted' (or at once with
+ *   the mic given to requestVoice), mute(on), endVoice(). handle.voice is 'off', 'asking',
+ *   'asked', 'accepted' or 'on'. requestVoice and acceptVoice belong in the person's click.
+ * Pointing (staff): point(x, y) (0–1, at most 30 a second, the last always sent), mark({ kind:
+ *   'circle' | 'arrow', x, y, ttl_ms }), takePointer(). handle.pointerHeldBy names another
+ *   staff member who has the pointer (point and mark answer false then), or is null.
+ * media: the WebCodecs / WebAudio classes to use in place of the browser's (tests); group: the
+ *   visitor's staff who share one pointer (HelpChannel.group(); one per page by default).
+ * handle.peer: what the other end said it can do, { media, screen, voice, name }, once secure.
  */
 export const HelpChannel = Object.freeze({
   open(options) {
-    const o = { ...(options || {}) };
-    let leg = null;
-    let closedState = null;
-    const handle = {
-      state: 'connecting',
-      _state(state, detail) {
-        if (handle.state === state && state !== 'closed') return;
-        handle.state = state;
-        try { o.onState && o.onState(state, detail); } catch (e) { /* the page's own */ }
-      },
-      _closed(from, reason) {
-        if (from !== leg) return;
-        closedState = reason;
-        handle._state('closed', { reason });
-      },
-      send(message) { return leg ? leg.send(message) : false; },
-      close() { if (leg) leg.close('closed'); },
-      reopen(pair) {
-        // A new pair of the provider (uuid, secret, relay), or the same one again.
-        if (pair && typeof pair === 'object') {
-          for (const k of ['uuid', 'secret', 'relay', 'serverKey', 'serverPqPin']) if (k in pair) o[k] = pair[k];
-        }
-        const old = leg;
-        leg = null;
-        if (old) old.close('closed');
-        closedState = null;
-        handle.state = null;
-        leg = new HelpLeg(o, handle);
-        leg.start();
-        return handle;
-      },
-      get reason() { return closedState; },
-    };
-    leg = new HelpLeg(o, handle);
-    leg.start();
+    const handle = new HelpHandle({ ...(options || {}) });
+    handle.leg = new HelpLeg(handle.o, handle);
+    handle.leg.start();
     return handle;
+  },
+
+  /**
+   * What this browser can do in a help session: { screen (share a screen: WebCodecs encoding
+   * and getDisplayMedia; phones have none), view (watch a shared screen), voice (WebCodecs Opus,
+   * WebAudio and a microphone) }. A page hides what is false.
+   */
+  supports(options) {
+    return mediaSupport(options);
+  },
+
+  /** A pointer group of its own (a page with several visitors' requests open at once). */
+  group() {
+    return new HelpGroup();
   },
 });

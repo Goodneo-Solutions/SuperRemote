@@ -626,6 +626,19 @@ mod tests {
     }
 
     #[test]
+    fn binary_media_frames_pass_as_they_are_up_to_the_limit() {
+        // The page's media frames (DESIGN.md 3.8, phase 2) are bytes, not JSON: the channel
+        // seals any payload of 1 to 64 KiB and opens it unchanged.
+        let (mut staff, mut visitor, _, _) = handshake(SECRET, SECRET);
+        let mut video = vec![0x01u8; MAX_PLAINTEXT];
+        video[MAX_PLAINTEXT - 1] = 0xFE;
+        let sealed = visitor.send(&video).unwrap();
+        assert_eq!(staff.relay_in(&sealed), vec![HelpAction::Message(video)]);
+        assert!(visitor.send(&vec![0x02u8; MAX_PLAINTEXT + 1]).is_err());
+        assert!(visitor.send(&[]).is_err());
+    }
+
+    #[test]
     fn nothing_is_sent_before_the_channel_is_secure() {
         let mut staff = paired(Role::Staff, SECRET);
         assert!(staff.send(b"{}").is_err());

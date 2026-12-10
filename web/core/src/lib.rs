@@ -27,10 +27,11 @@ use crypto::{Seal, Transcript};
 use protobuf::Message as _;
 use protos::message::{
     key_event, login_request, message, misc, option_message::BoolOption, terminal_action,
-    terminal_response, video_frame, CaptureDisplays, Clipboard, ClipboardFormat, CloseTerminal,
-    ControlKey, DisplayInfo, EncodedVideoFrames, KeyEvent, LoginRequest, Message, Misc, MouseEvent,
-    OpenTerminal, OptionMessage, PublicKey, ResizeTerminal, SupportedDecoding, SwitchDisplay,
-    Terminal, TerminalAction, TerminalData, WindowAction, WindowList,
+    terminal_response, video_frame, AudioFormat, AudioFrame, CaptureDisplays, Clipboard,
+    ClipboardFormat, CloseTerminal, ControlKey, DisplayInfo, EncodedVideoFrames, KeyEvent,
+    LoginRequest, Message, Misc, MouseEvent, OpenTerminal, OptionMessage, PublicKey,
+    ResizeTerminal, SupportedDecoding, SwitchDisplay, Terminal, TerminalAction, TerminalData,
+    VoiceCallRequest, VoiceCallResponse, WindowAction, WindowList,
 };
 use protos::rendezvous::{
     punch_hole_response, rendezvous_message, ConnType, IdPk, KeyExchange, KxParams, NatType,
@@ -119,6 +120,32 @@ pub enum Action {
     PasswordWanted(String),
     /// The session cannot go on. The text is for the person.
     Failed(String),
+    /// The person at the device asks for voice (SRM34). The page asks its person and answers
+    /// with [`Controller::answer_voice`].
+    VoiceRequest,
+    /// Voice is on: both sides accepted. The device's sound follows ([`Action::AudioFormat`],
+    /// [`Action::Audio`]); the page sends its own with [`Controller::audio_format`] and
+    /// [`Controller::audio_frame`].
+    VoiceOn,
+    /// Voice is off: `declined` (the other side said no), `ended` (either side ended it).
+    VoiceOff(String),
+    /// The format of the device's sound while voice is on.
+    AudioFormat { sample_rate: u32, channels: u32 },
+    /// One Opus packet of the device's sound while voice is on.
+    Audio(Vec<u8>),
+}
+
+/// Where voice stands in a desktop session (SRM34). Nothing starts without the other side's
+/// accept: sound is passed on and sent only while [`Voice::On`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Voice {
+    #[default]
+    Off,
+    /// This side asked, with that time stamp; waiting for the device's answer.
+    Asking(i64),
+    /// The device asked, with that time stamp; waiting for this side's person.
+    Asked(i64),
+    On,
 }
 
 /// One display of the device, in the device's own coordinates.
@@ -279,6 +306,7 @@ pub struct Controller {
     session_id: u64,
     displays: Vec<Display>,
     current_display: i32,
+    voice: Voice,
 }
 
 /// The device's answers to a login that another password can mend.
@@ -391,6 +419,7 @@ impl Controller {
             session_id: u64::from_le_bytes(crypto::random::<8>()) >> 1,
             displays: Vec::new(),
             current_display: 0,
+            voice: Voice::Off,
         })
     }
 
@@ -940,8 +969,23 @@ impl Controller {
             message::Union::Misc(m) => match m.union {
                 Some(misc::Union::SwitchDisplay(sd)) => self.switched(sd),
                 Some(misc::Union::CloseReason(reason)) => self.fail(reason),
+                Some(misc::Union::AudioFormat(f)) if self.voice == Voice::On => {
+                    vec![Action::AudioFormat {
+                        sample_rate: f.sample_rate,
+                        channels: f.channels,
+                    }]
+                }
                 _ => Vec::new(),
             },
+            message::Union::AudioFrame(f) if self.voice == Voice::On => {
+                vec![Action::Audio(f.data.to_vec())]
+            }
+            message::Union::VoiceCallRequest(r) if self.config.kind == Kind::Desktop => {
+                self.voice_request_in(r)
+            }
+            message::Union::VoiceCallResponse(r) if self.config.kind == Kind::Desktop => {
+                self.voice_response_in(r)
+            }
             message::Union::TestDelay(t) => {
                 // The device measures the round trip; its probe goes back as it came.
                 if t.from_client {
@@ -1066,6 +1110,172 @@ impl Controller {
             ..Default::default()
         });
         self.desktop(msg)
+    }
+
+    /// Where voice stands (SRM34).
+    pub fn voice(&self) -> Voice {
+        self.voice
+    }
+
+    /// Whether the device sends its sound: only while voice is on. The login says no sound
+    /// (a page plays none outside voice); voice turns it on for its time and off again.
+    fn sound(&mut self, on: bool) -> Vec<Action> {
+        let mut msg = Message::new();
+        msg.set_misc(Misc {
+            union: Some(misc::Union::Option(OptionMessage {
+                disable_audio: if on { BoolOption::No } else { BoolOption::Yes }.into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        self.desktop(msg)
+    }
+
+    fn voice_call_request(&mut self, req_timestamp: i64, is_connect: bool) -> Vec<Action> {
+        let mut msg = Message::new();
+        msg.set_voice_call_request(VoiceCallRequest {
+            req_timestamp,
+            is_connect,
+            ..Default::default()
+        });
+        self.desktop(msg)
+    }
+
+    /// Asks the person at the device for voice (SRM34), as the application asks. `now_ms` is
+    /// the page's clock: the device's answer must carry it back. Nothing is sent while a
+    /// request is open or voice is on.
+    pub fn request_voice(&mut self, now_ms: i64) -> Vec<Action> {
+        if self.voice != Voice::Off
+            || !matches!(self.stage, Stage::Session)
+            || self.config.kind != Kind::Desktop
+        {
+            return Vec::new();
+        }
+        let stamp = now_ms.max(1);
+        let out = self.voice_call_request(stamp, true);
+        if !out.is_empty() {
+            self.voice = Voice::Asking(stamp);
+        }
+        out
+    }
+
+    /// This side's person answers the device's request for voice. Only while one is open.
+    pub fn answer_voice(&mut self, accept: bool, now_ms: i64) -> Vec<Action> {
+        let Voice::Asked(stamp) = self.voice else {
+            return Vec::new();
+        };
+        let mut msg = Message::new();
+        msg.set_voice_call_response(VoiceCallResponse {
+            accepted: accept,
+            req_timestamp: stamp,
+            ack_timestamp: now_ms,
+            ..Default::default()
+        });
+        let mut out = self.desktop(msg);
+        if accept {
+            self.voice = Voice::On;
+            out.extend(self.sound(true));
+            out.push(Action::VoiceOn);
+        } else {
+            self.voice = Voice::Off;
+            out.push(Action::VoiceOff("declined".into()));
+        }
+        out
+    }
+
+    /// Ends voice, or withdraws this side's request: the device is told, and its sound stops.
+    pub fn end_voice(&mut self) -> Vec<Action> {
+        let was = std::mem::take(&mut self.voice);
+        match was {
+            Voice::Off => Vec::new(),
+            Voice::Asked(stamp) => {
+                // An open request of the device is answered no.
+                self.voice = Voice::Asked(stamp);
+                self.answer_voice(false, stamp)
+            }
+            Voice::Asking(stamp) => {
+                let mut out = self.voice_call_request(stamp, false);
+                out.push(Action::VoiceOff("ended".into()));
+                out
+            }
+            Voice::On => {
+                let mut out = self.voice_call_request(0, false);
+                out.extend(self.sound(false));
+                out.push(Action::VoiceOff("ended".into()));
+                out
+            }
+        }
+    }
+
+    /// The format of this side's sound, sent before its first packet. Only while voice is on.
+    pub fn audio_format(&mut self, sample_rate: u32, channels: u32) -> Vec<Action> {
+        if self.voice != Voice::On {
+            return Vec::new();
+        }
+        self.misc(misc::Union::AudioFormat(AudioFormat {
+            sample_rate,
+            channels,
+            ..Default::default()
+        }))
+    }
+
+    /// One Opus packet of this side's sound. Only while voice is on.
+    pub fn audio_frame(&mut self, data: &[u8]) -> Vec<Action> {
+        if self.voice != Voice::On || data.is_empty() {
+            return Vec::new();
+        }
+        let mut msg = Message::new();
+        msg.set_audio_frame(AudioFrame {
+            data: data.to_vec().into(),
+            ..Default::default()
+        });
+        self.desktop(msg)
+    }
+
+    fn voice_request_in(&mut self, r: VoiceCallRequest) -> Vec<Action> {
+        if !r.is_connect {
+            // The device ended voice or withdrew its request.
+            return match std::mem::take(&mut self.voice) {
+                Voice::Off => Vec::new(),
+                Voice::On => {
+                    let mut out = self.sound(false);
+                    out.push(Action::VoiceOff("ended".into()));
+                    out
+                }
+                Voice::Asking(_) | Voice::Asked(_) => vec![Action::VoiceOff("ended".into())],
+            };
+        }
+        match self.voice {
+            Voice::Off => {
+                self.voice = Voice::Asked(if r.req_timestamp != 0 { r.req_timestamp } else { 1 });
+                vec![Action::VoiceRequest]
+            }
+            // Both asked at once: each side has said yes by asking.
+            Voice::Asking(_) => {
+                self.voice = Voice::Asked(if r.req_timestamp != 0 { r.req_timestamp } else { 1 });
+                self.answer_voice(true, r.req_timestamp)
+            }
+            Voice::Asked(_) | Voice::On => Vec::new(),
+        }
+    }
+
+    fn voice_response_in(&mut self, r: VoiceCallResponse) -> Vec<Action> {
+        // An answer to no request of this side, or to another one, changes nothing.
+        let Voice::Asking(stamp) = self.voice else {
+            return Vec::new();
+        };
+        if r.req_timestamp != stamp {
+            return Vec::new();
+        }
+        if r.accepted {
+            self.voice = Voice::On;
+            let mut out = self.sound(true);
+            out.push(Action::VoiceOn);
+            out
+        } else {
+            self.voice = Voice::Off;
+            vec![Action::VoiceOff("declined".into())]
+        }
     }
 
     /// A picture was taken: the device may send the next.
