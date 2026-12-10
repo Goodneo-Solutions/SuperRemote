@@ -619,7 +619,7 @@ Product owner, 2026-12-09: "使用 SuperRemote 远程操作时，也可以支持
   - A provider is told nothing of the voice itself, only that the session had voice (start and end times) for
     its session records. Voice is never recorded.
 
-### 3.8 Help sessions (SRM35, settled 2026-12-09; not built)
+### 3.8 Help sessions (SRM35, settled 2026-12-09; the help channel built 2026-12-09 on branch `help-voice-design`)
 
 Product owner, 2026-12-09: a client puts a help button on its website. A visitor who clicks it gets help from the
 client's staff, by typing and voice, and with remote support either from the browser or, for full control, with
@@ -635,11 +635,49 @@ button, who may answer, the ticket) is the provider's design; for Superroute, it
   browser they are the provider's (Superroute keeps them with the ticket). During full control the app's own
   file transfer works as in any session.
 - **Proposals for the build:**
-  - **Several staff:** each gets their own encrypted channel to the shared side. One points or controls at a
-    time; the others watch until they take over.
-  - **A help session is a relay room for one help request.** The provider issues a grant for each participant:
-    the visitor's page, each staff member and, later, the visitor's app. The room carries the encrypted channel
-    of each participant to the staff member's side. The relay sees ciphertext only, as for every session (§5).
+  - **A help pair, one per staff member (replaces the earlier "relay room" proposal).** A help pair is one staff
+    member and the visitor. The provider gives both ends the same pair `{uuid, secret, relay}` over HTTPS: `uuid`
+    is 32 random hex characters, `secret` 32 random bytes in base64url, `relay` the relay's WebSocket address. The
+    secret reaches only the two ends, never the relay. Several staff in one request are several pairs, each its
+    own channel with its own keys; the visitor's page holds one channel per staff member. The relay needs no
+    change: it pairs two legs that bring the same `uuid` in `RequestRelay`, after its own key exchange
+    (`rendezvous_kx`, with `licence_key` the server's key), keeps a waiting leg 30 s, and passes the rest on as it
+    is. The relay sees ciphertext only, as for every session (§5).
+  - **The help channel (built on branch `help-voice-design`, `web/core/src/help.rs`, `HelpChannel` in
+    `web/superremote.js`).** Each end opens a relay leg as the browser's controller does (the relay's exchange,
+    checked against the server's key and, with a pin, its ML-DSA-65 key; then the pairing request under the
+    relay's keys). Inside the joined pipe:
+    - The staff member (initiator) sends `0x01 ‖ X25519 public key ‖ ML-KEM-768 encapsulation key`; the relay
+      holds it until the visitor's leg comes. The visitor (responder) answers `0x02 ‖ X25519 public key ‖ ML-KEM
+      ciphertext`.
+    - Keys: HKDF-SHA256 with ikm = X25519 secret ‖ ML-KEM secret, salt = the pair secret, info =
+      `superremote-help-v1` ‖ SHA-256(`superremote-help-v1` ‖ len(uuid) ‖ uuid ‖ hello ‖ answer), 64 bytes: the
+      first 32 the staff → visitor key, the last 32 the other way. An all-zero X25519 secret is refused.
+    - Each side's first sealed frame is its key confirmation, a fixed label per direction. A frame that does not
+      open or a wrong label closes the channel (`auth_failed`): a wrong pair secret ends there, as does anything
+      the relay changed in the two exchange messages.
+    - Frames: ChaCha20-Poly1305 under the direction's key, the nonce the frame's number in that direction (0 is
+      the confirmation). A frame dropped, repeated, reordered or reflected does not open, and closes the channel
+      (`tampered`). An empty frame is a heartbeat every 10 s: the relay drops a pair silent for 30 s and never
+      passes an empty frame on.
+    - Payload: the page's JSON, at most 64 KiB a frame: `{t:"chat", id, text, at}`, `{t:"typing"}`, `{t:"file",
+      id, name, size}` (a notice; the file is the provider's, RH26), `{t:"bye"}`. The core does not read it; the
+      page refuses a frame that is not an object with a string `t` (`protocol`).
+    - Secret while X25519 or ML-KEM-768 holds; only the two holders of the pair secret complete it. The relay's
+      key exchange keeps the pair's `uuid` from anyone watching the connection to the relay.
+    - JS: `HelpChannel.open({ relay, uuid, secret, role: 'staff' | 'visitor', serverKey, serverPqPin, onMessage,
+      onState }) → { send(obj), close(), reopen(pair?), state, reason }`. States `connecting` → `secure` →
+      `closed` with `{ reason }`: `closed`, `bye`, `peer_left`, `no_peer` (the other leg never came; the relay
+      dropped the waiting leg after 30 s, or the page's own `waitMs`, default 35 s), `unreachable`,
+      `relay_failed`, `auth_failed`, `tampered`, `protocol`, `invalid`. `reopen()` starts again with the same
+      pair or the provider's new one.
+    - Tests: `cargo test` in `web/core` (both roles, a wrong secret, a changed exchange message, a changed frame,
+      frame order and replay, a reflected frame, the relay's exchange as hbbr runs it); `node
+      web/tests/help_channel_test.mjs` runs two channels through a real `hbbr` with a provider set (staff first
+      and visitor first, a heartbeat over 35 s of quiet, a wrong secret, a forged relay, `no_peer` after the
+      relay's 30 s and `reopen()`).
+  - **Several staff, one shared side:** one staff member points or controls at a time; the others watch until they
+    take over. In the browser each staff member's pair carries their own view of the shared screen (phase 2).
   - **The browser as the shared side.** The web core gets a sharer role. The visitor's page captures the chosen
     screen (`getDisplayMedia`), encodes it with WebCodecs (VP9, else VP8) and sends it as video frames of the
     session protocol, together with chat messages and voice (SRM34). The staff side decodes it as it decodes a
@@ -654,8 +692,9 @@ button, who may answer, the ticket) is the provider's design; for Superroute, it
     unattended access. A device that is already bound (SRM18) stays bound to its own owner and is never moved.
   - Controlled platforms are those of SRM1 (macOS, Windows, Linux, Android). On an iPhone or iPad the app can join
     for typing, voice and screen viewing only.
-  - **Chat** uses RustDesk's chat message over the same channel. The provider keeps the text (for Superroute, as
-    ticket comments).
+  - **Chat** between browsers goes over the help channel above. In a full-control session in the app it uses
+    RustDesk's chat message over the session. The provider keeps the text (for Superroute, as ticket comments, sent
+    by each page over HTTPS).
 
 ## 4. Access: without an account, or through a sign-in provider
 
@@ -1042,6 +1081,14 @@ programs:
   `popOut`, `pictureInPicture`, `popIn`, `placeOf`, `onView` and the two capability flags on `DesktopSession`
   in `web/superremote.js`; the core is unchanged and was not rebuilt. `node web/tests/view_window_test.mjs`
   passes in Chrome. Not run with a real device; no page of Superroute's uses it yet.
+
+- 2026-12-09 — The help channel (SRM35, §3.8), branch `help-voice-design`: a help pair per staff member,
+  `web/core/src/help.rs` (X25519 + ML-KEM-768, HKDF-SHA256 keyed by the pair secret, key confirmation,
+  ChaCha20-Poly1305 frames with counter nonces) and `HelpChannel` in `web/superremote.js`. New core dependencies
+  `curve25519-dalek` (already in the tree under `crypto_box`), `hkdf`, `chacha20poly1305`. `cargo test` in
+  `web/core` passes; `node web/tests/help_channel_test.mjs` passes against a local `hbbr`. No page uses it yet;
+  the relay is unchanged. Not built: the visitor's screen sharing, pointing and voice (phase 2), full control
+  through the app (phase 3).
 
 Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.
 

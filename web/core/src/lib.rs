@@ -17,6 +17,7 @@
 //! so. The device admits by its password or by the person at it, not by a grant.
 
 pub mod crypto;
+pub mod help;
 #[allow(clippy::all)]
 pub mod protos;
 #[cfg(target_arch = "wasm32")]

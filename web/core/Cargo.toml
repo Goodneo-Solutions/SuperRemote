@@ -25,6 +25,12 @@ ml-kem = { version = "0.3", features = ["getrandom"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
 ruzstd = "0.7"
+# The help channel (src/help.rs): X25519 straight from curve25519-dalek, already here under
+# crypto_box; HKDF-SHA256 and ChaCha20-Poly1305 as the pair contract names them (RustCrypto, the
+# same family as sha2, poly1305 and aead here).
+curve25519-dalek = "4"
+hkdf = "0.12"
+chacha20poly1305 = "0.10"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.130"

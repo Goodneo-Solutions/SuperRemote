@@ -1249,3 +1249,57 @@ fn a_terminal_has_no_window() {
     assert_eq!(lr.window_id, 0);
     assert!(controller.request_windows().is_empty());
 }
+
+/// The help channel (DESIGN.md §3.8): both legs pass the relay's own exchange as hbbr runs it and
+/// ask for the same pair; what the relay then carries between them makes the channel secure.
+#[test]
+fn two_help_legs_pair_through_the_relays_exchange_and_talk() {
+    use superremote_web_core::help::{HelpAction, HelpChannel, Role};
+    let (server_pk, server_sk) = sign::gen_keypair();
+    let uuid = "00112233445566778899aabbccddeeff";
+    let secret = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+    let frames = |actions: &[HelpAction]| -> Vec<Vec<u8>> {
+        actions
+            .iter()
+            .map(|a| match a {
+                HelpAction::Send(f) => f.clone(),
+                other => panic!("not a frame: {other:?}"),
+            })
+            .collect()
+    };
+    let mut legs = Vec::new();
+    for role in [Role::Staff, Role::Visitor] {
+        let mut end = HelpChannel::new(&b64(&server_pk.0), uuid, secret, role).unwrap();
+        let (mut keys, actions) = {
+            let (offer_msg, offer) = hbb_common::rendezvous_kx::offer(&server_sk);
+            let mut out = app::RendezvousMessage::new();
+            out.set_key_exchange(offer_msg);
+            let actions = end.relay_in(&out.write_to_bytes().unwrap());
+            let sent = frames(&actions);
+            let answer = app::RendezvousMessage::parse_from_bytes(&sent[0]).unwrap();
+            let Some(app::rendezvous_message::Union::KeyExchange(answer)) = answer.union else {
+                panic!("no answer to the relay's exchange");
+            };
+            (offer.accept(&answer, true).unwrap(), actions)
+        };
+        let sent = frames(&actions);
+        let pairing =
+            app::RendezvousMessage::parse_from_bytes(&open(&mut keys.recv, &sent[1])).unwrap();
+        let Some(app::rendezvous_message::Union::RequestRelay(rf)) = pairing.union else {
+            panic!("no pairing request");
+        };
+        assert_eq!(rf.uuid, uuid);
+        assert_eq!(rf.licence_key, b64(&server_pk.0));
+        // The staff member's hello waits at the relay; the visitor sends nothing more.
+        assert_eq!(sent.len(), if role == Role::Staff { 3 } else { 2 });
+        legs.push((end, sent));
+    }
+    let (mut visitor, _) = legs.pop().unwrap();
+    let (mut staff, staff_sent) = legs.pop().unwrap();
+    let answered = frames(&visitor.relay_in(&staff_sent[2]));
+    let confirm = frames(&staff.relay_in(&answered[0]));
+    assert_eq!(staff.relay_in(&answered[1]), vec![HelpAction::Secure]);
+    assert_eq!(visitor.relay_in(&confirm[0]), vec![HelpAction::Secure]);
+    let m = visitor.send(br#"{"t":"bye"}"#).unwrap();
+    assert_eq!(staff.relay_in(&m), vec![HelpAction::Message(br#"{"t":"bye"}"#.to_vec())]);
+}

@@ -58,6 +58,11 @@ export class WebController {
 }
 
 /** A WebSocket that goes nowhere: it opens by itself and the test hands it what "arrives". */
+// superremote.js imports the help channel's core too; these tests do not open one.
+export class WebHelpChannel {
+  constructor() { throw new Error('not in the fake core'); }
+}
+
 export class FakeSocket {
   constructor(url) {
     this.url = url;

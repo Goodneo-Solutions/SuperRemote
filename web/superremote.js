@@ -9,8 +9,12 @@
 // the token of a signed-in RustDesk account (rustdeskSignIn below) and the device's password in
 // place of a grant; the addresses and the key are RustDesk's unless the page names others. Such
 // a session is not post-quantum ('connected' says post_quantum: false), and the page must say so.
+//
+// HelpChannel (DESIGN.md §3.8): typing between a provider's staff member and a visitor of a
+// website, browser to browser through the relay, under an exchange of their own (X25519 and
+// ML-KEM-768, keyed by the pair secret the provider gave both ends).
 
-import init, { WebController } from './pkg/superremote_web_core.js';
+import init, { WebController, WebHelpChannel } from './pkg/superremote_web_core.js';
 
 let ready;
 
@@ -1216,3 +1220,193 @@ function browserName() {
   const m = ua.match(/(Edg|Firefox|Chrome|Safari)\/(\d+)/);
   return m ? `${m[1] === 'Edg' ? 'Edge' : m[1]} ${m[2]}` : 'Browser';
 }
+
+// --- The help channel (DESIGN.md §3.8, SRM35) ---
+
+/** Why a help channel closed, as onState('closed', { reason }) says it. */
+export const HELP_CLOSE_REASONS = Object.freeze([
+  'closed', // this end called close()
+  'bye', // the other end said goodbye
+  'peer_left', // the other end's socket went away without a goodbye
+  'no_peer', // the other end never came: the relay keeps a waiting leg 30 s (call reopen())
+  'unreachable', // the relay's socket did not open or broke before the pair was asked for
+  'relay_failed', // the relay's own key exchange did not verify
+  'auth_failed', // the other end's exchange or key confirmation did not verify (wrong pair secret)
+  'tampered', // a frame did not open once the channel was secure
+  'protocol', // the other end sent something that is not this protocol
+  'invalid', // the options are not a pair
+]);
+
+const HELP_HEARTBEAT_MS = 10000;
+const HELP_WAIT_MS = 35000;
+
+/** One attempt of a help channel: one relay leg. */
+class HelpLeg {
+  constructor(o, handle) {
+    this.o = o;
+    this.handle = handle;
+    this.WS = o.WebSocket || globalThis.WebSocket;
+    this.over = false;
+    this.asked = false; // the pairing request went to the relay
+    this.heard = false; // a frame of the other end came
+    this.secure = false;
+  }
+
+  async start() {
+    this.handle._state('connecting');
+    try {
+      await load(this.o.wasm);
+      if (this.over) return;
+      this.core = new WebHelpChannel(String(this.o.serverKey || ''), String(this.o.uuid || ''),
+        String(this.o.secret || ''), String(this.o.role || ''));
+      if (this.o.serverPqPin) this.core.pinServer(String(this.o.serverPqPin));
+    } catch (e) {
+      this._end('invalid');
+      return;
+    }
+    let ws;
+    try { ws = new this.WS(this.o.relay); } catch (e) { this._end('unreachable'); return; }
+    this.ws = ws;
+    ws.binaryType = 'arraybuffer';
+    ws.onmessage = (event) => {
+      if (this.over || typeof event.data === 'string') return;
+      if (this.asked && event.data.byteLength > 0) this.heard = true;
+      this._run(this.core.relayIn(new Uint8Array(event.data)));
+    };
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      if (this.over) return;
+      if (this.secure) this._end('peer_left');
+      else if (!this.asked) this._end('unreachable');
+      else this._end(this.heard ? 'peer_left' : 'no_peer');
+    };
+    this.wait = setTimeout(() => { if (!this.secure) this._end(this.heard ? 'peer_left' : 'no_peer'); },
+      this.o.waitMs || HELP_WAIT_MS);
+  }
+
+  _run(packed) {
+    for (const [kind, payload] of actions(packed)) {
+      if (this.over) return;
+      switch (kind) {
+        case 3:
+          this.ws.send(payload.slice());
+          if (!this.asked) {
+            // The answer to the relay's exchange and the pairing request (and the staff member's
+            // hello, which the relay holds for the other leg). The relay drops a pair that is
+            // silent for 30 s and never passes an empty frame on.
+            this.asked = true;
+            this.heartbeat = setInterval(() => {
+              if (!this.over && this.ws.readyState === 1) this.ws.send(new Uint8Array(0));
+            }, HELP_HEARTBEAT_MS);
+          }
+          break;
+        case 20:
+          this.secure = true;
+          clearTimeout(this.wait);
+          this.handle._state('secure');
+          break;
+        case 21: {
+          let message;
+          try { message = JSON.parse(text(payload)); } catch (e) { message = null; }
+          if (!message || typeof message !== 'object' || Array.isArray(message) || typeof message.t !== 'string') {
+            this._end('protocol');
+            return;
+          }
+          try { this.o.onMessage && this.o.onMessage(message); } catch (e) { /* the page's own */ }
+          if (message.t === 'bye') this._end('bye');
+          break;
+        }
+        case 22: this._end(text(payload)); break;
+        default: break;
+      }
+    }
+  }
+
+  send(message) {
+    if (this.over || !this.secure || !message || typeof message.t !== 'string') return false;
+    let frame;
+    try { frame = this.core.send(new TextEncoder().encode(JSON.stringify(message))); } catch (e) { return false; }
+    this.ws.send(frame);
+    return true;
+  }
+
+  close(reason) {
+    if (this.over) return;
+    if (this.secure && reason === 'closed') this.send({ t: 'bye' });
+    this._end(reason);
+  }
+
+  _end(reason) {
+    if (this.over) return;
+    this.over = true;
+    clearTimeout(this.wait);
+    clearInterval(this.heartbeat);
+    if (this.core) { try { this.core.end(); } catch (e) { /* ended */ } }
+    if (this.ws) {
+      const ws = this.ws;
+      ws.onclose = null; ws.onerror = null; ws.onmessage = null;
+      try { ws.close(); } catch (e) { /* already closed */ }
+    }
+    this.handle._closed(this, reason);
+  }
+}
+
+/**
+ * The help channel: one end of a help pair the provider gave this page.
+ *
+ * HelpChannel.open({ relay, uuid, secret, role, serverKey, serverPqPin, onMessage, onState,
+ *                    WebSocket, wasm, waitMs }) → { send(obj), close(), reopen(), state }
+ * - relay: the relay's WebSocket address (wss://…); uuid: the pair's id; secret: base64url of
+ *   the pair's 32 bytes; role: 'staff' (starts the exchange) or 'visitor'.
+ * - serverKey: the SuperRemote server's public key (base64), as for a session; serverPqPin: the
+ *   pin of its ML-DSA-65 key, optional.
+ * - onState(state, detail): 'connecting' → 'secure' → 'closed' with detail { reason } (one of
+ *   HELP_CLOSE_REASONS). onMessage(obj): a message of the other end, an object with a string t:
+ *   { t: 'chat', id, text, at }, { t: 'typing' }, { t: 'file', id, name, size }, { t: 'bye' }.
+ * - send(obj) seals and sends one message once secure, and answers whether it went.
+ * - close() says goodbye and closes. reopen(pair?) starts again, with the same pair or the
+ *   provider's new one ({ uuid, secret, relay }), after 'no_peer': the relay keeps a waiting leg
+ *   30 s and then drops it, which this end sees as 'no_peer' (waitMs, default 35 s, is the
+ *   page's own limit). A pair is reopened only after its leg was dropped: a uuid still waiting at
+ *   the relay would be joined to the leg that gave up.
+ */
+export const HelpChannel = Object.freeze({
+  open(options) {
+    const o = { ...(options || {}) };
+    let leg = null;
+    let closedState = null;
+    const handle = {
+      state: 'connecting',
+      _state(state, detail) {
+        if (handle.state === state && state !== 'closed') return;
+        handle.state = state;
+        try { o.onState && o.onState(state, detail); } catch (e) { /* the page's own */ }
+      },
+      _closed(from, reason) {
+        if (from !== leg) return;
+        closedState = reason;
+        handle._state('closed', { reason });
+      },
+      send(message) { return leg ? leg.send(message) : false; },
+      close() { if (leg) leg.close('closed'); },
+      reopen(pair) {
+        // A new pair of the provider (uuid, secret, relay), or the same one again.
+        if (pair && typeof pair === 'object') {
+          for (const k of ['uuid', 'secret', 'relay', 'serverKey', 'serverPqPin']) if (k in pair) o[k] = pair[k];
+        }
+        const old = leg;
+        leg = null;
+        if (old) old.close('closed');
+        closedState = null;
+        handle.state = null;
+        leg = new HelpLeg(o, handle);
+        leg.start();
+        return handle;
+      },
+      get reason() { return closedState; },
+    };
+    leg = new HelpLeg(o, handle);
+    leg.start();
+    return handle;
+  },
+});

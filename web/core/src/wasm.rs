@@ -11,6 +11,10 @@
 //! 14 text copied on the device · 15 a notice of the device (JSON) · 16 the device wants its
 //! password (text: the device's reason) · 17 the device's windows (JSON; a window's id is a
 //! string, as a u64 does not fit a JavaScript number).
+//!
+//! A help channel ([`WebHelpChannel`]) answers in the same packing with its own kinds: 3 frame
+//! for the relay socket · 20 secure · 21 a message of the other end (its JSON, as sent) · 22
+//! closed (text: the reason code).
 
 use crate::{Action, Config, Controller, Decoding, Kind, Network};
 use wasm_bindgen::prelude::*;
@@ -435,5 +439,63 @@ impl WebController {
     #[wasm_bindgen(js_name = closeTerminal)]
     pub fn close_terminal(&mut self, id: i32) -> Vec<u8> {
         pack(self.0.close_terminal(id))
+    }
+}
+
+fn pack_help(actions: Vec<crate::help::HelpAction>) -> Vec<u8> {
+    use crate::help::HelpAction;
+    let mut out = Vec::new();
+    for action in actions {
+        let (kind, payload): (u8, Vec<u8>) = match action {
+            HelpAction::Send(f) => (3, f),
+            HelpAction::Secure => (20, Vec::new()),
+            HelpAction::Message(m) => (21, m),
+            HelpAction::Closed(reason) => (22, reason.code().as_bytes().to_vec()),
+        };
+        out.push(kind);
+        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        out.extend_from_slice(&payload);
+    }
+    out
+}
+
+/// One end of a help pair (DESIGN.md §3.8): the page owns the relay's socket.
+#[wasm_bindgen]
+pub struct WebHelpChannel(crate::help::HelpChannel);
+
+#[wasm_bindgen]
+impl WebHelpChannel {
+    /// `role` is `staff` (starts the exchange) or `visitor`; `uuid` and `secret` (base64url of
+    /// 32 bytes) are the pair the provider gave this end.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        server_key: String,
+        uuid: String,
+        secret: String,
+        role: String,
+    ) -> Result<WebHelpChannel, JsValue> {
+        let role = crate::help::Role::parse(&role).map_err(|e| JsValue::from_str(&e))?;
+        crate::help::HelpChannel::new(&server_key, &uuid, &secret, role)
+            .map(WebHelpChannel)
+            .map_err(|e| JsValue::from_str(&e))
+    }
+
+    #[wasm_bindgen(js_name = pinServer)]
+    pub fn pin_server(&mut self, pin: String) -> Result<(), JsValue> {
+        self.0.pin_server(&pin).map_err(|e| JsValue::from_str(&e))
+    }
+
+    #[wasm_bindgen(js_name = relayIn)]
+    pub fn relay_in(&mut self, frame: &[u8]) -> Vec<u8> {
+        pack_help(self.0.relay_in(frame))
+    }
+
+    /// The sealed frame of one message (the page's JSON), for the relay's socket.
+    pub fn send(&mut self, message: &[u8]) -> Result<Vec<u8>, JsValue> {
+        self.0.send(message).map_err(|e| JsValue::from_str(&e))
+    }
+
+    pub fn end(&mut self) {
+        self.0.end()
     }
 }
