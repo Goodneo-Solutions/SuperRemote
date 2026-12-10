@@ -98,6 +98,32 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      - name: unzip for the Flutter setup
+        # The windows-11-arm image has no unzip, and flutter-action unpacks the SDK with
+        # "unzip -q -o ARCHIVE -d DEST": stand in with Windows' own tar (bsdtar reads zip).
+        shell: bash
+        run: |
+          if command -v unzip >/dev/null 2>&1; then exit 0; fi
+          dir="$RUNNER_TEMP/unzip-shim"
+          mkdir -p "$dir"
+          cat > "$dir/unzip" <<'SHIM'
+          #!/usr/bin/env bash
+          set -e
+          archive=""; dest="."
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -q|-o) shift ;;
+              -d) dest="$2"; shift 2 ;;
+              *) archive="$1"; shift ;;
+            esac
+          done
+          mkdir -p "$dest"
+          /c/Windows/System32/tar.exe -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$dest")"
+          SHIM
+          sed -i 's/^          //' "$dir/unzip"
+          chmod +x "$dir/unzip"
+          echo "$dir" >> "$GITHUB_PATH"
+
       - name: Install flutter
         id: flutter
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
