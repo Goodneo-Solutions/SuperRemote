@@ -1591,7 +1591,7 @@ class VoiceLink {
 
 // The help channel's frames. A frame's plaintext is either the page's JSON (it begins with "{")
 // or a media frame, which begins with its kind:
-//   video (1): kind u8 · flags u8 (1 key frame) · codec u8 (1 VP9, 3 VP8) · 0 · picture number
+//   video (1): kind u8 · flags u8 (1 key frame) · codec u8 (1 VP9, 3 VP8, 4 H.264) · 0 · picture number
 //              u32 BE · piece u16 BE · pieces u16 BE · time ms u32 BE · width u16 BE · height u16 BE
 //              · the piece of the encoded picture. A picture over one frame goes in pieces, in
 //              order, each frame at most 64 KiB in all.
@@ -1605,7 +1605,9 @@ const HELP_FRAME_MAX = 64 * 1024;
 const VIDEO_PIECE_MAX = HELP_FRAME_MAX - VIDEO_HEAD;
 const VIDEO_PIECES_MAX = 256;
 const SCREEN_CODECS = [{ id: 1, name: 'vp09.00.10.08' }, { id: 3, name: 'vp8' }];
-const SCREEN_CODEC_NAMES = { 1: 'vp09.00.10.08', 3: 'vp8' };
+// What a staff member's page decodes: the browsers' two, and H.264 (Annex B, the parameter sets
+// before every whole picture) from the apps' help package, as phones encode it in hardware.
+const SCREEN_CODEC_NAMES = { 1: 'vp09.00.10.08', 3: 'vp8', 4: 'avc1.42E01F' };
 const KEY_EVERY_MS = 5000;
 const BACKLOG_MAX = 1536 * 1024; // bytes waiting in the socket before pictures are skipped
 
