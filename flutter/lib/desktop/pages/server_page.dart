@@ -985,6 +985,16 @@ class _CmControlPanel extends StatelessWidget {
             ],
           ),
         ),
+        // SuperRemote (SRM34): with the session's sound permission off, this device is not heard.
+        Offstage(
+          offstage: client.audio ||
+              !(client.inVoiceCall ||
+                  client.incomingVoiceCall ||
+                  client.outgoingVoiceCall),
+          child: Text(translate('voice-no-audio-tip'),
+                  style: const TextStyle(color: SrColors.orange, fontSize: 12))
+              .marginSymmetric(horizontal: 4, vertical: 2),
+        ),
         // SuperRemote (SRM34): the person here may ask for voice too; it starts only when the
         // person at the controller accepts.
         Offstage(

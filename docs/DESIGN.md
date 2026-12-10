@@ -597,7 +597,7 @@ window sessions are refused by the same devices.
   works for it as for a display. Not in this round: Open all in the browser, fitting a window to a browser
   window, and starting an application that is not running.
 
-### 3.7 Voice in a session (SRM34, settled 2026-12-09; built in the app 2026-12-10 on branch `help-app`)
+### 3.7 Voice in a session (SRM34, settled 2026-12-09; the browser's side built 2026-12-10 on branch `help-voice-design`, the app's on branch `help-app`)
 
 Product owner, 2026-12-09: "使用 SuperRemote 远程操作时，也可以支持语音对话（默认不打开，打开需要对方手工同意）".
 
@@ -635,8 +635,42 @@ Product owner, 2026-12-09: "使用 SuperRemote 远程操作时，也可以支持
   - Not built: the provider's record of voice times. The SuperRemote server never sees voice (it is inside the
     session's encryption) and the device sends the provider no session report, so there is no report to extend
     additively; a provider learns of voice only if a later round adds a device report.
+  - A device whose session "audio" permission is off sends no sound: while voice is on or asked for, its
+    connection window says that the other side does not hear this device (`voice-no-audio-tip`).
+- **The browser's side as built (2026-12-10, branch `help-voice-design`; the app's side is the app's own round):**
+  - Core (`web/core/src/lib.rs`, desktop sessions only): `request_voice(now_ms)` sends `VoiceCallRequest{
+    req_timestamp, is_connect: true}`; the device's `VoiceCallResponse` counts only with that time stamp. A
+    `VoiceCallRequest{is_connect: true}` of the device becomes `Action::VoiceRequest`, answered with
+    `answer_voice(accept, now_ms)` (`VoiceCallResponse{accepted, req_timestamp: the device's}`); both asking at
+    once counts as both accepting. `end_voice()` sends `VoiceCallRequest{is_connect: false}`; the device's own
+    ends voice too. The login keeps `disable_audio: Yes`; voice on sends `OptionMessage{disable_audio: No}` (the
+    device then subscribes its sound service, which takes the microphone during a call) and voice off `Yes` again.
+    The device's `AudioFormat` and `AudioFrame` are passed on only while voice is on, and the page's
+    `audio_format` / `audio_frame` are sent only then. Page kinds 30 request, 31 on, 32 off (`declined` /
+    `ended`), 33 format (rate, channels u32 LE), 34 one Opus packet.
+  - JS: `DesktopSession.requestVoice(mic?)`, `acceptVoice(mic)`, `declineVoice()`, `startVoice(mic)`,
+    `mute(on)`, `endVoice()`, `session.voice` (`off` / `asking` / `asked` / `on`), events `voice-request`,
+    `voice-on`, `voice-off` (`{reason}`) through `onState` without changing `state`,
+    `DesktopSession.voiceSupported`. The page sends `AudioFormat{48000, 1}` and 20 ms Opus packets (WebCodecs
+    `AudioEncoder`; the microphone through `MediaStreamTrackProcessor`, or a 48 kHz `AudioContext` where it is
+    missing or the rate is not Opus's); the device's packets are decoded in the format it told and played with
+    WebAudio behind a 60 ms jitter buffer (more than 400 ms behind, packets are dropped until it catches up).
+  - Tests: `cargo test` (`voice_in_a_desktop_session_as_the_application_runs_it`, `a_terminal_has_no_voice`);
+    `node web/tests/help_media_test.mjs` (case 9) and `node web/tests/help_media_chrome_test.mjs` (Chrome's own
+    Opus encoder and decoder).
+  - **For the app (not built here):** (1) the controlled side answers the browser's request as today (the
+    connection window's accept sends `VoiceCallResponse` with the request's time stamp) — this already works with
+    the browser; (2) the other direction: the connection window asks (`VoiceCallRequest{is_connect: true,
+    req_timestamp}` to the controller) and the device's `Connection` must act on the controller's
+    `VoiceCallResponse` (today a TODO in `src/server/connection.rs`): on accept, switch the sound input to the
+    microphone and subscribe the sound service as `handle_voice_call` does, on decline tell the window;
+    (3) the device sends its sound only while the controller's `disable_audio` is off and the device's own
+    "audio" permission is on — a device with sound switched off in its permissions is heard by nobody, and the
+    connection window should say so; (4) the device plays the browser's `AudioFormat{48000, 1}` + Opus packets
+    as any controller's (checked against `client.rs` `handle_format` / `handle_frame`, no change needed).
+    Items (2) and (3) are built on branch `help-app` (above).
 
-### 3.8 Help sessions (SRM35, settled 2026-12-09; the help channel built 2026-12-09 on branch `help-voice-design`)
+### 3.8 Help sessions (SRM35, settled 2026-12-09; the help channel built 2026-12-09, its screen, voice and pointing 2026-12-10, on branch `help-voice-design`)
 
 Product owner, 2026-12-09: a client puts a help button on its website. A visitor who clicks it gets help from the
 client's staff, by typing and voice, and with remote support either from the browser or, for full control, with
@@ -693,8 +727,54 @@ button, who may answer, the ticket) is the provider's design; for Superroute, it
       web/tests/help_channel_test.mjs` runs two channels through a real `hbbr` with a provider set (staff first
       and visitor first, a heartbeat over 35 s of quiet, a wrong secret, a forged relay, `no_peer` after the
       relay's 30 s and `reopen()`).
+  - **Screen, voice and pointing on the help channel (phase 2, built 2026-12-10 on branch `help-voice-design`,
+    `web/superremote.js`; the core is unchanged: it seals any 1 to 64 KiB):**
+    - Frames: a frame's plaintext is the page's JSON (it begins with `{`) or a media frame, which begins with
+      its kind. Video (1): `kind u8 · flags u8 (1 key) · codec u8 (1 VP9, 3 VP8) · 0 · picture number u32 BE ·
+      piece u16 BE · pieces u16 BE · time ms u32 BE · width u16 BE · height u16 BE · bytes`; a picture over
+      one frame goes in pieces (at most 256), in order, each frame at most 64 KiB in all. Voice (2): `kind u8 · 0
+      · packet number u32 BE · time ms u32 BE · one Opus packet` (20 ms, 48 kHz, mono). Any other first byte
+      closes the channel (`protocol`). Once secure each end sends `{t:"caps", v:1, media:1, screen, voice,
+      name}`; media frames go only to an end that sent it, so a phase-1 page never gets one.
+    - Screen: the visitor's `startScreen(stream, {maxFps})` (default 10, at most 30) → Promise<boolean>; the
+      page calls `getDisplayMedia` itself. WebCodecs `VideoEncoder`, VP9 (`vp09.00.10.08`) else VP8, real-time,
+      the picture's own size, key frame first, every 5 s, after a size change, after pictures skipped for a
+      full socket (over 1.5 MB waiting) and on `{t:"key-request"}`; pictures through
+      `MediaStreamTrackProcessor`, or a video element at the frame rate. The browser's "Stop sharing" stops it.
+      `stopScreen()` → `{t:"screen-off"}`; `declineScreen()` → `{t:"screen-declined"}` (the visitor says no to
+      a request). Staff: `attachScreen(canvas)` (decodes with `VideoDecoder` as a desktop session does, asks
+      for a key frame on attach, after a lost piece and on a decoder error, at most once a second),
+      `requestScreen()` → `{t:"screen-request"}`. Events `screen-on` (staff: `{width, height}` with the first
+      picture; visitor: `{sharing: true}`) and `screen-off` (`{reason}`), `handle.screen`.
+    - Voice: `requestVoice(mic?)` → `{t:"voice-request"}`; `acceptVoice(mic)` → `{t:"voice-accepted"}`,
+      `declineVoice()` → `{t:"voice-declined"}`; `startVoice(mic)` after the accept (at once with the mic given
+      to `requestVoice`); `mute(on)` → `{t:"voice-mute", on}`; `endVoice()` → `{t:"voice-end"}`. An accept
+      nobody asked for is dropped, and sound is played only after this side asked and was accepted or accepted
+      itself; both asking at once counts as both accepting. `handle.voice` `off` / `asking` / `asked` /
+      `accepted` / `on`; events `voice-on`, `voice-off` (`ended`, `peer_ended`, `declined`, `closed`).
+      Opus and playback as in §3.7.
+    - Pointing: staff `point(x, y)` (0–1, at most 30 a second, the last position always sent), `mark({kind:
+      'circle'|'arrow', x, y, ttl_ms})` (0.5 to 10 s, 3 s by default), `takePointer()` → `{t:"control", by}`.
+      The visitor gets `{t:"point", x, y, by}` / `{t:"mark", id, kind, x, y, ttl_ms, by}`. One pointer per
+      visitor page (`HelpChannel.group()`, one per page by default): the first to point holds it, the visitor's
+      page drops points and marks of the others and tells them `{t:"control", by}` (by null when the holder
+      leaves); a staff member told someone else points cannot point until `takePointer()`. A visitor's page
+      passes no input-like message (`input`, `mouse`, `key`, `click`, `wheel`, …), and staff take no point,
+      mark or screen request from a visitor.
+    - `HelpChannel.supports()` → `{screen, view, voice}`: screen needs `VideoEncoder` and `getDisplayMedia`
+      (phones have none), view `VideoDecoder`, voice WebCodecs Opus, `AudioContext` and `getUserMedia`. The
+      events go through `onState` and leave `handle.state` (the channel's) as it is; closing or reopening ends
+      screen and voice. `requestVoice` / `acceptVoice` belong in the person's click (the sound context starts
+      there). Echo: the page asks `getUserMedia({audio: {echoCancellation: true}})`; whether a browser cancels
+      WebAudio playback differs, so headphones are the safe advice.
+    - Tests: `node web/tests/help_media_test.mjs` (fake WebCodecs: frame format, pieces and their order, the
+      64 KiB limit, key frames, the frame rate, backlog, consent rules, the pointer's rate and holder, refused
+      input, caps); `node web/tests/help_channel_test.mjs` case 7 (a 200 000-byte picture, a point and voice
+      through the real core and relay); `node web/tests/help_media_chrome_test.mjs` (Chrome's own VP9 and Opus,
+      a canvas as the screen, oscillators as microphones); `cargo test`
+      (`binary_media_frames_pass_as_they_are_up_to_the_limit`).
   - **Several staff, one shared side:** one staff member points or controls at a time; the others watch until they
-    take over. In the browser each staff member's pair carries their own view of the shared screen (phase 2).
+    take over. In the browser each staff member's pair carries their own view of the shared screen (built, above).
   - **The browser as the shared side.** The web core gets a sharer role. The visitor's page captures the chosen
     screen (`getDisplayMedia`), encodes it with WebCodecs (VP9, else VP8) and sends it as video frames of the
     session protocol, together with chat messages and voice (SRM34). The staff side decodes it as it decodes a

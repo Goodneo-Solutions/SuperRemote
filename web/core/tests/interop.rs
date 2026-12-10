@@ -11,7 +11,7 @@ use hbb_common::{
 use protobuf::Message as _;
 use superremote_web_core::{
     protos::{message as web_msg, rendezvous as web},
-    Action, Codec, Config, Controller, Decoding, Display, Kind, Network, WindowInfo,
+    Action, Codec, Config, Controller, Decoding, Display, Kind, Network, Voice, WindowInfo,
 };
 
 fn b64(bytes: &[u8]) -> String {
@@ -1302,4 +1302,195 @@ fn two_help_legs_pair_through_the_relays_exchange_and_talk() {
     assert_eq!(visitor.relay_in(&confirm[0]), vec![HelpAction::Secure]);
     let m = visitor.send(br#"{"t":"bye"}"#).unwrap();
     assert_eq!(staff.relay_in(&m), vec![HelpAction::Message(br#"{"t":"bye"}"#.to_vec())]);
+}
+
+/// Voice in a desktop session (DESIGN.md 3.7, SRM34) as the application's connection handles it:
+/// a request with a time stamp, the device's answer carrying it back, the device's sound only
+/// while voice is on, and sound switched on and off around it.
+#[test]
+fn voice_in_a_desktop_session_as_the_application_runs_it() {
+    let decoding = Decoding {
+        vp9: true,
+        ..Default::default()
+    };
+    let (mut controller, mut device, lr) = up_to_the_login(Kind::Desktop, decoding);
+    // The login asks for no sound.
+    assert_eq!(
+        lr.option.disable_audio.enum_value(),
+        Ok(web_msg::option_message::BoolOption::Yes)
+    );
+    // Nothing before the device admits the controller.
+    assert!(controller.request_voice(1000).is_empty());
+    admit(&mut controller, &mut device, web_msg::PeerInfo::default());
+
+    let to_device = |device: &mut Encrypt, actions: &[Action]| -> Vec<web_msg::Message> {
+        actions
+            .iter()
+            .filter(|a| matches!(a, Action::Relay(_)))
+            .map(|a| web_msg::Message::parse_from_bytes(&open(device, &frame(a))).unwrap())
+            .collect()
+    };
+    let from_device = |controller: &mut Controller, device: &mut Encrypt, msg: web_msg::Message| {
+        controller.relay_in(&device.enc(&msg.write_to_bytes().unwrap()))
+    };
+    let sound = |frame: &[u8]| {
+        let mut m = web_msg::Message::new();
+        m.set_audio_frame(web_msg::AudioFrame {
+            data: frame.to_vec().into(),
+            ..Default::default()
+        });
+        m
+    };
+    let format = |rate: u32, channels: u32| {
+        let mut m = web_msg::Message::new();
+        let mut misc = web_msg::Misc::new();
+        misc.set_audio_format(web_msg::AudioFormat {
+            sample_rate: rate,
+            channels,
+            ..Default::default()
+        });
+        m.set_misc(misc);
+        m
+    };
+
+    // The device's sound before voice is not passed on, nor is anything of the page's sent.
+    assert!(from_device(&mut controller, &mut device, sound(b"early")).is_empty());
+    assert!(from_device(&mut controller, &mut device, format(48000, 2)).is_empty());
+    assert!(controller.audio_frame(b"x").is_empty());
+    assert!(controller.audio_format(48000, 1).is_empty());
+
+    // The request, as the application's controller sends it.
+    let sent = to_device(&mut device, &controller.request_voice(1_700_000_000_000));
+    assert_eq!(sent.len(), 1);
+    let req = sent[0].voice_call_request();
+    assert!(req.is_connect);
+    assert_eq!(req.req_timestamp, 1_700_000_000_000);
+    assert_eq!(controller.voice(), Voice::Asking(1_700_000_000_000));
+    // A second request while one is open sends nothing.
+    assert!(controller.request_voice(5).is_empty());
+
+    // An answer to another request changes nothing.
+    let answer = |ts: i64, accepted: bool| {
+        let mut m = web_msg::Message::new();
+        m.set_voice_call_response(web_msg::VoiceCallResponse {
+            accepted,
+            req_timestamp: ts,
+            ack_timestamp: ts + 1,
+            ..Default::default()
+        });
+        m
+    };
+    assert!(from_device(&mut controller, &mut device, answer(42, true)).is_empty());
+    assert_eq!(controller.voice(), Voice::Asking(1_700_000_000_000));
+
+    // The person at the device accepts: sound is switched on, and voice is on.
+    let got = from_device(&mut controller, &mut device, answer(1_700_000_000_000, true));
+    assert_eq!(got.last(), Some(&Action::VoiceOn));
+    let sent = to_device(&mut device, &got);
+    assert_eq!(
+        sent[0].misc().option().disable_audio.enum_value(),
+        Ok(web_msg::option_message::BoolOption::No)
+    );
+    assert_eq!(controller.voice(), Voice::On);
+
+    // The device's sound now comes through, and the page's goes to the device.
+    assert_eq!(
+        from_device(&mut controller, &mut device, format(24000, 1)),
+        vec![Action::AudioFormat {
+            sample_rate: 24000,
+            channels: 1
+        }]
+    );
+    assert_eq!(
+        from_device(&mut controller, &mut device, sound(b"opus")),
+        vec![Action::Audio(b"opus".to_vec())]
+    );
+    let sent = to_device(&mut device, &controller.audio_format(48000, 1));
+    let f = sent[0].misc().audio_format();
+    assert_eq!((f.sample_rate, f.channels), (48000, 1));
+    let sent = to_device(&mut device, &controller.audio_frame(b"page"));
+    assert_eq!(sent[0].audio_frame().data.to_vec(), b"page".to_vec());
+
+    // The page ends it: the device is told, sound goes off again.
+    let got = controller.end_voice();
+    assert_eq!(got.last(), Some(&Action::VoiceOff("ended".into())));
+    let sent = to_device(&mut device, &got);
+    assert!(!sent[0].voice_call_request().is_connect);
+    assert_eq!(
+        sent[1].misc().option().disable_audio.enum_value(),
+        Ok(web_msg::option_message::BoolOption::Yes)
+    );
+    assert_eq!(controller.voice(), Voice::Off);
+    assert!(from_device(&mut controller, &mut device, sound(b"late")).is_empty());
+    assert!(controller.end_voice().is_empty());
+
+    // The device declines.
+    let sent = to_device(&mut device, &controller.request_voice(77));
+    assert_eq!(sent[0].voice_call_request().req_timestamp, 77);
+    assert_eq!(
+        from_device(&mut controller, &mut device, answer(77, false)),
+        vec![Action::VoiceOff("declined".into())]
+    );
+
+    // The device asks (SuperRemote's other direction); the page declines, then accepts.
+    let ask = |ts: i64, is_connect: bool| {
+        let mut m = web_msg::Message::new();
+        m.set_voice_call_request(web_msg::VoiceCallRequest {
+            req_timestamp: ts,
+            is_connect,
+            ..Default::default()
+        });
+        m
+    };
+    assert_eq!(
+        from_device(&mut controller, &mut device, ask(900, true)),
+        vec![Action::VoiceRequest]
+    );
+    // The device's sound is still not passed on before the page's person accepts.
+    assert!(from_device(&mut controller, &mut device, sound(b"x")).is_empty());
+    let got = controller.answer_voice(false, 901);
+    let sent = to_device(&mut device, &got);
+    let r = sent[0].voice_call_response();
+    assert!(!r.accepted);
+    assert_eq!(r.req_timestamp, 900);
+    assert_eq!(got.last(), Some(&Action::VoiceOff("declined".into())));
+    // No answer without a request.
+    assert!(controller.answer_voice(true, 1).is_empty());
+
+    from_device(&mut controller, &mut device, ask(950, true));
+    let got = controller.answer_voice(true, 951);
+    let sent = to_device(&mut device, &got);
+    assert!(sent[0].voice_call_response().accepted);
+    assert_eq!(sent[0].voice_call_response().req_timestamp, 950);
+    assert_eq!(
+        sent[1].misc().option().disable_audio.enum_value(),
+        Ok(web_msg::option_message::BoolOption::No)
+    );
+    assert_eq!(got.last(), Some(&Action::VoiceOn));
+
+    // The device ends it: voice goes off and sound with it.
+    let got = from_device(&mut controller, &mut device, ask(0, false));
+    assert_eq!(got.last(), Some(&Action::VoiceOff("ended".into())));
+    let sent = to_device(&mut device, &got);
+    assert_eq!(
+        sent[0].misc().option().disable_audio.enum_value(),
+        Ok(web_msg::option_message::BoolOption::Yes)
+    );
+    assert_eq!(controller.voice(), Voice::Off);
+}
+
+#[test]
+fn a_terminal_has_no_voice() {
+    let (mut controller, mut device, _) = up_to_the_login(Kind::Terminal, Decoding::default());
+    admit(&mut controller, &mut device, web_msg::PeerInfo::default());
+    assert!(controller.request_voice(1).is_empty());
+    let mut m = web_msg::Message::new();
+    m.set_voice_call_request(web_msg::VoiceCallRequest {
+        req_timestamp: 3,
+        is_connect: true,
+        ..Default::default()
+    });
+    assert!(controller
+        .relay_in(&device.enc(&m.write_to_bytes().unwrap()))
+        .is_empty());
 }

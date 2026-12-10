@@ -10,7 +10,9 @@
 //! hot x, hot y, width, height as i32 LE, then RGBA) · 13 the pointer's picture by id (u64 LE) ·
 //! 14 text copied on the device · 15 a notice of the device (JSON) · 16 the device wants its
 //! password (text: the device's reason) · 17 the device's windows (JSON; a window's id is a
-//! string, as a u64 does not fit a JavaScript number).
+//! string, as a u64 does not fit a JavaScript number) · 30 the device asks for voice · 31 voice
+//! on · 32 voice off (text: `declined` or `ended`) · 33 the device's sound format (sample rate
+//! u32 LE, channels u32 LE) · 34 one Opus packet of the device's sound.
 //!
 //! A help channel ([`WebHelpChannel`]) answers in the same packing with its own kinds: 3 frame
 //! for the relay socket · 20 secure · 21 a message of the other end (its JSON, as sent) · 22
@@ -115,6 +117,18 @@ fn pack(actions: Vec<Action>) -> Vec<u8> {
                 format!("{{\"id\":{},\"exit_code\":{}}}", id, exit_code).into_bytes(),
             ),
             Action::Failed(text) => (9, text.into_bytes()),
+            Action::VoiceRequest => (30, Vec::new()),
+            Action::VoiceOn => (31, Vec::new()),
+            Action::VoiceOff(reason) => (32, reason.into_bytes()),
+            Action::AudioFormat {
+                sample_rate,
+                channels,
+            } => {
+                let mut p = sample_rate.to_le_bytes().to_vec();
+                p.extend_from_slice(&channels.to_le_bytes());
+                (33, p)
+            }
+            Action::Audio(data) => (34, data),
             Action::PasswordWanted(text) => (16, text.into_bytes()),
             Action::Displays { current, displays } => {
                 let list: Vec<String> = displays
@@ -361,6 +375,32 @@ impl WebController {
     /// Another try at the device's password, after action 16.
     pub fn login(&mut self, password: &str) -> Vec<u8> {
         pack(self.0.login(password))
+    }
+
+    /// Voice (SRM34): `now_ms` is the page's clock (Date.now()).
+    #[wasm_bindgen(js_name = requestVoice)]
+    pub fn request_voice(&mut self, now_ms: f64) -> Vec<u8> {
+        pack(self.0.request_voice(now_ms as i64))
+    }
+
+    #[wasm_bindgen(js_name = answerVoice)]
+    pub fn answer_voice(&mut self, accept: bool, now_ms: f64) -> Vec<u8> {
+        pack(self.0.answer_voice(accept, now_ms as i64))
+    }
+
+    #[wasm_bindgen(js_name = endVoice)]
+    pub fn end_voice(&mut self) -> Vec<u8> {
+        pack(self.0.end_voice())
+    }
+
+    #[wasm_bindgen(js_name = audioFormat)]
+    pub fn audio_format(&mut self, sample_rate: u32, channels: u32) -> Vec<u8> {
+        pack(self.0.audio_format(sample_rate, channels))
+    }
+
+    #[wasm_bindgen(js_name = audioFrame)]
+    pub fn audio_frame(&mut self, data: &[u8]) -> Vec<u8> {
+        pack(self.0.audio_frame(data))
     }
 
     #[wasm_bindgen(js_name = videoReceived)]

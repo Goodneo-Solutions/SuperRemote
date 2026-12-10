@@ -344,5 +344,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("help-waiting-tip", "This device waits up to 10 minutes for the staff to connect. Accept the connection when it arrives. End in the connection window ends the help session."),
         ("help-requests-tip", "Open help requests you may answer. Connect is available once the visitor has allowed full control in SuperRemote."),
         ("help-not-claimed-tip", "The visitor's device has not allowed full control yet."),
+        ("voice-no-audio-tip", "The sound permission of this session is off: the other side does not hear this device."),
     ].iter().cloned().collect();
 }

@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
+import { fakeMedia } from './fake_media.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
@@ -151,6 +152,37 @@ try {
     await until(() => staff.seen.states.at(-1) === 'secure' && visitor.seen.states.includes('secure'), 10000, 'reopened secure');
     check(true, 'reopen() with the same pair reaches secure');
     staff.channel.close();
+  }
+
+  // 7. Phase 2 through the real core and relay: a picture of 200000 bytes in pieces and voice,
+  //    WebCodecs stood in for by fake_media.js (Node has none).
+  {
+    const fake = fakeMedia();
+    const p = pair();
+    const staff = end('staff', p, { media: fake.media, name: 'Anna' });
+    const visitor = end('visitor', p, { media: fake.media, group: HelpChannel.group() });
+    await until(() => staff.channel.peer && visitor.channel.peer, 10000, 'secure with caps');
+    const stream = fake.screenStream();
+    check(await visitor.channel.startScreen(stream), 'the visitor shares a screen');
+    staff.channel.attachScreen({ getContext: () => ({ drawImage() {} }) });
+    stream.track.push(new fake.VideoFrame({ width: 1920, height: 1080, size: 200000, seed: 3 }));
+    await until(() => fake.log.decodedVideo.length === 1, 10000, 'the picture decoded');
+    const got = fake.log.decodedVideo[0].data;
+    check(got.length === 200000 && got.every((b, i) => b === ((i * 7 + 3) & 0xff)) && fake.log.decodedVideo[0].type === 'key',
+      'a 200000-byte key frame crosses the relay in sealed pieces, whole and in order');
+    staff.channel.point(0.25, 0.75);
+    await until(() => visitor.seen.messages.some((m) => m.t === 'point'), 5000, 'point');
+    check(visitor.seen.messages.find((m) => m.t === 'point').by === 'Anna', 'a point crosses the relay');
+    staff.channel.requestVoice();
+    await until(() => visitor.channel.voice === 'asked', 5000, 'asked');
+    const mic = fake.micStream();
+    visitor.channel.acceptVoice(mic);
+    mic.speak(2);
+    await until(() => fake.log.decodedAudio.length === 2, 5000, 'sound');
+    check(true, 'voice packets cross the relay after the accept');
+    visitor.channel.close();
+    await until(() => staff.seen.reason, 5000, 'closed');
+    check(staff.channel.screen === 'off' && staff.channel.voice === 'off', 'the goodbye ends screen and voice at staff');
   }
 
   // 6. Bad options close at once.

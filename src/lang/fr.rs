@@ -951,5 +951,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Help requests", "Demandes d’aide"),
         ("help-not-claimed-tip", "L’appareil du visiteur n’a pas encore autorisé le contrôle total."),
         ("Remote help", "Aide à distance"),
+        ("voice-no-audio-tip", "L’autorisation du son de cette session est désactivée : l’autre côté n’entend pas cet appareil."),
     ].iter().cloned().collect();
 }

@@ -951,5 +951,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Help requests", "Zahtevi za pomoć"),
         ("help-not-claimed-tip", "Uređaj posetioca još nije dozvolio potpunu kontrolu."),
         ("Remote help", "Pomoć na daljinu"),
+        ("voice-no-audio-tip", "Dozvola za zvuk u ovoj sesiji je isključena: druga strana ne čuje ovaj uređaj."),
     ].iter().cloned().collect();
 }

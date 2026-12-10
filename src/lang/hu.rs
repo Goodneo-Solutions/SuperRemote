@@ -951,5 +951,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Help requests", "Segítségkérések"),
         ("help-not-claimed-tip", "A látogató eszköze még nem engedélyezte a teljes vezérlést."),
         ("Remote help", "Távsegítség"),
+        ("voice-no-audio-tip", "A munkamenet hangengedélye ki van kapcsolva: a másik fél nem hallja ezt az eszközt."),
     ].iter().cloned().collect();
 }

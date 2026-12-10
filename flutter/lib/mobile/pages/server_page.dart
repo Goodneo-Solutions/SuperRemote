@@ -859,6 +859,16 @@ class ConnectionManager extends StatelessWidget {
                       : _buildNewConnectionHint(serverModel, client),
                   if (client.incomingVoiceCall && !client.inVoiceCall)
                     ..._buildNewVoiceCallHint(context, serverModel, client),
+                  // SuperRemote (SRM34): with the session's sound permission off, this device is
+                  // not heard.
+                  if (!client.audio &&
+                      (client.inVoiceCall ||
+                          client.incomingVoiceCall ||
+                          client.outgoingVoiceCall))
+                    Text(translate('voice-no-audio-tip'),
+                            style: const TextStyle(
+                                color: SrColors.orange, fontSize: 12))
+                        .marginOnly(top: 5),
                 ])))
             .toList());
   }
