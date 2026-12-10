@@ -1,3 +1,10 @@
+# 0.2.8
+
+## Single windows
+
+- **One window on a phone**: during a session on a phone, the device's open windows can be listed and one of them shown by itself in place of the whole desktop, fitted to the phone's screen. Back to the whole desktop at any time from the toolbar.
+- **One window in the browser**: the browser's controller in Superroute lists the device's windows and opens each in a browser window of its own, with a session of its own.
+
 # 0.2.7
 
 ## Languages
