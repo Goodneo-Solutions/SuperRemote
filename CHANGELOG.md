@@ -1,3 +1,16 @@
+# 0.2.10
+
+## Remote help
+
+- **Full control without a second acceptance**: when the visitor asked for full control and opened SuperRemote with the one-time link, the staff member's connection starts at once. The connection window still names the staff member and shows End at all times.
+- **Connect again**: a connection the staff member's browser loses can be opened again for two minutes after it closed.
+- **The same link again**: opening the help link a second time on the same device no longer says the code is not valid.
+- **Browser waits for acceptance**: the browser's controller in Superroute waits while the person at a device decides on a session, instead of ending it.
+
+## Devices
+
+- **Desktop button**: the Desktop button of a device card is an icon, so a narrow card no longer wraps it.
+
 # 0.2.9
 
 ## Remote help
