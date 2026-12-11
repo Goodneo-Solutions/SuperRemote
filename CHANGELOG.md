@@ -1,3 +1,10 @@
+# 0.2.11
+
+## Remote help
+
+- **Full control from a staff app**: a staff app such as SuperAssist can open SuperRemote with a link to take full control of a help request. SuperRemote asks to sign in to the help provider first, and refuses a link of another provider.
+- **A phone's shared screen in the browser**: the staff help page shows the screen a visitor shares from a phone, which is sent in H.264.
+
 # 0.2.10
 
 ## Remote help

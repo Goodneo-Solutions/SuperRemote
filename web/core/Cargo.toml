@@ -1,6 +1,6 @@
 [package]
 name = "superremote-web-core"
-version = "0.2.10"
+version = "0.2.11"
 edition = "2021"
 license = "AGPL-3.0"
 description = "SuperRemote's controller for a browser: the exchanges, the session keys and the terminal, without I/O"
