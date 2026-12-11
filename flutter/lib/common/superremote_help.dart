@@ -17,7 +17,33 @@ import 'package:http/http.dart' as http;
 
 import '../common.dart';
 import '../models/platform_model.dart';
+import 'help_control_link.dart';
 import 'superroute.dart';
+
+/// Full control of a help request from a staff app (`superremote://help-control/…`): signed in to
+/// the same provider, the app asks for the help grant and connects, as Connect in its help list.
+Future<void> openHelpControlLink(String link) async {
+  final parsed = parseHelpControlLink(link);
+  if (parsed == null) {
+    showToast(translate('help-link-invalid-tip'));
+    return;
+  }
+  final account = SuperrouteAccount.instance;
+  if (!account.signedIn.value) {
+    showToast(translate('help-control-sign-in-tip'));
+    showSuperrouteDialog();
+    return;
+  }
+  if (!helpControlHostMatches(parsed.host, account.api)) {
+    showToast(translate('help-control-other-host-tip'));
+    return;
+  }
+  final context = globalKey.currentContext;
+  if (context == null) return;
+  final error = await account.connectHelp(
+      context, HelpRequest.fromJson({'request': parsed.request}));
+  if (error != null) showToast(error);
+}
 
 /// Opens a help link. Called for `superremote://help/…` before any other handling of the link.
 void openHelpLink(String link) {

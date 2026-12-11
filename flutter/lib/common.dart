@@ -2472,6 +2472,13 @@ List<String>? urlLinkToCmdArgs(Uri uri) {
   if (uri.authority.isEmpty &&
       uri.path.split('').every((char) => char == '/')) {
     return [];
+  } else if (uri.authority == "help-control") {
+    // SuperRemote: full control of a help request, asked for by a staff app (SuperAssist) of the
+    // provider this app is signed in to. The app asks the provider for the help grant itself, as
+    // its own help list does; no grant travels in the link.
+    final link = uri.toString();
+    Timer(const Duration(milliseconds: 600), () => openHelpControlLink(link));
+    return null;
   } else if (uri.authority == "help") {
     // SuperRemote (SRM35): a help link of a provider's page. Shown in the main window once it
     // is up; it opens no session by itself.

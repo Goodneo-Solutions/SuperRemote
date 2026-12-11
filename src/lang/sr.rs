@@ -950,6 +950,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("No open help requests", "Nema otvorenih zahteva za pomoć"),
         ("Help requests", "Zahtevi za pomoć"),
         ("help-not-claimed-tip", "Uređaj posetioca još nije dozvolio potpunu kontrolu."),
+        ("help-control-sign-in-tip", "Da biste obradili ovaj zahtev za pomoć uz potpunu kontrolu, prijavite se svojim Superroute nalogom."),
+        ("help-control-other-host-tip", "Ova veza pripada drugom Superroute serveru od onog na koji je ova aplikacija prijavljena."),
         ("Remote help", "Pomoć na daljinu"),
         ("voice-no-audio-tip", "Dozvola za zvuk u ovoj sesiji je isključena: druga strana ne čuje ovaj uređaj."),
     ].iter().cloned().collect();
