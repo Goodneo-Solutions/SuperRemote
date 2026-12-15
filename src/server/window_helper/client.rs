@@ -330,7 +330,9 @@ async fn serve(
             let Some(pid) = ipc::authorize_window_helper_ipc_connection(&stream, &postfix) else {
                 continue;
             };
-            let shaken = ipc::portable_service_ipc_handshake_as_server(&mut stream, |candidate| {
+            // `false`: the wait for the token this handshake always had. RustDesk 1.5.5 added a
+            // longer one for its own helper, which opens shared memory before it answers.
+            let shaken = ipc::portable_service_ipc_handshake_as_server(&mut stream, false, |candidate| {
                 ipc::constant_time_ipc_token_eq(&token, candidate)
             })
             .await;
