@@ -240,6 +240,13 @@ jobs:
         shell: pwsh
         run: scripts\windows-sign.ps1 .\superremote
 
+      # The private network's interface (docs/DESIGN.md 3.11). After the signing step on
+      # purpose: Wintun's licence allows the library only unmodified, and it carries WireGuard
+      # LLC's own signature, which the script checks with the archive's checksum.
+      - name: Add Wintun
+        shell: pwsh
+        run: res\fetch-wintun.ps1 -Arch ${{ matrix.job.flutter-arch }} -Destination .\superremote
+
       - name: Self-extracting executable
         shell: bash
         run: |

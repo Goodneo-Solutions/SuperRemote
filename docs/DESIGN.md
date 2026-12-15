@@ -864,7 +864,15 @@ desktop is needed.
     public network, so a service that listens only for private networks must be allowed there by its
     administrator.
   - The device's queue towards the connection is the connection's own and has no bound of its own.
-  - Windows needs `wintun.dll` beside the program; the installers do not carry it yet.
+  - Windows needs `wintun.dll` beside the program. The Windows builds put it there
+    (`res/fetch-wintun.ps1`, run by the build workflow after the signing step; a local Windows build runs
+    the same script): WireGuard LLC's prebuilt library, version 0.14.1, fetched from wintun.net and checked
+    against its published SHA-256 and its signer, copied unmodified with its licence as
+    `wintun-LICENSE.txt`. Its "Prebuilt Binaries License" allows distribution only alongside software that
+    uses it through `wintun.h`'s API, unmodified - so it is never committed to this repository, never signed
+    again, and loaded only when a person makes a private network (product owner 2026-12-15, after the
+    licence was read: distributed with the installers on these terms). Listed in
+    `docs/THIRD-PARTY-NOTICES.md`.
 - **Tested**: addresses, range check, token, framing, the helper's refusals (`cargo test -p sr_vnet`, 13
   tests); the messages and the choice of the link (`vnet::tests`); a real interface on Linux in a container
   with `NET_ADMIN` (`libs/sr_vnet/tests/linux_link.rs`: address and MTU as the system shows them, a datagram
