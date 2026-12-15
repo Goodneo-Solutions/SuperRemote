@@ -8,6 +8,7 @@ import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/common/hbbs/hbbs.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
+import 'package:flutter_hbb/common/widgets/resizable_side_panel.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
@@ -78,7 +79,7 @@ class _AddressBookState extends State<AddressBook> {
       });
 
   Widget _buildAddressBookLandscape() {
-    return Row(
+    return ResizablePanelRow(
       children: [
         Offstage(
             offstage: hideAbTagsPanel.value,
@@ -87,7 +88,6 @@ class _AddressBookState extends State<AddressBook> {
               clipBehavior: Clip.antiAlias,
               padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
               child: Container(
-                width: 200,
                 height: double.infinity,
                 child: Column(
                   children: [
@@ -107,7 +107,7 @@ class _AddressBookState extends State<AddressBook> {
                   ],
                 ),
               ),
-            ).marginOnly(right: 12.0)),
+            ).resizable(kOptionAbTagsPanelWidth, defaultWidth: 200)),
         _buildPeersViews()
       ],
     );
@@ -488,7 +488,7 @@ class _AddressBookState extends State<AddressBook> {
           if (gFFI.abModel.idContainByCurrent(id)) {
             setState(() {
               isInProgress = false;
-              errorMsg = translate('ID already exists');
+              errorMsg = translate('Already exists');
             });
             return;
           }

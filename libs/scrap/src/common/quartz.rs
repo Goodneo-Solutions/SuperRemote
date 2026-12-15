@@ -1,5 +1,4 @@
 use crate::{quartz, Frame, Pixfmt};
-use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, TryLockError};
 use std::{io, mem};
 
@@ -62,10 +61,7 @@ impl crate::TraitCapturer for Capturer {
                         crate::would_block_if_equal(&mut self.saved_raw_data, frame.inner())?;
                         frame.surface_to_bgra(self.height());
                         Ok(Frame::PixelBuffer(PixelBuffer {
-                            frame: Some(frame),
-                            bytes: &[],
-                            bytes_stride: 0,
-                            data: PhantomData,
+                            source: PixelSource::Screen(frame),
                             width: self.width(),
                             height: self.height(),
                         }))
@@ -82,25 +78,45 @@ impl crate::TraitCapturer for Capturer {
     }
 }
 
+enum PixelSource<'a> {
+    Screen(quartz::Frame),
+    Bytes {
+        data: &'a [u8],
+        pixfmt: Pixfmt,
+        stride: usize,
+    },
+}
+
 pub struct PixelBuffer<'a> {
-    // A display's frame is a surface of the system's; SuperRemote's window capture hands
-    // plain bytes (`with_bgra`), and then there is no surface.
-    frame: Option<quartz::Frame>,
-    bytes: &'a [u8],
-    bytes_stride: usize,
-    data: PhantomData<&'a [u8]>,
+    source: PixelSource<'a>,
     width: usize,
     height: usize,
 }
 
 impl<'a> PixelBuffer<'a> {
-    /// SuperRemote: a frame that is BGRA bytes, top row first, `stride` bytes a row.
+    /// SuperRemote: a frame that is BGRA bytes, top row first, `stride` bytes a row (a
+    /// window's picture, whose rows may be padded).
     pub fn with_bgra(bytes: &'a [u8], width: usize, height: usize, stride: usize) -> Self {
         PixelBuffer {
-            frame: None,
-            bytes,
-            bytes_stride: stride,
-            data: PhantomData,
+            source: PixelSource::Bytes {
+                data: bytes,
+                pixfmt: Pixfmt::BGRA,
+                stride,
+            },
+            width,
+            height,
+        }
+    }
+
+    /// Wraps tightly packed data (e.g. RGBA from a camera).
+    pub fn new(data: &'a [u8], pixfmt: Pixfmt, width: usize, height: usize) -> Self {
+        let stride = width * pixfmt.bytes_per_pixel();
+        PixelBuffer {
+            source: PixelSource::Bytes {
+                data,
+                pixfmt,
+                stride,
+            },
             width,
             height,
         }
@@ -109,9 +125,9 @@ impl<'a> PixelBuffer<'a> {
 
 impl<'a> crate::TraitPixelBuffer for PixelBuffer<'a> {
     fn data(&self) -> &[u8] {
-        match &self.frame {
-            Some(frame) => &*frame,
-            None => self.bytes,
+        match &self.source {
+            PixelSource::Screen(frame) => &**frame,
+            PixelSource::Bytes { data, .. } => data,
         }
     }
 
@@ -124,16 +140,17 @@ impl<'a> crate::TraitPixelBuffer for PixelBuffer<'a> {
     }
 
     fn stride(&self) -> Vec<usize> {
-        let mut v = Vec::new();
-        v.push(match &self.frame {
-            Some(frame) => frame.stride(),
-            None => self.bytes_stride,
-        });
-        v
+        match &self.source {
+            PixelSource::Screen(frame) => vec![frame.stride()],
+            PixelSource::Bytes { stride, .. } => vec![*stride],
+        }
     }
 
     fn pixfmt(&self) -> Pixfmt {
-        Pixfmt::BGRA
+        match &self.source {
+            PixelSource::Screen(_) => Pixfmt::BGRA,
+            PixelSource::Bytes { pixfmt, .. } => *pixfmt,
+        }
     }
 }
 

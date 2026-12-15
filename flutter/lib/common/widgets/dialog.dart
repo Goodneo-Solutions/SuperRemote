@@ -551,6 +551,10 @@ class DialogTextField extends StatelessWidget {
                 obscureText: obscureText,
                 keyboardType: keyboardType,
                 inputFormatters: inputFormatters,
+                // Upstream (rustdesk#17146) patches this in for its Flutter 3.44 builds; every
+                // SuperRemote build is on a Flutter that selects a desktop field's text each
+                // time it regains focus, so each typed digit of a code replaced the last.
+                selectAllOnFocus: isDesktop ? false : null,
                 maxLength: maxLength,
               ),
               if (errorText != null)

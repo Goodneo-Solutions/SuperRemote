@@ -308,14 +308,14 @@ class ToolbarState {
 
   switchPin() async {
     _pin.value = !_pin.value;
-    // Save everytime changed, as this func will not be called frequently
+    // Save every time changed, as this func will not be called frequently
     await _savePin();
   }
 
   setPin(bool v) async {
     if (_pin.value != v) {
       _pin.value = v;
-      // Save everytime changed, as this func will not be called frequently
+      // Save every time changed, as this func will not be called frequently
       await _savePin();
     }
   }
@@ -1105,14 +1105,19 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         return Offstage();
       }
     }));
-    sessionItems.add(_DisplayMenu(
-      id: widget.id,
-      ffi: widget.ffi,
-      state: widget.state,
-      setFullscreen: _setFullscreen,
-    ));
+    if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
+        'Y') {
+      sessionItems.add(_DisplayMenu(
+        id: widget.id,
+        ffi: widget.ffi,
+        state: widget.state,
+        setFullscreen: _setFullscreen,
+      ));
+    }
     // Do not show keyboard for camera connection type.
-    if (widget.ffi.connType == ConnType.defaultConn) {
+    if (widget.ffi.connType == ConnType.defaultConn &&
+        bind.mainGetBuildinOption(key: kOptionHideToolbarKeyboardSettings) !=
+            'Y') {
       sessionItems.add(_KeyboardMenu(id: widget.id, ffi: widget.ffi));
     }
     sessionItems
@@ -3163,7 +3168,8 @@ class _ChatMenuState extends State<_ChatMenu> {
 
   @override
   Widget build(BuildContext context) {
-    if (isWeb) {
+    if (isWeb ||
+        bind.mainGetBuildinOption(key: kOptionHideToolbarVoiceCall) == 'Y') {
       return buildTextChatButton();
     } else {
       return _IconSubmenuButton(

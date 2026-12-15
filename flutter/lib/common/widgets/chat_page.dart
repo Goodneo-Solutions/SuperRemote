@@ -133,12 +133,14 @@ class ChatPage extends StatelessWidget implements PageShape {
                           borderSide: BorderSide(color: srLineColor(context)),
                         ),
                       ),
-                      sendButtonBuilder: defaultSendButton(
+                      sendButtonBuilder: (send) => defaultSendButton(
                         padding:
                             EdgeInsets.symmetric(horizontal: 6, vertical: 0),
                         color: srAccent(context),
                         icon: Icons.send_rounded,
-                      ),
+                      )(chatModel.isConnManager
+                          ? () => chatModel.checkSend(send)
+                          : send),
                     ),
                     messageOptions: MessageOptions(
                       showOtherUsersAvatar: false,

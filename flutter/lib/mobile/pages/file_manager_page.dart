@@ -1029,50 +1029,76 @@ class BottomSheetBody extends StatelessWidget {
     final _actions = actions ?? [];
     return BottomSheet(
       builder: (BuildContext context) {
+        final mediaQuery = MediaQuery.of(context);
+        final view = View.maybeOf(context);
+        final viewBottomPadding = view != null && view.devicePixelRatio > 0
+            ? view.padding.bottom / view.devicePixelRatio
+            : 0.0;
+        final bottomInset = mediaQuery.padding.bottom > viewBottomPadding
+            ? mediaQuery.padding.bottom
+            : viewBottomPadding;
         return Container(
-            height: 65,
-            alignment: Alignment.centerLeft,
             decoration: BoxDecoration(
                 gradient: SrColors.brandAcross,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-            child: IconTheme.merge(
-                data: const IconThemeData(color: Colors.white),
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 15),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          leading,
-                          SizedBox(width: 16),
-                          Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
+            // Upstream 1.5.4: the sheet stays above the system navigation bar, and long
+            // names are cut instead of pushing the actions out.
+            child: SafeArea(
+              top: false,
+              minimum: EdgeInsets.only(bottom: bottomInset),
+              child: IconTheme.merge(
+                  data: const IconThemeData(color: Colors.white),
+                  child: Container(
+                    height: 65,
+                    alignment: Alignment.centerLeft,
+                    padding: EdgeInsets.symmetric(horizontal: 15),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Row(
                             children: [
-                              Text(title,
-                                  style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white)),
-                              Text(text,
-                                  style: TextStyle(
-                                      fontSize: 13, color: Colors.white70))
+                              leading,
+                              SizedBox(width: 16),
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white)),
+                                    Text(text,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            color: Colors.white70))
+                                  ],
+                                ),
+                              )
                             ],
-                          )
-                        ],
-                      ),
-                      Row(children: () {
-                        _actions.add(IconButton(
-                          color: Colors.white,
-                          icon: Icon(Icons.cancel_outlined),
-                          onPressed: onCanceled,
-                        ));
-                        return _actions;
-                      }())
-                    ],
-                  ),
-                )));
+                          ),
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ..._actions,
+                            IconButton(
+                              color: Colors.white,
+                              icon: Icon(Icons.cancel_outlined),
+                              onPressed: onCanceled,
+                            ),
+                          ],
+                        )
+                      ],
+                    ),
+                  )),
+            ));
       },
       onClosing: () {},
       // backgroundColor: MyTheme.grayBg,

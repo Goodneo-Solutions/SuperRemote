@@ -32,4 +32,6 @@ object FFI {
     external fun driveAsk(request: String): String
     external fun driveRead(id: String, path: String, offset: Long, length: Int): ByteArray?
     external fun driveWrite(id: String, path: String, offset: Long, data: ByteArray): Boolean
+    external fun setDocumentLogsEnabled(enabled: Boolean)
+    external fun setInputServiceOpen(open: Boolean)
 }

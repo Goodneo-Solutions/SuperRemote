@@ -382,9 +382,11 @@ class _ConnectionPageState extends State<ConnectionPage>
       entries: [
         action('Connect'),
         action('Transfer file', isFileTransfer: true),
-        action('View camera', isViewCamera: true),
-        action('${translate('Terminal')} (beta)', isTerminal: true),
-        if (isDesktop) action('TCP tunneling', isTcpTunneling: true),
+        if (!isViewCameraMenuHidden()) action('View camera', isViewCamera: true),
+        if (!isTerminalMenuHidden())
+          action('${translate('Terminal')} (beta)', isTerminal: true),
+        if (isDesktop && !isTcpTunnelingMenuHidden())
+          action('TCP tunneling', isTcpTunneling: true),
       ],
     );
   }
@@ -522,6 +524,9 @@ class _ConnectionPageState extends State<ConnectionPage>
                               contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 15, vertical: 14)),
                           controller: fieldTextEditingController,
+                          // Upstream (rustdesk#17419), for the same Flutter: refreshing the
+                          // suggestions must not select what is being typed.
+                          selectAllOnFocus: isDesktop ? false : null,
                           inputFormatters: [IDTextInputFormatter()],
                           onChanged: (v) {
                             _idController.id = v;
@@ -664,18 +669,20 @@ class _ConnectionPageState extends State<ConnectionPage>
                                       'Transfer file',
                                       () => onConnect(isFileTransfer: true)
                                     ),
-                                    (
-                                      'View camera',
-                                      () => onConnect(isViewCamera: true)
-                                    ),
-                                    (
-                                      '${translate('Terminal')} (beta)',
-                                      () => onConnect(isTerminal: true)
-                                    ),
+                                    if (!isViewCameraMenuHidden())
+                                      (
+                                        'View camera',
+                                        () => onConnect(isViewCamera: true)
+                                      ),
+                                    if (!isTerminalMenuHidden())
+                                      (
+                                        '${translate('Terminal')} (beta)',
+                                        () => onConnect(isTerminal: true)
+                                      ),
                                     // `connect` routes this through the
                                     // desktop path only; the peer card gates
                                     // it the same way.
-                                    if (isDesktop)
+                                    if (isDesktop && !isTcpTunnelingMenuHidden())
                                       (
                                         'TCP tunneling',
                                         () => onConnect(isTcpTunneling: true)
