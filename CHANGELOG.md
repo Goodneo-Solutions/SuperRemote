@@ -1,3 +1,9 @@
+# 0.2.12
+
+## Settings
+
+- **Permanent password on macOS**: setting the permanent password no longer fails after the unlock PIN was set while the service is installed. Settings changed with administrator rights stay readable by the app, so options and trusted devices are saved again as well.
+
 # 0.2.11
 
 ## Remote help

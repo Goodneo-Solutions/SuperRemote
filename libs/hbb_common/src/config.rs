@@ -724,16 +724,42 @@ pub fn load_path<T: serde::Serialize + serde::de::DeserializeOwned + Default + s
     cfg
 }
 
+/// A file stored by root in a directory of another user stays that user's.
+///
+/// The store replaces the file, so the new one belongs to whoever wrote it. A command run with
+/// administrator privileges keeps the signed-in user's `HOME` on macOS (setting the unlock PIN
+/// or the permanent password from the settings page runs one), and a settings file left as
+/// root's with mode 600 can no longer be read by the app: every later change of the permanent
+/// password, the options and the trusted devices was then refused.
+#[cfg(not(windows))]
+fn keep_directory_owner(path: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let Some(Ok(dir)) = path.parent().map(fs::metadata) else {
+        return;
+    };
+    if dir.uid() == 0 {
+        return;
+    }
+    if let Err(err) = std::os::unix::fs::chown(path, Some(dir.uid()), Some(dir.gid())) {
+        log::error!(
+            "Failed to give '{}' back to the owner of its directory: {}",
+            path.display(),
+            err
+        );
+    }
+}
+
 #[inline]
 pub fn store_path<T: serde::Serialize>(path: PathBuf, cfg: T) -> crate::ResultType<()> {
     #[cfg(not(windows))]
     {
         use std::os::unix::fs::PermissionsExt;
-        Ok(confy::store_path_perms(
-            path,
-            cfg,
-            fs::Permissions::from_mode(0o600),
-        )?)
+        confy::store_path_perms(&path, cfg, fs::Permissions::from_mode(0o600))?;
+        keep_directory_owner(&path);
+        Ok(())
     }
     #[cfg(windows)]
     {
