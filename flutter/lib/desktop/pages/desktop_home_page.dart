@@ -776,6 +776,15 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         // SuperRemote: a desktop session asks for one window of its device as a session of
         // its own. The answer is empty, or why it was not opened.
         return await openRemoteWindowFromMain(call.arguments as Map);
+      } else if (call.method == kWindowOpenDraggedRemoteWindow) {
+        // SuperRemote: the same for a window dragged out of the desktop (3.6b); the answer
+        // also names the window of the app that shows it.
+        return await openDraggedRemoteWindowFromMain(call.arguments as Map);
+      } else if (call.method == kWindowSessionDropped) {
+        // SuperRemote: a window session's window was dropped; the desktop sessions say
+        // whether it was dropped on their picture.
+        return await rustDeskWinManager.windowSessionDropped(
+            fromWindowId, call.arguments);
       } else if (call.method == kWindowBumpMouse) {
         return RdPlatformChannel.instance.bumpMouse(
           dx: call.arguments['dx'],

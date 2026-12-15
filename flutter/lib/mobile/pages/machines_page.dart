@@ -4,6 +4,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/widgets/lan_machines_strip.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/superroute.dart';
 import 'package:flutter_hbb/common/sr_style.dart';
@@ -102,6 +103,7 @@ class _MachinesPageState extends State<MachinesPage> {
               child: Text(_message,
                   style: const TextStyle(color: SrColors.orange)),
             ),
+          const LanMachinesStrip(inset: 16),
           Expanded(child: signedIn ? _machines() : _signIn()),
         ],
       );

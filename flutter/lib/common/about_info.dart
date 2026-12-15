@@ -1,8 +1,14 @@
 // SuperRemote: what the About pages say.
 
-/// The product's version. Not the version the core speaks to peers with: that stays the
-/// RustDesk version it is built on, which peers compare to decide what the other side can do.
-const String kSuperRemoteVersion = '0.1.0';
+// The product's version is not kept here: it is the core's (`bind.mainGetVersion()`, one
+// number with the installers and the tag). The RustDesk release the core is built on is
+// `bind.mainGetRustdeskVersion()` - the version peers are told, which is not the product's.
+
+/// The About line that names the RustDesk release, or null where it is not known.
+String? basedOnRustDeskLine(String label, String rustDeskVersion) {
+  final v = rustDeskVersion.trim();
+  return v.isEmpty ? null : '$label $v';
+}
 const String kSuperRemoteWebsite = 'https://superroute.ca';
 const String kSuperRemoteWebsiteLabel = 'superroute.ca';
 const String kSuperRemotePrivacyUrl = 'https://superroute.ca/privacy';

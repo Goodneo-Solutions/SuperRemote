@@ -397,9 +397,20 @@ pub struct Connection<'a> {
     view_camera: bool,
     // SuperRemote: the slot of the one window this session carries (DESIGN.md 3.6).
     window_slot: Option<usize>,
+    /// SuperRemote: what the left button of this desktop session holds since its last press
+    /// (DESIGN.md 3.6b), and the number of that press - a press that was let go is not
+    /// filled in by the look that was still under way.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    window_press: Arc<Mutex<(u64, Option<window_service::Press>)>>,
     terminal: bool,
     port_forward_socket: Option<Framed<TcpStream, BytesCodec>>,
     port_forward_mux: Option<super::port_forward_mux::PortForwardMux>,
+    // SuperRemote: the tunnel listens on this device instead (docs/DESIGN.md 3.10).
+    port_forward_reverse: Option<super::port_forward_reverse::ReverseForward>,
+    // SuperRemote (docs/DESIGN.md 3.11): this login asked for a private network, and its link.
+    private_network: bool,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    vnet: Option<crate::vnet::DeviceEnd>,
     port_forward_address: String,
     tx_to_cm: mpsc::UnboundedSender<ipc::Data>,
     authorized: bool,
@@ -651,9 +662,15 @@ impl Connection<'_> {
             offered_drive: None,
             view_camera: false,
             window_slot: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            window_press: Default::default(),
             terminal: false,
             port_forward_socket: None,
             port_forward_mux: None,
+            port_forward_reverse: None,
+            private_network: false,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            vnet: None,
             port_forward_address: "".to_owned(),
             tx_to_cm,
             authorized: false,
@@ -1920,6 +1937,37 @@ impl Connection<'_> {
         let Some(login_request::Union::PortForward(pf)) = self.lr.union.as_ref() else {
             return true;
         };
+        // SuperRemote (docs/DESIGN.md 3.11): a private network has no port to connect; the
+        // link is made when the controller says which networks it is on.
+        if pf.network {
+            crate::port_forward_mux::cap_packet_size(&mut self.stream);
+            self.private_network = true;
+            return true;
+        }
+        // SuperRemote (docs/DESIGN.md 3.10): the mapping runs the other way. The port is taken
+        // here, after the login was accepted, so a port in use is an answer to the login.
+        if pf.reverse {
+            let port = pf.port;
+            crate::port_forward_mux::cap_packet_size(&mut self.stream);
+            let Some(tx) = self.inner.tx.clone() else {
+                return false;
+            };
+            return match super::port_forward_reverse::ReverseForward::listen(tx, port).await {
+                Ok(reverse) => {
+                    self.port_forward_reverse = Some(reverse);
+                    true
+                }
+                Err(e) => {
+                    log::warn!("Reverse port forward cannot listen on {}: {}", port, e);
+                    self.send_login_error(format!(
+                        "Failed to listen on port {} of the remote machine: {}",
+                        port, e
+                    ))
+                    .await;
+                    false
+                }
+            };
+        }
         if pf.multiplex {
             crate::port_forward_mux::cap_packet_size(self.stream);
             // `inner.tx` is set for the connection's whole life; `None` here is
@@ -2149,6 +2197,8 @@ impl Connection<'_> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if window_service::supported() {
             platform_additions.insert("sr_window_sessions".into(), json!(true));
+            // A window can be dragged out of a desktop session and dropped back (3.6b).
+            platform_additions.insert("sr_window_drag".into(), json!(true));
         }
 
         // Its files can be mounted as a drive by the controller.
@@ -2172,6 +2222,8 @@ impl Connection<'_> {
         if self.is_port_forward() {
             pi.features = Some(Features {
                 port_forward_mux: self.port_forward_mux.is_some(),
+                port_forward_reverse: self.port_forward_reverse.is_some(),
+                private_network: self.private_network,
                 ..Default::default()
             })
             .into();
@@ -2439,7 +2491,10 @@ impl Connection<'_> {
 
     #[inline]
     fn is_port_forward(&self) -> bool {
-        self.port_forward_socket.is_some() || self.port_forward_mux.is_some()
+        self.port_forward_socket.is_some()
+            || self.port_forward_mux.is_some()
+            || self.port_forward_reverse.is_some()
+            || self.private_network
     }
 
     fn try_sub_monitor_services(&mut self) {
@@ -2599,7 +2654,51 @@ impl Connection<'_> {
         self.tx_to_cm.send(data).ok();
     }
 
+    /// SuperRemote (docs/DESIGN.md 3.11): the device's end of a private network. Only on a
+    /// connection that logged in for one; the first `hello` makes the link, a later one is not
+    /// a second link.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn handle_virtual_network(&mut self, v: VirtualNetwork) {
+        if !self.private_network {
+            return;
+        }
+        match v.union {
+            Some(virtual_network::Union::Hello(hello)) => {
+                if self.vnet.is_some() {
+                    return;
+                }
+                let Some(tx) = self.inner.tx.clone() else {
+                    return;
+                };
+                let send = move |msg: Message| {
+                    tx.send((Instant::now(), Arc::new(msg))).ok();
+                };
+                self.vnet = Some(crate::vnet::DeviceEnd::start(&hello, Config::get_id(), send));
+            }
+            Some(virtual_network::Union::Packet(packet)) => {
+                if let Some(vnet) = self.vnet.as_ref() {
+                    vnet.deliver(&packet);
+                }
+            }
+            Some(virtual_network::Union::Ready(ready)) => {
+                log::info!("private network: the controller's interface {} is up", ready.interface);
+            }
+            Some(virtual_network::Union::Error(why)) => {
+                log::info!("private network: the controller has no link: {}", why);
+                self.vnet = None;
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    fn handle_virtual_network(&mut self, _v: VirtualNetwork) {}
+
     fn handle_port_forward_channel(&mut self, ch: PortForwardChannel) {
+        if let Some(reverse) = self.port_forward_reverse.as_ref() {
+            reverse.on_frame(ch);
+            return;
+        }
         let Some(mux) = self.port_forward_mux.as_mut() else {
             log::debug!("port forward channel frame on a non-multiplexed connection");
             return;
@@ -2662,6 +2761,117 @@ impl Connection<'_> {
 
     #[inline]
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    /// SuperRemote: a press of the left button in a desktop session is looked at - which
+    /// window it took hold of - beside the input, never before it; letting go forgets it.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn note_window_press(&self, me: &MouseEvent) {
+        if self.window_slot.is_some() || !self.is_remote() {
+            return;
+        }
+        let buttons = me.mask >> 3;
+        let evt_type = me.mask & crate::input::MOUSE_TYPE_MASK;
+        if buttons != crate::input::MOUSE_BUTTON_LEFT {
+            return;
+        }
+        if evt_type == crate::input::MOUSE_TYPE_UP {
+            let mut press = self.window_press.lock().unwrap();
+            press.0 = press.0.wrapping_add(1);
+            press.1 = None;
+        } else if evt_type == crate::input::MOUSE_TYPE_DOWN {
+            let number = {
+                let mut press = self.window_press.lock().unwrap();
+                press.0 = press.0.wrapping_add(1);
+                press.1 = None;
+                press.0
+            };
+            let (x, y) = (me.x, me.y);
+            let slot = self.window_press.clone();
+            std::thread::spawn(move || {
+                let found = window_service::press_at(x, y);
+                let mut press = slot.lock().unwrap();
+                if press.0 == number {
+                    press.1 = found;
+                }
+            });
+        }
+    }
+
+    /// SuperRemote: the controller's pointer left the picture with the left button held.
+    /// When a window has been following the pointer since the press, the pointer goes back to
+    /// where it was pressed - the window with it, so no edge of the screen takes it - the
+    /// button is let go, and the controller is told the window. Otherwise it is told none.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn take_dragged_window(&mut self) {
+        let press = self.window_press.lock().unwrap().1.take();
+        let found = match press {
+            Some(press) => tokio::task::spawn_blocking(move || {
+                window_service::dragged(&press).map(|now| (press, now))
+            })
+            .await
+            .ok()
+            .flatten(),
+            None => None,
+        };
+        let mut answer = WindowDrag {
+            taken: true,
+            ..Default::default()
+        };
+        if let Some((press, now)) = found {
+            let back = |mask: i32| MouseEvent {
+                mask,
+                x: press.x,
+                y: press.y,
+                ..Default::default()
+            };
+            for (mask, pause) in [
+                (crate::input::MOUSE_TYPE_MOVE, 40),
+                (
+                    crate::input::MOUSE_BUTTON_LEFT << 3 | crate::input::MOUSE_TYPE_UP,
+                    120,
+                ),
+            ] {
+                self.input_mouse(
+                    back(mask),
+                    self.inner.id(),
+                    self.lr.my_name.clone(),
+                    self.peer_argb,
+                    true,
+                    false,
+                );
+                tokio::time::sleep(Duration::from_millis(pause)).await;
+            }
+            {
+                let mut press = self.window_press.lock().unwrap();
+                press.0 = press.0.wrapping_add(1);
+                press.1 = None;
+            }
+            // A window the pointer did not bring all the way back is put there.
+            let again = press.clone();
+            tokio::task::spawn_blocking(move || window_service::put_back(&again))
+                .await
+                .ok();
+            let (width, height) = window_service::picture_size(&now);
+            let (grab_x, grab_y) = window_service::grab_point(&press);
+            answer.window = Some(WindowEntry {
+                id: now.id,
+                app: now.app,
+                app_id: now.app_id,
+                title: now.title,
+                width: width as _,
+                height: height as _,
+                focused: now.focused,
+                ..Default::default()
+            })
+            .into();
+            answer.scale = now.scale;
+            answer.grab_x = grab_x;
+            answer.grab_y = grab_y;
+        }
+        let mut msg_out = Message::new();
+        msg_out.set_window_drag(answer);
+        self.send(msg_out).await;
+    }
+
     fn input_mouse(
         &self,
         msg: MouseEvent,
@@ -3026,12 +3236,16 @@ impl Connection<'_> {
                     host,
                     port,
                     multiplex,
+                    reverse,
+                    network,
                     special_fields: _,
                 } = pf;
                 push(b"port_forward");
                 push(host.as_bytes());
                 push(&port.to_le_bytes());
                 push(&[*multiplex as u8]);
+                push(&[*reverse as u8]);
+                push(&[*network as u8]);
             }
             // Variants this build does not know execute as remote, so they latch as remote.
             None | Some(_) => push(b"remote"),
@@ -3210,8 +3424,32 @@ impl Connection<'_> {
                         sleep(1.).await;
                         return false;
                     }
-                    let (addr, _is_rdp) = Self::normalize_port_forward_target(&mut pf);
-                    self.port_forward_address = addr;
+                    if pf.network {
+                        // SuperRemote (docs/DESIGN.md 3.11): computers only, and nothing else
+                        // asked of the same connection.
+                        if cfg!(any(target_os = "android", target_os = "ios"))
+                            || pf.reverse
+                            || pf.port != 0
+                            || !pf.host.is_empty()
+                        {
+                            self.send_login_error("private-network-unsupported-tip").await;
+                            sleep(1.).await;
+                            return false;
+                        }
+                        self.port_forward_address = "private network".to_owned();
+                    } else if pf.reverse {
+                        // SuperRemote (docs/DESIGN.md 3.10): only as a tunnel of channels, and
+                        // never on a port the device's own services use.
+                        if !pf.multiplex || !super::port_forward_reverse::valid_port(pf.port) {
+                            self.send_login_error("Invalid port").await;
+                            sleep(1.).await;
+                            return false;
+                        }
+                        self.port_forward_address = super::port_forward_reverse::describe(pf.port);
+                    } else {
+                        let (addr, _is_rdp) = Self::normalize_port_forward_target(&mut pf);
+                        self.port_forward_address = addr;
+                    }
                 }
                 _ => {
                     if !self.check_privacy_mode_on().await {
@@ -3513,6 +3751,31 @@ impl Connection<'_> {
                 .await
                 .ok();
             }
+        } else if let Some(message::Union::WindowDrag(_d)) = msg.union {
+            // SuperRemote: a window dragged out of this desktop session, or dropped back into
+            // it. Only a session that is in and has the keyboard and mouse moves windows.
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if self.authorized
+                && self.is_remote()
+                && self.keyboard
+                && self.peer_keyboard_enabled()
+                && self.window_slot.is_none()
+            {
+                if _d.take {
+                    self.take_dragged_window().await;
+                } else if _d.place && _d.window_id != 0 {
+                    #[allow(unused_mut)]
+                    let (mut x, mut y) = (_d.x, _d.y);
+                    #[cfg(target_os = "macos")]
+                    {
+                        (x, y) = self.retina.to_units(x, y, self.display_idx);
+                    }
+                    let id = _d.window_id;
+                    tokio::task::spawn_blocking(move || window_service::place_at(id, x, y))
+                        .await
+                        .ok();
+                }
+            }
         } else if let Some(message::Union::SwitchSidesResponse(_s)) = msg.union {
             #[cfg(feature = "flutter")]
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -3615,6 +3878,7 @@ impl Connection<'_> {
                         }
                         #[cfg(target_os = "macos")]
                         self.retina.on_mouse_event(&mut me, self.display_idx);
+                        self.note_window_press(&me);
                         self.input_mouse(
                             me,
                             self.inner.id(),
@@ -4586,6 +4850,7 @@ impl Connection<'_> {
                     }
                 }
                 Some(message::Union::PortForwardChannel(ch)) => self.handle_port_forward_channel(ch),
+                Some(message::Union::VirtualNetwork(v)) => self.handle_virtual_network(v),
                 Some(message::Union::TerminalAction(action)) => {
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     allow_err!(self.handle_terminal_action(action).await);
@@ -5939,6 +6204,13 @@ impl Connection<'_> {
         self.port_forward_socket.take();
         if let Some(mut mux) = self.port_forward_mux.take() {
             mux.close_all();
+        }
+        // The device's port is free again as soon as the tunnel is gone.
+        self.port_forward_reverse = None;
+        // And the private network's interface.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            self.vnet = None;
         }
     }
 
@@ -7428,6 +7700,18 @@ impl Retina {
         if s > 1.0 && e.x >= d.x && e.y >= d.y && e.x < d.x + d.width && e.y < d.y + d.height {
             e.x = d.x + ((e.x - d.x) as f64 / s) as i32;
             e.y = d.y + ((e.y - d.y) as f64 / s) as i32;
+        }
+    }
+
+    /// SuperRemote: a position of the session, which may lie outside the display, in the
+    /// units of the desktop.
+    fn to_units(&self, x: i32, y: i32, current: usize) -> (i32, i32) {
+        match self.displays.get(current) {
+            Some(d) if d.scale > 1.0 => (
+                d.x + ((x - d.x) as f64 / d.scale).round() as i32,
+                d.y + ((y - d.y) as f64 / d.scale).round() as i32,
+            ),
+            _ => (x, y),
         }
     }
 

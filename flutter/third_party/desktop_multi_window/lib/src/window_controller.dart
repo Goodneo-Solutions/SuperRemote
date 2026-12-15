@@ -68,7 +68,10 @@ abstract class WindowController {
   Future<void> setFullscreen(bool fullscreen);
 
   /// Set the window frame rect.
-  Future<void> setFrame(Rect frame);
+  ///
+  /// SuperRemote: on macOS the window slides to the frame unless [animate] is false - a
+  /// window that follows the pointer is put there at once.
+  Future<void> setFrame(Rect frame, {bool animate = true});
 
   /// Get the window frame rect.
   Future<Rect> getFrame() async {

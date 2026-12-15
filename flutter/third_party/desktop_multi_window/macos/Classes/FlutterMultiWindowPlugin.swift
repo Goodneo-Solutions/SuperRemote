@@ -68,7 +68,8 @@ public class FlutterMultiWindowPlugin: NSObject, FlutterPlugin {
       // fix: convert from origin coordinate to topLeft one
       rect.topLeft.x = rect.origin.x
       rect.topLeft.y = rect.origin.y
-      MultiWindowManager.shared.setFrame(windowId: windowId, frame: rect)
+      let animate = (arguments["animate"] as? Bool) ?? true
+      MultiWindowManager.shared.setFrame(windowId: windowId, frame: rect, animate: animate)
       result(nil)
     case "getFrame":
       let arguments = call.arguments as! [String: Any?]

@@ -98,6 +98,13 @@ pub fn resize(id: WindowId, width: u32, height: u32) -> io::Result<()> {
     imp::resize(id, width, height)
 }
 
+/// Moves the window so that its top left corner is at `x`, `y` (the units and origin of
+/// `WindowInfo`), its size staying what it is; a maximized window goes back to its normal
+/// state first. The system may keep it elsewhere (under a menu bar, say); `info` tells.
+pub fn move_to(id: WindowId, x: i32, y: i32) -> io::Result<()> {
+    imp::move_to(id, x, y)
+}
+
 /// The picture of one window.
 pub struct Capturer(imp::Capturer);
 

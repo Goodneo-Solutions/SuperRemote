@@ -75,6 +75,7 @@ mod connection;
 pub(crate) mod drive;
 mod login_failure_check;
 pub(crate) mod port_forward_mux;
+pub(crate) mod port_forward_reverse;
 pub mod display_service;
 #[cfg(windows)]
 pub mod portable_service;

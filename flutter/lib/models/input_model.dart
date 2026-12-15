@@ -22,6 +22,7 @@ import '../common/widgets/scroll_touch.dart';
 import 'input_modifier_utils.dart';
 import 'local_flutter_shortcuts.dart';
 import 'relative_mouse_model.dart';
+import 'window_drag_out.dart';
 import '../common.dart';
 import '../consts.dart';
 
@@ -460,6 +461,9 @@ class InputModel {
   // mouse
   final isPhysicalMouse = false.obs;
   int _lastButtons = 0;
+
+  /// SuperRemote: a window dragged out of this desktop session (docs/DESIGN.md 3.6b).
+  late final windowDragOut = WindowDragOut(this);
   int _pressedMouseButtons = 0;
   Offset lastMousePos = Offset.zero;
   int _lastWheelTsUs = 0;
@@ -1886,6 +1890,7 @@ class InputModel {
       }
     }
     if (isPhysicalMouse.value) {
+      if (isDesktop) windowDragOut.onDown(e);
       // In relative mouse mode, send button events without position.
       // Use _relativeMouse.enabled.value consistently with the guard above.
       if (_relativeMouse.enabled.value) {
@@ -1908,6 +1913,12 @@ class InputModel {
     }
 
     if (e.kind != ui.PointerDeviceKind.mouse) return;
+    // SuperRemote: the device let the button go when it gave the dragged window.
+    if (isDesktop && windowDragOut.onUp(e)) {
+      _lastButtons = 0;
+      _pressedMouseButtons = 0;
+      return;
+    }
     if (isPhysicalMouse.value) {
       // In relative mouse mode, send button events without position.
       // Use _relativeMouse.enabled.value consistently with the guard above.
@@ -1929,6 +1940,9 @@ class InputModel {
     if (_relativeMouse.enabled.value) {
       _relativeMouse.updatePointerRegionTopLeftGlobal(e);
     }
+
+    // SuperRemote: a window that was dragged out follows the pointer in a window of its own.
+    if (isDesktop && windowDragOut.onMove(e)) return;
 
     if (_queryOtherWindowCoords) {
       Future.delayed(Duration.zero, () async {
@@ -2322,6 +2336,34 @@ class InputModel {
       onExit: onExit,
       buttons: buttons,
     );
+  }
+
+  /// SuperRemote: a position of this window's view as a position of the session - also one
+  /// that lies outside the picture, which the pointer's own way to the device refuses.
+  Offset? remotePositionOf(Offset position) {
+    final ffi = parent.target;
+    final rect = ffi?.ffiModel.rect;
+    if (ffi == null || rect == null) return null;
+    final canvas = CanvasCoords.fromCanvasModel(ffi.canvasModel);
+    if (canvas.scale <= 0) return null;
+    var x = position.dx - CanvasModel.leftToEdge;
+    var y = position.dy - CanvasModel.topToEdge;
+    if (canvas.scrollStyle != ScrollStyle.scrollauto) {
+      final imageWidth = rect.width * canvas.scale;
+      final imageHeight = rect.height * canvas.scale;
+      x += imageWidth * canvas.scrollX;
+      y += imageHeight * canvas.scrollY;
+      if (canvas.size.width > imageWidth) {
+        x -= (canvas.size.width - imageWidth) / 2;
+      }
+      if (canvas.size.height > imageHeight) {
+        y -= (canvas.size.height - imageHeight) / 2;
+      }
+    } else {
+      x -= canvas.x;
+      y -= canvas.y;
+    }
+    return Offset(x / canvas.scale + rect.left, y / canvas.scale + rect.top);
   }
 
   bool _isInCurrentWindow(double x, double y) {

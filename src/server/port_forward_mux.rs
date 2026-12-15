@@ -35,6 +35,10 @@ pub struct PortForwardMux {
     channels: HashMap<i32, Entry>,
     tx: Sender,
     login_target: String,
+    /// SuperRemote (docs/DESIGN.md 3.10): every channel goes to `login_target`, whatever its
+    /// `open` names. The controller of a mapping that runs the other way: where the device's
+    /// connections end is the rule its own person made.
+    fixed_target: bool,
     /// Raised once, by `close_all`, for the channels its `clear` cannot reach:
     /// one parked on its target socket is not on the inbound queue.
     teardown: watch::Sender<bool>,
@@ -46,7 +50,16 @@ impl PortForwardMux {
             channels: HashMap::new(),
             tx,
             login_target,
+            fixed_target: false,
             teardown: watch::channel(false).0,
+        }
+    }
+
+    /// The controller's end of a mapping that runs the other way: `target` alone is reached.
+    pub fn to_fixed_target(tx: Sender, target: String) -> Self {
+        Self {
+            fixed_target: true,
+            ..Self::new(tx, target)
         }
     }
 
@@ -122,7 +135,11 @@ impl PortForwardMux {
             port: open.port,
             ..Default::default()
         };
-        let (addr, is_rdp) = Connection::normalize_port_forward_target(&mut pf);
+        let (addr, is_rdp) = if self.fixed_target {
+            (self.login_target.clone(), false)
+        } else {
+            Connection::normalize_port_forward_target(&mut pf)
+        };
         // Approval and permission checks saw the login's target; a tunnel
         // serves that one target and nothing else.
         if addr != self.login_target {

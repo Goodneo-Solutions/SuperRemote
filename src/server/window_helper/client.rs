@@ -486,6 +486,10 @@ pub fn resize(id: WindowId, width: u32, height: u32) -> io::Result<()> {
     ))
 }
 
+pub fn move_to(id: WindowId, x: i32, y: i32) -> io::Result<()> {
+    done(call(Request::Move { window: id, x, y }, CALL_TIMEOUT))
+}
+
 /// One window's picture, read from the region its capture in the helper writes.
 pub struct Capturer {
     helper: Arc<Helper>,

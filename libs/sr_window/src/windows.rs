@@ -80,7 +80,7 @@ use windows::{
                 GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowPlacement, GetWindowRect,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
                 IsWindowVisible, IsZoomed, SetForegroundWindow, SetWindowPlacement, SetWindowPos,
-                ShowWindow, GA_ROOTOWNER, GWL_EXSTYLE, GW_OWNER, SWP_NOACTIVATE, SWP_NOMOVE,
+                ShowWindow, GA_ROOTOWNER, GWL_EXSTYLE, GW_OWNER, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                 SWP_NOZORDER, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WINDOWPLACEMENT,
                 WS_EX_TOOLWINDOW,
             },
@@ -615,6 +615,52 @@ pub fn focus(id: WindowId) -> io::Result<()> {
             ));
         }
         thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub fn move_to(id: WindowId, x: i32, y: i32) -> io::Result<()> {
+    let hwnd = hwnd_of(id);
+    if !is_window(hwnd) {
+        return Err(gone());
+    }
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            // A minimized window stays minimized: the place it comes back to is changed.
+            let mut placement = WINDOWPLACEMENT {
+                length: mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            GetWindowPlacement(hwnd, &mut placement).map_err(to_io)?;
+            let normal = rect_of(placement.rcNormalPosition);
+            placement.rcNormalPosition.left = x;
+            placement.rcNormalPosition.top = y;
+            placement.rcNormalPosition.right = x.saturating_add(normal.width());
+            placement.rcNormalPosition.bottom = y.saturating_add(normal.height());
+            placement.showCmd = SW_SHOWMINNOACTIVE.0 as u32;
+            return SetWindowPlacement(hwnd, &placement).map_err(to_io);
+        }
+        if IsZoomed(hwnd).as_bool() {
+            // A maximized window has no place of its own; back to its normal state, without
+            // taking the keyboard.
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        let window = window_rect(hwnd).ok_or_else(gone)?;
+        // `x`, `y` name the visible frame's corner; the window's own rectangle begins before
+        // it by the invisible resize border.
+        let (dx, dy) = match frame_rect(hwnd) {
+            Some(frame) => (frame.left - window.left, frame.top - window.top),
+            None => (0, 0),
+        };
+        SetWindowPos(
+            hwnd,
+            None,
+            x.saturating_sub(dx),
+            y.saturating_sub(dy),
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .map_err(to_io)
     }
 }
 

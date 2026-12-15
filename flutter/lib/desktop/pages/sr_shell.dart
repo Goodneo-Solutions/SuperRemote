@@ -13,8 +13,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/superroute.dart';
+import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/common/superremote_help.dart';
 import 'package:flutter_hbb/common/sr_style.dart';
+import 'package:flutter_hbb/common/widgets/lan_machines_strip.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:get/get.dart';
@@ -415,6 +417,8 @@ class _MachinesPageState extends State<_MachinesPage> {
               child: Text(_message,
                   style: const TextStyle(color: SrColors.orange)),
             ),
+          // The machines on this network, signed in or not (docs/DESIGN.md 3.9).
+          const LanMachinesStrip(),
           Expanded(child: signedIn ? _machines(context) : _signInCard(context)),
           if (signedIn) _accountBar(context),
         ],
@@ -1075,6 +1079,41 @@ class _DevicePageState extends State<_DevicePage> {
     );
   }
 
+  /// Whether machines on this network find this one (docs/DESIGN.md 3.9). The same option
+  /// as in the settings' Security card, behind the same check there: on an installed
+  /// machine a change asks for the administrator's permission.
+  Widget _discoverable(BuildContext context) {
+    final on = option2bool(kOptionEnableLanDiscovery,
+        bind.mainGetOptionSync(key: kOptionEnableLanDiscovery));
+    final fixed = isOptionFixed(kOptionEnableLanDiscovery);
+    Future<void> set(bool v) async {
+      if (bind.mainIsInstalled() &&
+          !await callMainCheckSuperUserPermission()) {
+        return;
+      }
+      await bind.mainSetOption(
+          key: kOptionEnableLanDiscovery,
+          value: bool2option(kOptionEnableLanDiscovery, v));
+      if (mounted) setState(() {});
+    }
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+      decoration: _cardDecoration(context),
+      child: Row(
+        children: [
+          Icon(Icons.wifi_tethering_rounded, size: 18, color: _muted(context)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(translate('lan-discoverable-option'),
+                style: const TextStyle(fontSize: 13)),
+          ),
+          Switch(value: on, onChanged: fixed ? null : set),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider.value(
@@ -1121,6 +1160,8 @@ class _DevicePageState extends State<_DevicePage> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             _registration(context, pairing),
+                            const SizedBox(height: 10),
+                            _discoverable(context),
                             widget.notices,
                           ],
                         ),

@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
+import 'package:flutter_hbb/common/window_session.dart';
+import 'package:flutter_hbb/common/window_drag.dart';
 import 'dart:ui' as ui;
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
@@ -144,9 +146,89 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
     rustDeskWinManager.setMethodHandler(_remoteMethodHandler);
   }
 
+  /// SuperRemote: the tab of a window session of that device's window, in this window.
+  String? _windowSessionTabKey(String? id, String? remoteWindowId) {
+    if (id == null || remoteWindowId == null || remoteWindowId.isEmpty) {
+      return null;
+    }
+    for (final tab in tabController.state.value.tabs) {
+      final page = tab.page;
+      if (page is RemotePage &&
+          page.id == id &&
+          page.windowId == remoteWindowId) {
+        return tab.key;
+      }
+    }
+    return null;
+  }
+
+  Timer? _windowSessionDropTimer;
+
+  /// SuperRemote: this window, which shows one window of a device, was moved. Once it rests,
+  /// the desktop sessions of that device are asked whether it lies on their picture; the one
+  /// that takes it puts the remote window there, and this session is closed (3.6b).
+  void _onWindowSessionWindowMoved() {
+    _windowSessionDropTimer?.cancel();
+    _windowSessionDropTimer = Timer(kWindowSessionDropRest, () async {
+      if (!mounted) return;
+      final followed = windowSessionFollowedAt;
+      if (followed != null &&
+          DateTime.now().difference(followed) < kWindowSessionFollowQuiet) {
+        return;
+      }
+      if (tabController.state.value.tabs.isEmpty) return;
+      final page = tabController.state.value.selectedTabInfo.page;
+      if (page is! RemotePage || page.windowId == null) return;
+      final rect = page.ffi.ffiModel.rect;
+      if (rect == null) return;
+      Rect frame;
+      try {
+        frame = await WindowController.fromWindowId(windowId()).getFrame();
+      } catch (_) {
+        return;
+      }
+      final frameScale =
+          isWindows ? page.ffi.canvasModel.devicePixelRatio : 1.0;
+      final bar = kDesktopRemoteTabBarHeight * frameScale;
+      try {
+        final res = await rustDeskWinManager
+            .call(WindowType.Main, kWindowSessionDropped, {
+          'id': page.id,
+          'window_id': page.windowId,
+          // Where the person holds it: the middle of its bar.
+          'x': frame.center.dx,
+          'y': frame.top + bar / 2,
+          // Its picture's corner.
+          'left': frame.left,
+          'top': frame.top + bar,
+          'width': rect.width,
+          'height': rect.height,
+        });
+        if (res.result == true && mounted) {
+          final key = _windowSessionTabKey(page.id, page.windowId);
+          if (key != null) tabController.closeBy(key);
+        }
+      } catch (e) {
+        debugPrint('Failed to tell that the window was dropped: $e');
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _windowSessionDropTimer?.cancel();
+    if (onWindowSessionWindowMoved == _onWindowSessionWindowMoved) {
+      onWindowSessionWindowMoved = null;
+    }
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    if (isWindowSessionWindow) {
+      onWindowSessionWindowMoved = _onWindowSessionWindowMoved;
+    }
 
     if (!_isScreenRectSet) {
       Future.delayed(Duration.zero, () {
@@ -480,8 +562,11 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
       RemoteCountState.find().value = tabController.length;
 
   Future<dynamic> _remoteMethodHandler(call, fromWindowId) async {
-    debugPrint(
-        "[Remote Page] call ${call.method} with args ${call.arguments} from window $fromWindowId");
+    // A window that follows the pointer is moved many times a second.
+    if (call.method != kWindowEventWindowSessionMoveTo) {
+      debugPrint(
+          "[Remote Page] call ${call.method} with args ${call.arguments} from window $fromWindowId");
+    }
 
     dynamic returnValue;
     // for simplify, just replace connectionId
@@ -557,6 +642,38 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
         }
       }
       return false;
+    } else if (call.method == kWindowEventWindowSessionMoveTo) {
+      // SuperRemote: this window shows a window that is being dragged out of its desktop;
+      // the session it comes from keeps it under the pointer (docs/DESIGN.md 3.6b).
+      final args = jsonDecode(call.arguments);
+      final left = (args['left'] as num?)?.toDouble();
+      final top = (args['top'] as num?)?.toDouble();
+      if (left != null && top != null) {
+        windowSessionFollowedAt = DateTime.now();
+        final wc = WindowController.fromWindowId(windowId());
+        try {
+          final frame = await wc.getFrame();
+          await wc.setFrame(Offset(left, top) & frame.size, animate: false);
+        } catch (e) {
+          debugPrint('Failed to move window ${windowId()}: $e');
+        }
+        windowSessionFollowedAt = DateTime.now();
+      }
+    } else if (call.method == kWindowEventCloseWindowSession) {
+      // SuperRemote: the window this window shows was dropped back into its desktop.
+      final args = jsonDecode(call.arguments);
+      final key = _windowSessionTabKey(
+          args['id']?.toString(), args['window_id']?.toString());
+      if (key != null) tabController.closeBy(key);
+      return key != null;
+    } else if (call.method == kWindowEventWindowSessionDropped) {
+      // SuperRemote: a window session's window was dropped; taken when it lies on the
+      // picture of this window's desktop session of the same device.
+      if (tabController.state.value.tabs.isEmpty) return false;
+      final page = tabController.state.value.selectedTabInfo.page;
+      if (page is! RemotePage || page.windowId != null) return false;
+      return await page.ffi.inputModel.windowDragOut
+          .takeDropped(jsonDecode(call.arguments) as Map);
     } else if (call.method == kWindowDisableGrabKeyboard) {
       // ???
     } else if (call.method == "onDestroy") {

@@ -4,7 +4,7 @@ use hbb_common::{
     allow_err,
     anyhow::bail,
     config::Config,
-    config::{self, RENDEZVOUS_PORT},
+    config::{self},
     log,
     protobuf::Message as _,
     rendezvous_proto::*,
@@ -104,9 +104,15 @@ pub fn send_wol(id: String) {
     }
 }
 
+/// SuperRemote: the UDP port machines on one network find each other on (docs/DESIGN.md 3.9).
+/// Its own, not RustDesk's (21119): the two apps on one machine each have their listener, and
+/// a search finds SuperRemote machines only. SuperRemote before 0.2.15 listens on RustDesk's
+/// port and is found again once it is updated.
+pub const DISCOVERY_PORT: u16 = 21129;
+
 #[inline]
 fn get_broadcast_port() -> u16 {
-    (RENDEZVOUS_PORT + 3) as _
+    DISCOVERY_PORT
 }
 
 fn get_mac(_ip: &IpAddr) -> String {

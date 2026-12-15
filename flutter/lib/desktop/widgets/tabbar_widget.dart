@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter_hbb/common/window_session.dart';
 import 'dart:math';
 import 'dart:ui' as ui;
 
@@ -431,7 +432,16 @@ class _DesktopTabState extends State<DesktopTab>
   @override
   void onWindowMoved() {
     _saveFrame();
+    // SuperRemote: a window session's window may have been dropped on its desktop (3.6b).
+    onWindowSessionWindowMoved?.call();
     super.onWindowMoved();
+  }
+
+  // Linux tells only that a window is moving, never that it was moved.
+  @override
+  void onWindowMove() {
+    if (isLinux) onWindowSessionWindowMoved?.call();
+    super.onWindowMove();
   }
 
   @override

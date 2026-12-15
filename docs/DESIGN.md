@@ -103,6 +103,27 @@ permissions from Superroute, audit, post-quantum security, device operations and
   operate. With full control, the regular SuperRemote app joins the same session ("访客直接下载 SuperRemote 如果选
   完全控制"), with no quick-support program. Everything goes over SuperRemote's post-quantum channel, never WebRTC
   media (§3.8).
+- **SRM36 — A window dragged out of the desktop, and dropped back (product owner 2026-12-15: "如果拖住某个应用
+  往桌面外面拖，能拖出来一个独立应用的远程窗口，如果拖进去，则窗口合并").** In a desktop session of the desktop app a window
+  dragged past the edge of the picture opens as a window session of its own (§3.6) under the pointer, and a
+  window session dropped on its device's desktop picture is closed, the remote window put where it was
+  dropped. The device decides which window the pointer holds. macOS and Windows devices; see §3.6b.
+- **SRM37 — Machines on the same network (product owner 2026-12-15: "同局域网发现功能，当然每台机器可以单独关闭这个功能",
+  "按你的建议").** RustDesk's search of the local network is kept and made SuperRemote's own: a port of its own,
+  the machines that answer shown on the machines page and searched for by themselves, and each machine's
+  switch said the positive way and also on "This machine" (§3.9).
+- **SRM38 — Remote debugging over the tunnel (product owner 2026-12-15: "远控机和被控机互相ssh访问或者组成局域网，
+  这样可以远程调试", "1和2肯定做，3的话只做MAC,LINUX和windows，不做手机端", "双向ssh可以单独使用，不需要打开远程桌面").**
+  The tunnel window, which needs no desktop session, gets SSH into the device in one step and the ports
+  debuggers use (§3.10), and mappings that run the other way - a port of the device reaching a service of
+  the controlling machine, which only the controller's own person can set. A private network between the
+  two machines is SRM39, on macOS, Linux and Windows only.
+- **SRM39 — A private network between the two machines (product owner 2026-12-15: "3的话只做MAC,LINUX和windows，
+  不做手机端").** A tunnel window can give the two machines one IPv4 address each on a private point-to-point
+  link; programs of either machine reach the other at its address, on any port and in either direction, while
+  the window stays open. Computers only (macOS, Linux, Windows) — a phone neither offers nor asks for it. Each
+  machine's interface is owned by a privileged helper of the same program; the controller's administrator is
+  asked each time, the device must be installed. Design and build: 3.11.
 
 ## 2. What RustDesk gives us (the base)
 
@@ -597,6 +618,47 @@ window sessions are refused by the same devices.
   works for it as for a display. Not in this round: Open all in the browser, fitting a window to a browser
   window, and starting an application that is not running.
 
+### 3.6b A window dragged out of the desktop, and dropped back (SRM36, built 2026-12-15 on branch `window-drag`)
+
+Product owner, 2026-12-15: "如果拖住某个应用往桌面外面拖，能拖出来一个独立应用的远程窗口，如果拖进去，则窗口合并".
+A second way into the window sessions of §3.6, beside the list: the pointer. Nothing of a window session
+changes; a device says it can do this in `PeerInfo.platform_additions` (`sr_window_drag`), and a device
+that does not is never asked.
+
+- **Out.** In a desktop session of the desktop app, a window dragged by its title bar past the edge of the
+  picture - the pointer 48 logical pixels outside it, the left button held - becomes a session of its own:
+  the app's new window appears under the pointer, held where the remote window was held, and follows the
+  pointer until the button is let go. On the device the window goes back to where it was pressed. It stays
+  on the device's desktop: a window session shows a window, it does not take it off the screen.
+- **Which window.** The device knows, the controller does not. A press of the left button in a desktop
+  session is looked at beside the input, never before it: the window in front under the pointer and its
+  place (`window_service::press_at`). When the controller says the pointer left the picture
+  (`WindowDrag.take`, once for a press), the pressed window has been following the pointer if it is
+  somewhere else at the size it had - a window resized by its edge changes its size, and a selection or a
+  file that is dragged leaves its window where it is. Then the device moves the pointer back to where it
+  was pressed (the window comes with it, so no edge of the screen snaps or tiles it), lets the button go,
+  puts the window there if the pointer did not bring it all the way, and answers with the window, its
+  scale and where the pointer held it (`WindowDrag.taken`). Otherwise it answers with no window and nothing
+  happens. Only a session that is in and has the keyboard and mouse is answered.
+- **The new session** gets in as one opened from the list does (§3.6). The session it came from keeps its
+  window under the pointer (`window_session_move_to`, one move on its way at a time); the moves and the
+  letting go of that drag are not sent to the device, which let the button go itself.
+- **Back.** Two ways, one rule - the window is dropped on the picture of a desktop session of its device:
+  the button of the drag that took it out is let go with the pointer inside the picture again; or the
+  app's window of the window session is moved by its bar and rests (350 ms) with the middle of its bar on
+  that picture. The desktop session then asks the device to put the remote window where it was dropped and
+  bring it to the front (`WindowDrag.place`: its top left corner as a position of the session; its top
+  edge and 120 pixels of its width are kept on the display), and the window session is closed.
+  `sr_window::move_to` moves a window (Accessibility on macOS, `SetWindowPos` on Windows; through the
+  helper where the device runs as SYSTEM).
+- **Choice.** On by default; the list of windows has the switch (local option `window-drag-out`, `N` =
+  off), kept on the controller for every device.
+- **Not in this round.** Phones and the browser (the list stays their way in); a device on Linux; taking
+  the window off the device's screen while it is shown on its own; a drag that started in one window of
+  the app and ends on another display's window.
+- **Not run between two machines yet**: the device's part, the controller's rules and the messages are
+  covered by unit tests; the gesture itself needs a run on macOS and on Windows.
+
 ### 3.7 Voice in a session (SRM34, settled 2026-12-09; the browser's side built 2026-12-10 on branch `help-voice-design`, the app's on branch `help-app`)
 
 Product owner, 2026-12-09: "使用 SuperRemote 远程操作时，也可以支持语音对话（默认不打开，打开需要对方手工同意）".
@@ -669,6 +731,146 @@ Product owner, 2026-12-09: "使用 SuperRemote 远程操作时，也可以支持
     connection window should say so; (4) the device plays the browser's `AudioFormat{48000, 1}` + Opus packets
     as any controller's (checked against `client.rs` `handle_format` / `handle_frame`, no change needed).
     Items (2) and (3) are built on branch `help-app` (above).
+
+### 3.9 Machines on the same network (SRM37, built 2026-12-15 on branch `window-drag`)
+
+RustDesk has this already: a UDP broadcast asks, installed machines answer with their ID, name, user and
+platform, and the answers are the "Discovered" list under connecting by ID; a machine's setting refuses to
+answer. Three things are changed.
+
+- **A port of its own**: UDP 21129 (`lan::DISCOVERY_PORT`), not RustDesk's 21119. With both apps on one
+  machine each has its listener - on RustDesk's port only the first to start could be found - and a search
+  finds SuperRemote machines only, not RustDesk devices that this network's server cannot reach. The message
+  is RustDesk's, unchanged. SuperRemote before 0.5.0 listens on the old port: it is found again once it is
+  updated, and it does not find updated machines.
+- **On the machines page.** "On this network" above the account's machines, signed in or not, on the desktop
+  and on phones: the machines that answered the last search (`lan_online` in the list the interface reads),
+  searched for when the page opens and every 30 seconds while it is shown, with a refresh button; nothing is
+  shown while none answers. A machine is opened as connecting by its ID does - with its password, or accepted
+  at the machine. The "Discovered" list stays as it is, with the machines that did not answer this time.
+- **Each machine's switch**, the option it always was (`enable-lan-discovery`, on unless turned off), said
+  the positive way - "Let machines on this network find this machine" - in the settings' Security card, in
+  a phone's settings, and on "This machine". On an installed machine a change on "This machine" asks for the
+  administrator's permission, as unlocking the Security card does. A machine that is turned off still
+  searches and finds others.
+- **As before**: only an installed machine (and an Android device) answers; a machine run without installing
+  is not found.
+- **Not run between two machines yet.**
+
+### 3.10 Remote debugging over the tunnel (SRM38, built 2026-12-15 on branch `window-drag`)
+
+The tunnel is RustDesk's TCP tunnelling: a connection of its own kind with a window of its own, opened from
+a machine's menu, with no desktop session. Each mapping listens on a local port of the controlling machine
+and reaches a host and port from the device. Three things are added to its window.
+
+- **SSH in one step.** A user name and *Open SSH*: the device's port 22 is mapped to a free local port
+  (the mapping there already is, if any), and the system's terminal opens with
+  `ssh -p <port> -o HostKeyAlias=superremote-<id> -o CheckHostIP=no <user>@127.0.0.1` - Terminal on macOS,
+  a `cmd` window on Windows, the first terminal found on Linux. The host key is kept under the device's ID,
+  not under `127.0.0.1` and a port another device may be mapped to later. The user name is remembered per
+  device (peer option `ssh-user`), first offered as the one the device reported; only letters, digits and
+  `. _ - @` go into the command (`isSshUser`). The copy button gives the same command when no terminal can
+  be started. SuperRemote carries the connection only: the device needs its own SSH server, and the login is
+  SSH's.
+- **Ports debuggers use.** Chips for SSH, RDP, VNC, HTTP, Chrome DevTools, Node.js, debugpy, JDWP, Delve,
+  gdbserver, PostgreSQL, MySQL and Redis map that port of the device to a free local port
+  (`kDebugPortPresets`); the table shows which.
+- **Mappings that run the other way** ("Device port to this machine"). The device listens on its own
+  `127.0.0.1:<device port>`; every connection made there by a program on the device is connected, on the
+  controlling machine, to the host and port of the rule - `ssh -R`, so the device reaches the controller's
+  SSH server, a build server or a debugger that listens there.
+  - *Who decides.* The rule is made by the person at the controlling machine, in the tunnel window. The
+    login names the device's port only (`PortForward.reverse`, with `host` empty); where a channel ends is
+    never on the wire, and whatever the device writes into a channel's `open` is ignored
+    (`PortForwardMux::to_fixed_target`). A device cannot open a way into the controller that its person did
+    not make, and cannot change where one leads.
+  - *On the device.* Loopback only, ports 1024-65535 (`port_forward_reverse::valid_port`), under the same
+    permission and approval as any tunnel; the connection manager shows `listen 127.0.0.1:<port>`. The port
+    is taken when the login is accepted - one in use is the login's error - and is free again when the
+    tunnel ends. Desktop devices only; a phone answers that it cannot.
+  - *How.* The multiplexed tunnel with its ends swapped: the device opens the channels
+    (`TunnelHandle::over`, its frames on the connection's own queue) and the controller connects them
+    (`port_forward::serve_reverse`). Flow control, the frame cap and the channel limit are the tunnel's,
+    unchanged. The tunnel is made when the rule is added or the window opens, not on the first connection,
+    and made again after 3 seconds when it had held for 10 or more and was lost.
+  - *Kept* with the device's settings on the controller (peer option `reverse-port-forwards`, a JSON list
+    of `[device port, local host, local port]`), and started with the window like the other mappings.
+  - *Older devices.* A device without it answers as an ordinary tunnel (`Features.port_forward_reverse`
+    false): the rule reports that the device's SuperRemote does not support it, and nothing listens.
+- **Not run between two machines yet**: the channel layer and the login are tested in the crate
+  (`port_forward_reverse`, `port_forward::login_tests`), the rules of the interface in
+  `flutter/test/remote_debug_test.dart`.
+
+### 3.11 A private network between the two machines (SRM39, built 2026-12-15 on branch `upstream-1.5.5`)
+
+SRM38 moves one port at a time. SRM39 gives the two machines a link: an address each, and every port of the
+other machine behind it - SSH either way, a debugger attaching to a process, a database, a development server,
+without a rule per port. It is a tunnel-type connection of its own, opened from the tunnel window; no remote
+desktop is needed.
+
+- **The link.** Each machine gets a virtual point-to-point interface (utun on macOS, a TUN device on Linux,
+  Wintun on Windows; crate `tun-rs`) with one address of a /30 of `10.213.0.0/16`: the controller the first
+  host, the device the second, MTU 1280. Only the /30 is routed to the interface - a machine's other traffic,
+  its default route and its name resolution are untouched, and neither machine becomes a gateway to the other's
+  networks.
+- **Which /30.** `sr_vnet::choices(device ID)`: eight ranges derived from the device's ID (FNV-1a), so the same
+  pair gets the same addresses every time. The controller names the IPv4 networks it is on (`hello`), the
+  device takes the first choice that neither machine's networks cover (`sr_vnet::first_free`), and the
+  controller checks the answer against its own networks again (`vnet::link_of`). No free choice: no link
+  (`private-network-no-range-tip`).
+- **Wire** (`message.proto`): login `PortForward.network = 5` (no host, no port, not with `reverse`);
+  `Features.private_network = 5` in the device's answer; message `VirtualNetwork` (union 104) with `hello`
+  (controller → device: its networks), `ready` (device → controller: the two addresses, once the device's
+  interface is up; controller → device once its own is), `error` (why there is no link) and `packet` (one IP
+  packet as the interface gave it, at most 2048 bytes). The connection is the tunnel's: same permission
+  (`enable-tunnel`), same access checks, same encryption, relay or direct as any other.
+- **The privileged helper** (`libs/sr_vnet`, `src/vnet.rs`). Making an interface needs root or an
+  administrator; the process that carries the session has neither. The interface therefore belongs to a helper
+  - the same program started with `--vnet-helper <file | ->` - that connects to a loopback port the session's
+  process listens on, sends the 32-byte token of its configuration first, makes the interface and then only
+  moves packets (a two-byte length, then the packet). It ends, and the interface with it, when that connection
+  does. The helper is asked by a process with fewer rights than it has, so:
+  - it makes nothing but a link of the fixed range (`Link::from_addresses`: first and second host of a /30 of
+    `10.213.0.0/16`) - never an address of a machine's real networks, never a route beyond the /30;
+  - it only reads its configuration (at most 4096 bytes, an error that says nothing of what was read) and never
+    removes or changes the file it is pointed at;
+  - the loopback port takes the one connection that sends the token (compared whole); any other program of the
+    machine is turned away and the wait goes on;
+  - on Windows `wintun.dll` is loaded only from the program's own folder.
+- **Who starts the helper.**
+  - *Controller*: the system's own question for an administrator - `platform::elevate` (macOS authorization
+    dialog, polkit on Linux, UAC on Windows) - each time a link is made, at most 120 s to answer. A lost link
+    is not made again by itself: the question is only ever the answer to a person's own action.
+  - *Device*: nobody is there to answer, so the device must be installed. On Windows the server process is
+    SYSTEM and starts the helper as its child. On macOS and Linux the user's server process asks the installed
+    root service over the protected `_service` channel (`ipc::Data::VnetHelper`, the configuration as text):
+    the service takes it only from the process the configuration sync is taken from
+    (`unix_credentials::verify_sync_client`: root, or the user's main server), checks that it is a link of the
+    range and starts the helper with the configuration on its standard input. A device that is not installed
+    answers `private-network-install-tip`.
+- **Packets.** Interface → helper → session → `VirtualNetwork.packet` → the other session → helper →
+  interface. Nothing is read from a packet but its length. Both queues towards an interface and from the
+  controller's interface hold 512 packets and drop when full, as a network does.
+- **Interface** (`port_forward_page.dart`, card *Private network*, not on the web): Connect / Disconnect, the
+  state while the link is made (connecting, waiting for the remote machine, waiting for the administrator),
+  then this machine's address, the remote machine's and - with the SSH card's user name - `ssh user@address`,
+  each with a copy button; an error in the person's language. The state arrives as `private_network` events
+  (`PrivateNetworkState.parse`); FFI `session_set_private_network`.
+- **Limits, stated.**
+  - Phones: not offered, not asked for (the module is not compiled for Android and iOS; a login with `network`
+    is refused there).
+  - IPv4 only; one link per tunnel window; the link ends with the window.
+  - The firewall of each machine still decides what the other may reach: Windows treats a new interface as a
+    public network, so a service that listens only for private networks must be allowed there by its
+    administrator.
+  - The device's queue towards the connection is the connection's own and has no bound of its own.
+  - Windows needs `wintun.dll` beside the program; the installers do not carry it yet.
+- **Tested**: addresses, range check, token, framing, the helper's refusals (`cargo test -p sr_vnet`, 13
+  tests); the messages and the choice of the link (`vnet::tests`); a real interface on Linux in a container
+  with `NET_ADMIN` (`libs/sr_vnet/tests/linux_link.rs`: address and MTU as the system shows them, a datagram
+  out through the helper, a packet in to a socket, the interface gone with the connection, a link outside the
+  range never made); the state parsing of the interface (`flutter/test/remote_debug_test.dart`).
+  **Not run between two machines yet**, and not on a real macOS or Windows interface.
 
 ### 3.8 Help sessions (SRM35, settled 2026-12-09; the help channel built 2026-12-09, its screen, voice and pointing 2026-12-10, on branch `help-voice-design`)
 

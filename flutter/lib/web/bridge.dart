@@ -911,6 +911,12 @@ class RustdeskImpl {
     return Future(() => '');
   }
 
+  // SuperRemote: the browser library does not say which RustDesk release it is built on; the
+  // About page leaves the line out when this is empty.
+  String mainGetRustdeskVersion({dynamic hint}) {
+    return '';
+  }
+
   Future<String> mainGetVersion({dynamic hint}) {
     return Future(() => js.context.callMethod('getByName', ['version']));
   }
@@ -1231,6 +1237,45 @@ class RustdeskImpl {
 
   Future<void> sessionNewRdp({required UuidValue sessionId, dynamic hint}) {
     throw UnimplementedError("sessionNewRdp");
+  }
+
+  // SuperRemote: none of these has a browser side (docs/DESIGN.md 3.6b, 3.10).
+  Future<void> sessionWindowDragTake(
+      {required UuidValue sessionId, dynamic hint}) {
+    throw UnimplementedError("sessionWindowDragTake");
+  }
+
+  Future<void> sessionWindowDragPlace(
+      {required UuidValue sessionId,
+      required String windowId,
+      required int x,
+      required int y,
+      dynamic hint}) {
+    throw UnimplementedError("sessionWindowDragPlace");
+  }
+
+  Future<void> sessionAddReverseForward(
+      {required UuidValue sessionId,
+      required int devicePort,
+      required String localHost,
+      required int localPort,
+      dynamic hint}) {
+    throw UnimplementedError("sessionAddReverseForward");
+  }
+
+  Future<void> sessionRemoveReverseForward(
+      {required UuidValue sessionId, required int devicePort, dynamic hint}) {
+    throw UnimplementedError("sessionRemoveReverseForward");
+  }
+
+  Future<void> sessionSetPrivateNetwork(
+      {required UuidValue sessionId, required bool on, dynamic hint}) {
+    throw UnimplementedError("sessionSetPrivateNetwork");
+  }
+
+  String sessionGetReverseForwards(
+      {required UuidValue sessionId, dynamic hint}) {
+    return '[]';
   }
 
   Future<void> sessionRequestVoiceCall(

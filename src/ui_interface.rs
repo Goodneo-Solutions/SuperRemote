@@ -874,6 +874,8 @@ pub fn get_lan_peers() -> Vec<HashMap<&'static str, String>> {
                 ("username", peer.username.clone()),
                 ("hostname", peer.hostname.clone()),
                 ("platform", peer.platform.clone()),
+                // SuperRemote: whether it answered the last search of this network.
+                ("lan_online", peer.online.to_string()),
             ])
         })
         .collect()

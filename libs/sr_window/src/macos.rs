@@ -513,6 +513,18 @@ pub fn resize(id: WindowId, width: u32, height: u32) -> io::Result<()> {
     ax::set_size(&window, width as f64, height as f64)
 }
 
+pub fn move_to(id: WindowId, x: i32, y: i32) -> io::Result<()> {
+    let id = u32::try_from(id).map_err(|_| gone())?;
+    let w = raw_one(id).ok_or_else(gone)?;
+    if !ax::trusted() {
+        return Err(no_accessibility());
+    }
+    let window = ax::window(w.pid, &w).ok_or_else(|| {
+        io::Error::other("the application does not give the window to the Accessibility API")
+    })?;
+    ax::set_position(&window, x as f64, y as f64)
+}
+
 // ---------------------------------------------------------------------------------------
 // The Accessibility API (ApplicationServices), declared here: a handful of C functions.
 // ---------------------------------------------------------------------------------------
@@ -629,6 +641,16 @@ mod ax {
         match unsafe { AXUIElementSetAttributeValue(window, ns_string!("AXSize"), &*value) } {
             SUCCESS => Ok(()),
             e => Err(error("AXSize", e)),
+        }
+    }
+
+    pub fn set_position(window: &AnyObject, x: f64, y: f64) -> io::Result<()> {
+        let point = CGPoint { x, y };
+        let value = owned(unsafe { AXValueCreate(VALUE_CGPOINT, &point as *const _ as *const _) })
+            .ok_or_else(|| io::Error::other("AXValueCreate failed"))?;
+        match unsafe { AXUIElementSetAttributeValue(window, ns_string!("AXPosition"), &*value) } {
+            SUCCESS => Ok(()),
+            e => Err(error("AXPosition", e)),
         }
     }
 

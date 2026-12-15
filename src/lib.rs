@@ -61,6 +61,9 @@ mod lang;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod port_forward;
 mod port_forward_mux;
+// SuperRemote (docs/DESIGN.md 3.11): a private network between two computers; never a phone.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod vnet;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod tray;

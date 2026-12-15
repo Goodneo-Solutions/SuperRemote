@@ -84,6 +84,14 @@ mod backend {
         sr_window::resize(id, width, height)
     }
 
+    pub fn move_to(id: WindowId, x: i32, y: i32) -> io::Result<()> {
+        #[cfg(windows)]
+        if helper::wanted() {
+            return helper::move_to(id, x, y);
+        }
+        sr_window::move_to(id, x, y)
+    }
+
     pub enum Capturer {
         Here(sr_window::Capturer),
         #[cfg(windows)]
@@ -251,6 +259,104 @@ pub fn resize_picture(slot: usize, width: u32, height: u32) -> io::Result<()> {
     r
 }
 
+// ---------------------------------------------------------------------------------------
+// A window dragged out of a desktop session (docs/DESIGN.md 3.6b).
+// ---------------------------------------------------------------------------------------
+
+/// A press of the left button in a desktop session: the window that was in front under the
+/// pointer, as it was then, and where the pointer was (desktop positions).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Press {
+    pub window: WindowInfo,
+    pub x: i32,
+    pub y: i32,
+}
+
+fn contains(w: &WindowInfo, x: i32, y: i32) -> bool {
+    x >= w.x
+        && y >= w.y
+        && (x as i64) < w.x as i64 + w.width as i64
+        && (y as i64) < w.y as i64 + w.height as i64
+}
+
+/// The window in front at a desktop position; `windows` is front to back.
+fn front_at(windows: &[WindowInfo], x: i32, y: i32) -> Option<&WindowInfo> {
+    windows.iter().find(|w| !w.minimized && contains(w, x, y))
+}
+
+/// What a press of the left button at this desktop position took hold of, if a window.
+pub fn press_at(x: i32, y: i32) -> Option<Press> {
+    if !backend::supported() {
+        return None;
+    }
+    let window = front_at(&backend::list(), x, y)?.clone();
+    Some(Press { window, x, y })
+}
+
+/// Whether the pressed window has been following the pointer: it is somewhere else and has
+/// the size it had. A window that is being resized by its edge changes its size, and one
+/// whose content is dragged (a selection, a file) stays where it is.
+fn follows(press: &Press, now: &WindowInfo) -> bool {
+    !now.minimized
+        && (now.x, now.y) != (press.window.x, press.window.y)
+        && (now.width, now.height) == (press.window.width, press.window.height)
+}
+
+/// The pressed window as it is now, when it has been following the pointer.
+pub fn dragged(press: &Press) -> Option<WindowInfo> {
+    let now = backend::info(press.window.id)?;
+    follows(press, &now).then_some(now)
+}
+
+/// Where the pointer held the window, in its picture's pixels.
+pub fn grab_point(press: &Press) -> (i32, i32) {
+    let scale = if press.window.scale > 0.0 {
+        press.window.scale
+    } else {
+        1.0
+    };
+    (
+        ((press.x - press.window.x) as f64 * scale).round() as i32,
+        ((press.y - press.window.y) as f64 * scale).round() as i32,
+    )
+}
+
+/// How near its pressed place a window counts as back there. The look at a press takes a
+/// moment, in which a window that is dragged at once has already moved a little: the place
+/// the pointer brings it back to is the truer one.
+const BACK_NEAR: i32 = 64;
+
+fn is_back(press: &Press, now: &WindowInfo) -> bool {
+    (now.x - press.window.x).abs() <= BACK_NEAR && (now.y - press.window.y).abs() <= BACK_NEAR
+}
+
+/// Puts a window back where it was pressed, unless the pointer brought it there.
+pub fn put_back(press: &Press) {
+    let Some(now) = backend::info(press.window.id) else {
+        return;
+    };
+    if is_back(press, &now) {
+        return;
+    }
+    if let Err(err) = backend::move_to(now.id, press.window.x, press.window.y) {
+        log::warn!("window {} was not put back: {err}", now.id);
+    }
+}
+
+/// Puts a window's top left corner at a desktop position and brings it to the front.
+pub fn place_at(id: WindowId, x: i32, y: i32) {
+    if backend::info(id).is_none() {
+        return;
+    }
+    if let Err(err) = backend::move_to(id, x, y) {
+        log::warn!("window {id} was not moved: {err}");
+    }
+    if let Err(err) = backend::focus(id) {
+        log::warn!("window {id} was not brought to the front: {err}");
+    }
+    SLOTS.lock().unwrap().infos.remove(&id);
+}
+
 /// The capturer of a slot, in the shape the video service takes.
 pub struct WindowCapturer {
     inner: backend::Capturer,
@@ -386,6 +492,49 @@ mod tests {
         assert_eq!(place(&w, 0, -1), None);
         assert_eq!(place(&w, 800, 0), None);
         assert_eq!(place(&w, 0, 600), None);
+    }
+
+    #[test]
+    fn a_press_takes_the_window_in_front() {
+        let mut back = window(1.0);
+        back.id = 8;
+        let mut hidden = window(1.0);
+        hidden.id = 9;
+        hidden.minimized = true;
+        let windows = [hidden, window(1.0), back];
+        assert_eq!(front_at(&windows, 100, 50).map(|w| w.id), Some(7));
+        assert_eq!(front_at(&windows, 499, 349).map(|w| w.id), Some(7));
+        assert_eq!(front_at(&windows, 500, 50), None);
+        assert_eq!(front_at(&windows, 99, 50), None);
+    }
+
+    #[test]
+    fn only_a_window_that_moved_whole_follows_the_pointer() {
+        let press = Press {
+            window: window(2.0),
+            x: 150,
+            y: 60,
+        };
+        // Where it was: its content is dragged, not the window.
+        assert!(!follows(&press, &window(2.0)));
+        let mut moved = window(2.0);
+        moved.x = -200;
+        assert!(follows(&press, &moved));
+        // Dragged by its left edge: it moved and changed its size.
+        let mut resized = moved.clone();
+        resized.width = 700;
+        assert!(!follows(&press, &resized));
+        let mut minimized = moved.clone();
+        minimized.minimized = true;
+        assert!(!follows(&press, &minimized));
+        // The pointer held it 50 x 10 units from its corner: twice that in a Retina picture.
+        assert_eq!(grab_point(&press), (100, 20));
+        // Brought back by the pointer to within a little of where the press saw it.
+        let mut near = window(2.0);
+        near.x += 12;
+        near.y -= 30;
+        assert!(is_back(&press, &near));
+        assert!(!is_back(&press, &moved));
     }
 
     #[test]

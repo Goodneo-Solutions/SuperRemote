@@ -370,6 +370,12 @@ class FfiModel with ChangeNotifier {
         // SuperRemote: the device's answer to a request for its windows.
         parent.target?.onWindowList?.call(
             evt['supported'] == 'true', parseRemoteWindows(evt['windows']));
+      } else if (name == 'private_network') {
+        // SuperRemote: how far the tunnel window's private network is.
+        parent.target?.privateNetwork.value = evt['state'] ?? '';
+      } else if (name == 'window_drag') {
+        // SuperRemote: which window the pointer held when it left the picture.
+        parent.target?.inputModel.windowDragOut.onAnswer(evt['window']);
       } else if (name == 'connection_ready') {
         setConnectionType(peerId, evt['secure'] == 'true',
             evt['direct'] == 'true', evt['stream_type'] ?? '',
@@ -4155,6 +4161,10 @@ class FFI {
   /// own that shows one window's picture (docs/DESIGN.md 3.6).
   String? windowId;
   bool get isWindowSession => windowId != null;
+
+  /// SuperRemote (docs/DESIGN.md 3.11): the last `private_network` event of a tunnel window,
+  /// as JSON (`PrivateNetworkState.parse`).
+  final privateNetwork = ''.obs;
 
   /// The person's choice for window sessions, kept on this machine: the picture scaled to
   /// the local window (true, the default) or at the remote window's own size, where resizing

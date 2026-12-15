@@ -644,6 +644,51 @@ impl<T: InvokeUiSession> Session<T> {
         self.send(Data::RemovePortForward(port));
     }
 
+    // SuperRemote (docs/DESIGN.md 3.10): mappings that run the other way, kept with the peer's
+    // options as a JSON list of [device port, local host, local port].
+    pub fn reverse_forwards(&self) -> Vec<(i32, String, i32)> {
+        parse_reverse_forwards(&self.lc.read().unwrap().get_option(REVERSE_FORWARDS_OPTION))
+    }
+
+    fn save_reverse_forwards(&self, rules: &[(i32, String, i32)]) {
+        let value = if rules.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string(rules).unwrap_or_default()
+        };
+        self.lc
+            .write()
+            .unwrap()
+            .set_option(REVERSE_FORWARDS_OPTION.to_owned(), value);
+    }
+
+    pub fn add_reverse_forward(&self, device_port: i32, local_host: String, local_port: i32) {
+        let mut rules = self.reverse_forwards();
+        if rules.iter().any(|r| r.0 == device_port) {
+            return;
+        }
+        let rule = (device_port, local_host, local_port);
+        if !reverse_forward_valid(&rule) {
+            return;
+        }
+        rules.push(rule.clone());
+        self.save_reverse_forwards(&rules);
+        self.send(Data::AddReverseForward(rule));
+    }
+
+    /// SuperRemote (docs/DESIGN.md 3.11): makes or ends the private network with the device.
+    /// Never remembered: making it asks this machine's administrator.
+    pub fn set_private_network(&self, on: bool) {
+        self.send(Data::PrivateNetwork(on));
+    }
+
+    pub fn remove_reverse_forward(&self, device_port: i32) {
+        let mut rules = self.reverse_forwards();
+        rules.retain(|r| r.0 != device_port);
+        self.save_reverse_forwards(&rules);
+        self.send(Data::RemoveReverseForward(device_port));
+    }
+
     pub fn add_port_forward(&self, port: i32, remote_host: String, remote_port: i32) {
         let mut config = self.load_config();
         if config
@@ -1641,6 +1686,24 @@ impl<T: InvokeUiSession> Session<T> {
         self.send(Data::Message(crate::client::window_action(width, height, focus)));
     }
 
+    /// SuperRemote: this desktop session's pointer left the picture with the left button
+    /// held; the answer arrives as `window_drag`. A window session has no windows to give.
+    pub fn request_window_drag_take(&self) {
+        if self.is_window_session() {
+            return;
+        }
+        self.send(Data::Message(crate::client::window_drag_take()));
+    }
+
+    /// SuperRemote: this desktop session puts a window of its device at a position of the
+    /// session and brings it to the front.
+    pub fn send_window_drag_place(&self, window_id: u64, x: i32, y: i32) {
+        if self.is_window_session() || window_id == 0 {
+            return;
+        }
+        self.send(Data::Message(crate::client::window_drag_place(window_id, x, y)));
+    }
+
     #[inline]
     pub fn change_resolution(&self, display: i32, width: i32, height: i32) {
         *self.last_change_display.lock().unwrap() =
@@ -1791,6 +1854,10 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
     fn set_platform_additions(&self, data: &str);
     /// SuperRemote: the device's answer to a request for its windows.
     fn window_list(&self, _list: &WindowList) {}
+    /// SuperRemote: the device's answer to `request_window_drag_take`.
+    fn window_drag(&self, _drag: &WindowDrag) {}
+    /// SuperRemote (docs/DESIGN.md 3.11): how far the private network is, as JSON.
+    fn private_network_state(&self, _state: &str) {}
     fn on_connected(&self, conn_type: ConnType);
     fn update_privacy_mode(&self);
     fn set_permission(&self, name: &str, value: bool);
@@ -2106,6 +2173,11 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
             for d in pfs {
                 sender.send(Data::AddPortForward(d)).ok();
             }
+            // SuperRemote (docs/DESIGN.md 3.10): the mappings that run the other way share the
+            // queues, under the device's port as a negative key.
+            for d in handler.reverse_forwards() {
+                sender.send(Data::AddReverseForward(d)).ok();
+            }
             loop {
                 match receiver.recv().await {
                     Some(Data::AddPortForward((port, remote_host, remote_port))) => {
@@ -2132,6 +2204,82 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
                     }
                     Some(Data::RemovePortForward(port)) => {
                         if let Some(s) = queues.remove(&port) {
+                            s.send(Data::Close).ok();
+                        }
+                    }
+                    Some(Data::AddReverseForward(rule)) => {
+                        if !reverse_forward_valid(&rule) {
+                            continue;
+                        }
+                        let (device_port, local_host, local_port) = rule;
+                        let (sender, receiver) = mpsc::unbounded_channel::<Data>();
+                        queues.insert(-device_port, sender);
+                        let handler = handler.clone();
+                        let key = key.clone();
+                        let token = token.clone();
+                        tokio::spawn(async move {
+                            if let Err(err) = crate::port_forward::serve_reverse(
+                                handler.get_id(),
+                                handler.password.clone(),
+                                device_port,
+                                handler.clone(),
+                                receiver,
+                                &key,
+                                &token,
+                                local_host,
+                                local_port,
+                            )
+                            .await
+                            {
+                                handler.on_error(&format!(
+                                    "{} {}: {}",
+                                    crate::lang::translate("reverse-forward-title".to_owned()),
+                                    device_port,
+                                    crate::lang::translate(err.to_string())
+                                ));
+                            }
+                            log::info!("reverse forward (:{}) exit", device_port);
+                        });
+                    }
+                    // SuperRemote (docs/DESIGN.md 3.11): one link per window, under a key no
+                    // port has.
+                    Some(Data::PrivateNetwork(on)) => {
+                        if let Some(s) = queues.remove(&PRIVATE_NETWORK_QUEUE) {
+                            s.send(Data::Close).ok();
+                        }
+                        if !on {
+                            continue;
+                        }
+                        let (sender, receiver) = mpsc::unbounded_channel::<Data>();
+                        queues.insert(PRIVATE_NETWORK_QUEUE, sender);
+                        let handler = handler.clone();
+                        let key = key.clone();
+                        let token = token.clone();
+                        tokio::spawn(async move {
+                            let ui = handler.clone();
+                            let served = crate::port_forward::serve_network(
+                                handler.get_id(),
+                                handler.password.clone(),
+                                handler.clone(),
+                                receiver,
+                                &key,
+                                &token,
+                                move |state| ui.private_network_state(&state),
+                            )
+                            .await;
+                            let state = match served {
+                                Ok(()) => serde_json::json!({ "state": "off" }),
+                                Err(err) => serde_json::json!({
+                                    "state": "error",
+                                    "error": crate::lang::translate(err.to_string()),
+                                }),
+                            };
+                            handler.private_network_state(&state.to_string());
+                            log::info!("private network exit");
+                        });
+                    }
+                    Some(Data::RemoveReverseForward(device_port)) => {
+                        if let Some(s) = queues.remove(&-device_port) {
                             s.send(Data::Close).ok();
                         }
                     }
@@ -2215,4 +2363,51 @@ async fn start_one_port_forward<T: InvokeUiSession>(
 async fn send_note(url: String, id: String, sid: u64, note: String) {
     let body = serde_json::json!({ "id": id, "session_id": sid, "note": note });
     allow_err!(crate::post_request(url, body.to_string(), "").await);
+}
+
+// SuperRemote (docs/DESIGN.md 3.10): mappings that run the other way.
+pub const REVERSE_FORWARDS_OPTION: &str = "reverse-port-forwards";
+
+/// The private network's place among a tunnel window's mappings: no port is negative that far.
+const PRIVATE_NETWORK_QUEUE: i32 = i32::MIN;
+
+/// The device's port is one it may listen on; this machine's is any port.
+pub fn reverse_forward_valid(rule: &(i32, String, i32)) -> bool {
+    crate::server::port_forward_reverse::valid_port(rule.0)
+        && (1..=65535).contains(&rule.2)
+        && rule.1.len() <= 255
+        && !rule.1.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// What is kept, without the rules that could not run and with each device port once.
+pub fn parse_reverse_forwards(value: &str) -> Vec<(i32, String, i32)> {
+    let rules: Vec<(i32, String, i32)> = serde_json::from_str(value).unwrap_or_default();
+    let mut kept: Vec<(i32, String, i32)> = Vec::new();
+    for rule in rules {
+        if reverse_forward_valid(&rule) && !kept.iter().any(|k| k.0 == rule.0) {
+            kept.push(rule);
+        }
+    }
+    kept
+}
+
+#[cfg(test)]
+mod reverse_forward_tests {
+    use super::*;
+
+    #[test]
+    fn kept_rules_are_read_back_without_the_ones_that_cannot_run() {
+        assert!(parse_reverse_forwards("").is_empty());
+        assert!(parse_reverse_forwards("not json").is_empty());
+        let kept = parse_reverse_forwards(
+            r#"[[8080,"localhost",3000],[22,"localhost",22],[8080,"x",1],[9000,"",0],[9001,"a b",5],[9002,"10.0.0.5",5432]]"#,
+        );
+        assert_eq!(
+            kept,
+            vec![
+                (8080, "localhost".to_owned(), 3000),
+                (9002, "10.0.0.5".to_owned(), 5432)
+            ]
+        );
+    }
 }

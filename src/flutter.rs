@@ -973,6 +973,15 @@ impl InvokeUiSession for FlutterHandler {
         );
     }
 
+    fn private_network_state(&self, state: &str) {
+        self.push_event("private_network", &[("state", state)], &[]);
+    }
+
+    fn window_drag(&self, drag: &WindowDrag) {
+        let window = crate::client::window_drag_json(drag);
+        self.push_event("window_drag", &[("window", window.as_str())], &[]);
+    }
+
     fn set_multiple_windows_session(&self, sessions: Vec<WindowsSession>) {
         let mut msg_vec = Vec::new();
         let mut sessions = sessions;

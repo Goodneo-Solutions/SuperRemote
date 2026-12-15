@@ -67,6 +67,12 @@ const String kWindowConnect = "connect";
 // window of a device; the main window asks a session window whether it already shows it.
 const String kWindowOpenRemoteWindow = "open_remote_window";
 const String kWindowEventActiveWindowSession = "active_window_session";
+// SuperRemote: a window dragged out of a desktop session and dropped back (DESIGN.md 3.6b).
+const String kWindowOpenDraggedRemoteWindow = "open_dragged_remote_window";
+const String kWindowEventWindowSessionMoveTo = "window_session_move_to";
+const String kWindowEventCloseWindowSession = "close_window_session";
+const String kWindowSessionDropped = "window_session_dropped";
+const String kWindowEventWindowSessionDropped = "window_session_dropped_here";
 const String kWindowBumpMouse = "bump_mouse";
 
 const String kWindowEventNewRemoteDesktop = "new_remote_desktop";

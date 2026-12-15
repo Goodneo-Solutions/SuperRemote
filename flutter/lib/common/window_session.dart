@@ -11,6 +11,13 @@ import 'dart:ui' show Rect, Size;
 /// peer's remembered one. Set once, when the window is created.
 bool isWindowSessionWindow = false;
 
+/// When the app itself last moved this window (a dragged window follows the pointer of the
+/// session it was dragged out of, docs/DESIGN.md 3.6b): its moves are not the person's then.
+DateTime? windowSessionFollowedAt;
+
+/// Called when this window of the app was moved, in a window session's window.
+void Function()? onWindowSessionWindowMoved;
+
 /// One window of the device, as `Message.window_list` names it. The id is the device's u64
 /// in decimal: it does not fit a JavaScript number and is never computed with.
 class RemoteWindowEntry {

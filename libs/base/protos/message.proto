@@ -51,6 +51,13 @@ message PortForward {
   string host = 1;
   int32 port = 2;
   bool multiplex = 3;
+  // SuperRemote (docs/DESIGN.md 3.10): the mapping runs the other way. The device listens on
+  // its own 127.0.0.1:`port` and opens a channel for each connection there; where a channel
+  // ends is the controller's own rule, never named on the wire. Only with `multiplex`.
+  bool reverse = 4;
+  // SuperRemote (docs/DESIGN.md 3.11): no port at all. The two machines get a private network
+  // link (`VirtualNetwork`); `host` and `port` are empty. Computers only.
+  bool network = 5;
 }
 
 message FileTransfer {
@@ -109,6 +116,10 @@ message Features {
   bool privacy_mode = 1;
   bool terminal = 2;
   bool port_forward_mux = 3;
+  // SuperRemote: this tunnel listens on the device (PortForward.reverse).
+  bool port_forward_reverse = 4;
+  // SuperRemote: this connection is a private network link (PortForward.network).
+  bool private_network = 5;
 }
 
 message CodecAbility {
@@ -846,6 +857,30 @@ message WindowAction {
   bool focus = 3;
 }
 
+// SuperRemote: a window dragged out of a desktop session into a session of its own, and
+// dropped back into it (DESIGN.md 3.6b). Only in a desktop session of a device that names
+// `sr_window_drag` in its platform additions.
+message WindowDrag {
+  // Controller: the pointer left the picture with the left button held. The device answers
+  // with `taken`; once for a press.
+  bool take = 1;
+  // Device: the answer to `take`. `window.id` is 0 unless a window was following the pointer;
+  // that window is back where it was pressed and the button is let go.
+  bool taken = 2;
+  WindowEntry window = 3;
+  // Pixels of the window's picture per unit of its size on the device's screen.
+  double scale = 4;
+  // Where the pointer held the window, in its picture's pixels.
+  int32 grab_x = 5;
+  int32 grab_y = 6;
+  // Controller: put the window's top left corner at x, y (a pointer position of this
+  // session, which may lie outside the display) and bring the window to the front.
+  bool place = 7;
+  uint64 window_id = 8;
+  int32 x = 9;
+  int32 y = 10;
+}
+
 message PublicKey {
   bytes asymmetric_value = 1;
   bytes symmetric_value = 2;
@@ -1145,6 +1180,34 @@ message PortForwardChannel {
   }
 }
 
+// SuperRemote (docs/DESIGN.md 3.11): a private network link between the two machines of a
+// connection that logged in with PortForward.network. The controller says which networks it is
+// on (`hello`); the device picks a /30 of 10.213.0.0/16 neither is on, makes its interface and
+// answers `ready` with the two addresses; the controller makes its own and answers `ready`
+// too. From then on each `packet` is one IP packet of the link, as the interface gave it.
+message VirtualNetwork {
+  message Net {
+    fixed32 address = 1;
+    uint32 prefix = 2;
+  }
+  message Hello {
+    repeated Net networks = 1;
+  }
+  message Ready {
+    fixed32 controller = 1;
+    fixed32 device = 2;
+    // The sender's own interface name, to show; never used to decide anything.
+    string interface = 3;
+  }
+  oneof union {
+    Hello hello = 1;
+    Ready ready = 2;
+    // Why there is no link; the connection ends after it.
+    string error = 3;
+    bytes packet = 4;
+  }
+}
+
 message Message {
   oneof union {
     SignedId signed_id = 3;
@@ -1185,5 +1248,7 @@ message Message {
     // SuperRemote: single-window sessions (DESIGN.md 3.6). Field 100 is the link check's.
     WindowList window_list = 101;
     WindowAction window_action = 102;
+    WindowDrag window_drag = 103;
+    VirtualNetwork virtual_network = 104;
   }
 }

@@ -182,12 +182,12 @@ class MultiWindowManager {
       window.setFullscreen(fullscreen: fullscreen)
   }
 
-  func setFrame(windowId: Int64, frame: NSRect) {
+  func setFrame(windowId: Int64, frame: NSRect, animate: Bool = true) {
     guard let window = windows[windowId] else {
       debugPrint("window \(windowId) not exists.")
       return
     }
-    window.setFrame(frame: frame)
+    window.setFrame(frame: frame, animate: animate)
   }
 
   func getFrame(windowId: Int64) -> NSDictionary {

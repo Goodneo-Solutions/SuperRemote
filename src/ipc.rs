@@ -403,6 +403,10 @@ pub enum Data {
     FS(FS),
     Test,
     SyncConfig(Option<Box<(Config, Config2)>>),
+    /// SuperRemote (docs/DESIGN.md 3.11): the user's server process asks the root service to
+    /// start the private network helper; the text is the helper's configuration.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    VnetHelper(String),
     #[cfg(target_os = "windows")]
     ClipboardFile(ClipboardFile),
     ClipboardFileEnabled(bool),
@@ -698,7 +702,19 @@ pub(crate) async fn start_with_listener(postfix: &str, mut incoming: Incoming) {
                                     // uinput IPC paths while still minimizing exposed message surface here.
                                     #[cfg(any(target_os = "linux", target_os = "macos"))]
                                     if postfix == crate::POSTFIX_SERVICE {
-                                        if matches!(&data, Data::SyncConfig(_)) {
+                                        if let Data::VnetHelper(config) = &data {
+                                            // SuperRemote: asked only by the one process the
+                                            // config sync is taken from - root, or the user's
+                                            // main server - and only for a link of the private
+                                            // range (`spawn_helper` refuses anything else).
+                                            if let Err(err) = unix_credentials::verify_sync_client(&stream).await {
+                                                ipc_auth::log_rejected_sync_client(err);
+                                                break;
+                                            }
+                                            if let Err(err) = crate::vnet::spawn_helper(config) {
+                                                log::warn!("private network helper not started: {}", err);
+                                            }
+                                        } else if matches!(&data, Data::SyncConfig(_)) {
                                             if let Err(err) = unix_credentials::verify_sync_client(&stream).await {
                                                 ipc_auth::log_rejected_sync_client(err);
                                                 break;

@@ -1616,8 +1616,10 @@ _SrToggle(
     bool enabled = !locked;
     return _Card(title: 'Security', children: [
       shareRdp(context, enabled),
-      _OptionCheckBox(context, 'Deny LAN discovery', 'enable-lan-discovery',
-          reverse: true, enabled: enabled),
+      // SuperRemote: said the positive way (docs/DESIGN.md 3.9).
+      _OptionCheckBox(
+          context, 'lan-discoverable-option', 'enable-lan-discovery',
+          enabled: enabled),
       ...directIp(context),
       whitelist(),
       idWhitelist(),
@@ -2787,6 +2789,8 @@ class _AboutState extends State<_About> {
     }(), hasData: (data) {
       final license = data['license'].toString();
       final version = data['version'].toString();
+      // SuperRemote: the RustDesk release the core is built on, not the product's version.
+      final rustDeskVersion = bind.mainGetRustdeskVersion();
       final buildDate = data['buildDate'].toString();
       final fingerprint = data['fingerprint'].toString();
       final myId = data['myId'].toString();
@@ -2857,7 +2861,7 @@ class _AboutState extends State<_About> {
                               const SizedBox(height: 3),
                               SelectionArea(
                                 child: Text(
-                                    '${translate('Version')}: $kSuperRemoteVersion',
+                                    '${translate('Version')}: $version',
                                     style: TextStyle(color: srMuted(context))),
                               ),
                             ],
@@ -2873,7 +2877,8 @@ class _AboutState extends State<_About> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  row(translate('Based on RustDesk'), version),
+                  if (rustDeskVersion.isNotEmpty)
+                    row(translate('Based on RustDesk'), rustDeskVersion),
                   row(translate('Build Date'), buildDate),
                   if (!isWeb) row(translate('Fingerprint'), fingerprint),
                   row(translate('ID'), myId),

@@ -136,6 +136,9 @@ fn handle(request: Request, captures: &Captures) -> Response {
             width,
             height,
         } => Response::Done(sr_window::resize(window, width, height).map_err(Into::into)),
+        Request::Move { window, x, y } => {
+            Response::Done(sr_window::move_to(window, x, y).map_err(Into::into))
+        }
         Request::Start { slot, window, fps } => {
             Response::Started(start(slot, window, fps, captures).map_err(Into::into))
         }

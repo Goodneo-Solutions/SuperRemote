@@ -30,6 +30,10 @@ pub fn resize(_id: WindowId, _width: u32, _height: u32) -> io::Result<()> {
     no()
 }
 
+pub fn move_to(_id: WindowId, _x: i32, _y: i32) -> io::Result<()> {
+    no()
+}
+
 pub struct Capturer;
 
 impl Capturer {

@@ -241,6 +241,26 @@ pub fn session_window_action(session_id: SessionID, width: i32, height: i32, foc
     }
 }
 
+/// SuperRemote: a desktop session's pointer left the picture with the left button held. The
+/// answer is the session event `window_drag` (`window` as JSON; an empty `id` when no window
+/// was following the pointer). A device that does not know the request gives no answer.
+pub fn session_window_drag_take(session_id: SessionID) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.request_window_drag_take();
+    }
+}
+
+/// SuperRemote: a desktop session puts a window of its device (its u64 id in decimal) with its
+/// top left corner at a position of the session, and brings it to the front.
+pub fn session_window_drag_place(session_id: SessionID, window_id: String, x: i32, y: i32) {
+    let Ok(window_id) = window_id.parse::<u64>() else {
+        return;
+    };
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.send_window_drag_place(window_id, x, y);
+    }
+}
+
 pub fn session_start(
     events2ui: StreamSink<EventToUI>,
     session_id: SessionID,
@@ -1225,6 +1245,12 @@ pub fn main_get_version() -> String {
     get_version()
 }
 
+/// SuperRemote: the RustDesk release the core is built on, for the About pages. It is the
+/// version peers are told (`VERSION`), not the product's (`main_get_version`).
+pub fn main_get_rustdesk_version() -> SyncReturn<String> {
+    SyncReturn(crate::VERSION.to_owned())
+}
+
 pub fn main_get_fav() -> Vec<String> {
     get_fav()
 }
@@ -1822,6 +1848,45 @@ pub fn session_remove_port_forward(session_id: SessionID, local_port: i32) {
     if let Some(session) = sessions::get_session_by_session_id(&session_id) {
         session.remove_port_forward(local_port);
     }
+}
+
+// SuperRemote (docs/DESIGN.md 3.10): mappings that run the other way - a port of the device
+// reaches a service of this machine.
+pub fn session_add_reverse_forward(
+    session_id: SessionID,
+    device_port: i32,
+    local_host: String,
+    local_port: i32,
+) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.add_reverse_forward(device_port, local_host, local_port);
+    }
+}
+
+/// SuperRemote (docs/DESIGN.md 3.11): makes (`on`) or ends the private network between this
+/// machine and the device of a tunnel window. Its progress arrives as `private_network` events.
+pub fn session_set_private_network(session_id: SessionID, on: bool) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.set_private_network(on);
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = (session_id, on);
+}
+
+pub fn session_remove_reverse_forward(session_id: SessionID, device_port: i32) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.remove_reverse_forward(device_port);
+    }
+}
+
+/// The reverse mappings kept for this device: a JSON list of
+/// `[device port, local host, local port]`.
+pub fn session_get_reverse_forwards(session_id: SessionID) -> SyncReturn<String> {
+    let rules = sessions::get_session_by_session_id(&session_id)
+        .map(|session| session.reverse_forwards())
+        .unwrap_or_default();
+    SyncReturn(serde_json::to_string(&rules).unwrap_or_else(|_| "[]".to_owned()))
 }
 
 pub fn session_new_rdp(session_id: SessionID) {

@@ -100,8 +100,8 @@ class BaseFlutterWindow: NSObject {
     }
   }
 
-  func setFrame(frame: NSRect) {
-    window.setFrame(frame, display: false, animate: true)
+  func setFrame(frame: NSRect, animate: Bool = true) {
+    window.setFrame(frame, display: !animate, animate: animate)
   }
 
   func getFrame() -> NSDictionary {

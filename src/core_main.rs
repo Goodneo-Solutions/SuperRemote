@@ -381,6 +381,11 @@ pub fn core_main() -> Option<CoreMainAction> {
                 crate::tray::start_tray();
             }
             return None;
+        } else if args[0] == crate::vnet::HELPER_ARG {
+            // SuperRemote (docs/DESIGN.md 3.11): the privileged owner of a private network's
+            // interface. It ends with the connection it was started for.
+            crate::vnet::helper_main(args.get(1));
+            return None;
         } else if args[0] == "--install-service" {
             log::info!("start --install-service");
             crate::platform::install_service();

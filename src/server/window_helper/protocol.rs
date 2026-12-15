@@ -27,6 +27,8 @@ pub enum Request {
         width: u32,
         height: u32,
     },
+    /// Puts the window's top left corner at `x`, `y`.
+    Move { window: u64, x: i32, y: i32 },
     /// Starts capturing `window`. `slot` is only named in the helper's log.
     Start { slot: u32, window: u64, fps: u32 },
     /// Ends the capture that writes the region of this name.
@@ -173,6 +175,11 @@ mod tests {
                 window: 7,
                 width: 800,
                 height: 600,
+            },
+            Request::Move {
+                window: u64::MAX - 2,
+                x: -1920,
+                y: 40,
             },
             Request::Start {
                 slot: 1000,

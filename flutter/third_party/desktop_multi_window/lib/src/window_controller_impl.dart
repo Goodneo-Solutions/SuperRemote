@@ -44,9 +44,10 @@ class WindowControllerMainImpl extends WindowController {
   }
 
   @override
-  Future<void> setFrame(Rect frame) {
+  Future<void> setFrame(Rect frame, {bool animate = true}) {
     return _channel.invokeMethod('setFrame', <String, dynamic>{
       'windowId': _id,
+      'animate': animate,
       'left': frame.left,
       'top': frame.top,
       'width': frame.width,

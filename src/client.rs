@@ -2915,6 +2915,10 @@ pub struct LoginConfigHandler {
     /// one the probe latched to the raw pipe logs in without asking, so an
     /// upgraded peer keeps giving it the raw pipe.
     pub(crate) port_forward_multiplex: bool,
+    /// SuperRemote (docs/DESIGN.md 3.10): this login's `reverse`, filled with the two above.
+    pub(crate) port_forward_reverse: bool,
+    /// SuperRemote (docs/DESIGN.md 3.11): this login's `network`: a private network link.
+    pub(crate) port_forward_network: bool,
     /// Set once per window, before its mappings start: every accept's claim
     /// reads it.
     pub(crate) port_forward_mux: bool,
@@ -3990,6 +3994,8 @@ impl LoginConfigHandler {
                 host: self.port_forward.0.clone(),
                 port: self.port_forward.1,
                 multiplex: self.port_forward_multiplex,
+                reverse: self.port_forward_reverse,
+                network: self.port_forward_network,
                 ..Default::default()
             }),
             ConnType::TERMINAL => {
@@ -4398,6 +4404,49 @@ pub fn window_action(width: i32, height: i32, focus: bool) -> Message {
         ..Default::default()
     });
     msg
+}
+
+/// SuperRemote: a desktop session's pointer left the picture with the left button held; the
+/// device answers which window was following it, if one (`Message.window_drag`, `taken`).
+pub fn window_drag_take() -> Message {
+    let mut msg = Message::new();
+    msg.set_window_drag(WindowDrag {
+        take: true,
+        ..Default::default()
+    });
+    msg
+}
+
+/// SuperRemote: a desktop session puts a window's top left corner at a position of the
+/// session and brings it to the front.
+pub fn window_drag_place(window_id: u64, x: i32, y: i32) -> Message {
+    let mut msg = Message::new();
+    msg.set_window_drag(WindowDrag {
+        place: true,
+        window_id,
+        x,
+        y,
+        ..Default::default()
+    });
+    msg
+}
+
+/// SuperRemote: the device's answer to `window_drag_take` as the interface reads it; an empty
+/// id when no window was following the pointer.
+pub fn window_drag_json(drag: &WindowDrag) -> String {
+    let w = drag.window.clone().unwrap_or_default();
+    serde_json::json!({
+        "id": if w.id == 0 { String::new() } else { w.id.to_string() },
+        "app": w.app,
+        "app_id": w.app_id,
+        "title": w.title,
+        "width": w.width,
+        "height": w.height,
+        "scale": drag.scale,
+        "grab_x": drag.grab_x,
+        "grab_y": drag.grab_y,
+    })
+    .to_string()
 }
 
 /// SuperRemote: the device's windows as the interface reads them. Window ids are strings, since
@@ -5207,6 +5256,11 @@ pub enum Data {
     CancelJob(i32),
     RemovePortForward(i32),
     AddPortForward((i32, String, i32)),
+    /// SuperRemote (docs/DESIGN.md 3.10): the device's port, then this machine's host and port.
+    AddReverseForward((i32, String, i32)),
+    RemoveReverseForward(i32),
+    /// SuperRemote (docs/DESIGN.md 3.11): make, or end, the private network with the device.
+    PrivateNetwork(bool),
     #[cfg(all(target_os = "windows", not(feature = "flutter")))]
     ToggleClipboardFile,
     NewRDP,
@@ -6881,6 +6935,40 @@ mod window_session_tests {
         let msg = window_action(-5, 0, true);
         assert_eq!((msg.window_action().width, msg.window_action().height), (0, 0));
         assert!(msg.window_action().focus);
+    }
+
+    #[test]
+    fn window_drag_messages() {
+        let msg = window_drag_take();
+        assert!(msg.window_drag().take && !msg.window_drag().place);
+        let msg = window_drag_place(u64::MAX - 7, -40, 12);
+        let d = msg.window_drag();
+        assert!(d.place && !d.take);
+        assert_eq!((d.window_id, d.x, d.y), (u64::MAX - 7, -40, 12));
+
+        let none: serde_json::Value =
+            serde_json::from_str(&window_drag_json(&WindowDrag { taken: true, ..Default::default() })).unwrap();
+        assert_eq!(none["id"], "");
+        let taken = WindowDrag {
+            taken: true,
+            window: Some(WindowEntry {
+                id: u64::MAX - 7,
+                app: "Notes".into(),
+                title: "A".into(),
+                width: 800,
+                height: 600,
+                ..Default::default()
+            })
+            .into(),
+            scale: 2.0,
+            grab_x: 100,
+            grab_y: 20,
+            ..Default::default()
+        };
+        let j: serde_json::Value = serde_json::from_str(&window_drag_json(&taken)).unwrap();
+        assert_eq!(j["id"], (u64::MAX - 7).to_string());
+        assert_eq!((j["width"].as_i64(), j["grab_x"].as_i64()), (Some(800), Some(100)));
+        assert_eq!(j["scale"].as_f64(), Some(2.0));
     }
 
     #[test]

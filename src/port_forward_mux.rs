@@ -409,7 +409,7 @@ pub async fn run_channel<R, W>(
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub use tunnel::{Claim, Tunnel};
+pub use tunnel::{Claim, Tunnel, TunnelHandle};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod tunnel {
@@ -530,6 +530,19 @@ mod tunnel {
     }
 
     impl TunnelHandle {
+        /// SuperRemote (docs/DESIGN.md 3.10): the side that opens channels over a sink it does
+        /// not own - the device of a mapping that runs the other way, whose frames leave on
+        /// its connection and come back through `on_frame`.
+        pub fn over(sink: FrameSink) -> Arc<Self> {
+            Arc::new(Self {
+                sink,
+                channels: Mutex::new(HashMap::new()),
+                next_id: AtomicI32::new(1),
+                reported: Default::default(),
+                teardown: watch::channel(false).0,
+            })
+        }
+
         /// `open` leaves from inside the channel's own task, down the ordered
         /// data queue, ahead of the channel's first `data`. On the control
         /// queue it could be overtaken by that `data` whenever the tunnel loop
@@ -584,7 +597,7 @@ mod tunnel {
             Ok(())
         }
 
-        pub(super) fn on_frame(&self, ch: PortForwardChannel) -> Option<String> {
+        pub(crate) fn on_frame(&self, ch: PortForwardChannel) -> Option<String> {
             match ch.union {
                 Some(port_forward_channel::Union::Opened(o)) => {
                     let refused = {
@@ -674,7 +687,7 @@ mod tunnel {
             Some(message)
         }
 
-        fn close_all(&self) {
+        pub(crate) fn close_all(&self) {
             self.channels.lock().unwrap().clear();
             // Not `send`: with no channel live it stores nothing, and one
             // opened as the tunnel closes would never see it.

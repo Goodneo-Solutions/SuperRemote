@@ -310,6 +310,7 @@ class RustDeskMultiWindowManager {
     bool? forceRelay,
     String? connToken,
     Size? size,
+    Offset? position,
   }) async {
     final which = jsonEncode({'id': remoteId, 'window_id': remoteWindowId});
     for (final windowId in _remoteWindowWindows) {
@@ -345,11 +346,17 @@ class RustDeskMultiWindowManager {
     }
     final windowId = windowController.windowId;
     final start = size ?? const Size(960, 640);
+    final startSize = Size(start.width.clamp(320.0, 3840.0).toDouble(),
+        start.height.clamp(240.0, 2160.0).toDouble());
+    // A window dragged out of a desktop session starts under the pointer (3.6b).
+    if (position != null) {
+      windowController.setFrame(position & startSize);
+    } else {
+      windowController
+        ..setFrame(const Offset(0, 0) & startSize)
+        ..center();
+    }
     windowController
-      ..setFrame(const Offset(0, 0) &
-          Size(start.width.clamp(320.0, 3840.0).toDouble(),
-              start.height.clamp(240.0, 2160.0).toDouble()))
-      ..center()
       ..setTitle(title.isEmpty
           ? getWindowNameWithId(remoteId, overrideType: WindowType.RemoteDesktop)
           : title);
@@ -660,6 +667,28 @@ class RustDeskMultiWindowManager {
       }
     }
     return coords;
+  }
+
+  /// SuperRemote: a window session's window was dropped (docs/DESIGN.md 3.6b). Called from the
+  /// main window: the desktop session windows are asked, one after the other, whether it was
+  /// dropped on their picture; the first that takes it ends the asking.
+  Future<bool> windowSessionDropped(int fromWindowId, dynamic args) async {
+    final message = args is String ? args : jsonEncode(args);
+    for (final windowId in List.of(_remoteDesktopWindows)) {
+      if (windowId == fromWindowId || !_activeWindows.contains(windowId)) {
+        continue;
+      }
+      try {
+        if (await DesktopMultiWindow.invokeMethod(
+                windowId, kWindowEventWindowSessionDropped, message) ==
+            true) {
+          return true;
+        }
+      } catch (e) {
+        debugPrint('Failed to ask window $windowId about a dropped window: $e');
+      }
+    }
+    return false;
   }
 
   // This function is called from one remote window.

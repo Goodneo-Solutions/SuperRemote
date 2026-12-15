@@ -284,19 +284,44 @@ async fn login_with_hash(
     hash: Hash,
     remote_host: &str,
     remote_port: i32,
-    mux: bool,
+    ask: impl Into<Ask>,
     trust: &mut crate::trusted_devices::client::Session,
     stream: &mut Stream,
 ) -> bool {
     let lc = interface.get_lch();
     let turn = lc.read().unwrap().port_forward_login_turn.clone();
     let _turn = turn.lock().await;
-    lc.write().unwrap().port_forward = (remote_host.to_owned(), remote_port);
-    lc.write().unwrap().port_forward_multiplex = mux;
+    ask.into().fill(&mut lc.write().unwrap(), remote_host, remote_port);
     interface.handle_hash(password, hash, trust, stream).await
 }
 
 type UiLogin = (String, String, String, bool);
+
+/// What a mapping's login asks the device for: the raw pipe, the tunnel of channels, or -
+/// SuperRemote (docs/DESIGN.md 3.10) - a tunnel whose channels the device opens.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Ask {
+    Pipe,
+    Tunnel,
+    Reverse,
+    /// SuperRemote (docs/DESIGN.md 3.11): no port, a private network link.
+    Network,
+}
+
+impl From<bool> for Ask {
+    fn from(mux: bool) -> Self {
+        if mux { Ask::Tunnel } else { Ask::Pipe }
+    }
+}
+
+impl Ask {
+    fn fill(self, lc: &mut LoginConfigHandler, host: &str, port: i32) {
+        lc.port_forward = (host.to_owned(), port);
+        lc.port_forward_multiplex = self != Ask::Pipe;
+        lc.port_forward_reverse = self == Ask::Reverse;
+        lc.port_forward_network = self == Ask::Network;
+    }
+}
 
 /// This connection's `Hash`. The window's password prompt is broadcast to
 /// every mapping and can reach this one first, so a password typed while
@@ -310,16 +335,16 @@ async fn hash_arrived(
     pending_login: Option<UiLogin>,
     remote_host: &str,
     remote_port: i32,
-    mux: bool,
+    ask: impl Into<Ask>,
     trust: &mut crate::trusted_devices::client::Session,
     stream: &mut Stream,
 ) -> bool {
     match pending_login {
         Some(login) => {
-            login_from_ui(interface, &hash, login, remote_host, remote_port, mux, trust, stream).await;
+            login_from_ui(interface, &hash, login, remote_host, remote_port, ask, trust, stream).await;
             true
         }
-        None => login_with_hash(interface, password, hash, remote_host, remote_port, mux, trust, stream).await,
+        None => login_with_hash(interface, password, hash, remote_host, remote_port, ask, trust, stream).await,
     }
 }
 
@@ -331,7 +356,7 @@ async fn login_from_ui(
     login: UiLogin,
     remote_host: &str,
     remote_port: i32,
-    mux: bool,
+    ask: impl Into<Ask>,
     trust: &mut crate::trusted_devices::client::Session,
     stream: &mut Stream,
 ) {
@@ -340,8 +365,7 @@ async fn login_from_ui(
     let _turn = turn.lock().await;
     {
         let mut lc = lc.write().unwrap();
-        lc.port_forward = (remote_host.to_owned(), remote_port);
-        lc.port_forward_multiplex = mux;
+        ask.into().fill(&mut lc, remote_host, remote_port);
         lc.set_hash(hash.clone());
     }
     let (os_username, os_password, password, remember) = login;
@@ -373,7 +397,7 @@ async fn establish_tunnel(
 ) -> bool {
     let mut forward = Framed::new(forward, BytesCodec::new());
     let mut close_port_forward = false;
-    match connect_and_login_mux(id, password, ui_receiver, interface.clone(), &mut forward, key, token, is_rdp, &mut close_port_forward, remote_host, remote_port).await {
+    match connect_and_login_mux(id, password, ui_receiver, interface.clone(), Some(&mut forward), key, token, is_rdp, &mut close_port_forward, remote_host, remote_port, Ask::Tunnel).await {
         Ok(Some(outcome)) if outcome.mux => {
             let handle = tunnel.set_muxed(outcome.stream, outcome.kcp, interface.clone());
             if !outcome.local_eof {
@@ -415,13 +439,14 @@ async fn connect_and_login_mux(
     password: &str,
     ui_receiver: &mut mpsc::UnboundedReceiver<Data>,
     interface: impl Interface,
-    forward: &mut Framed<TcpStream, BytesCodec>,
+    mut forward: Option<&mut Framed<TcpStream, BytesCodec>>,
     key: &str,
     token: &str,
     is_rdp: bool,
     close_port_forward: &mut bool,
     remote_host: &str,
     remote_port: i32,
+    ask: Ask,
 ) -> ResultType<Option<LoginOutcome>> {
     let conn_type = if is_rdp {
         ConnType::RDP
@@ -442,6 +467,8 @@ async fn connect_and_login_mux(
     let mut buffer = Vec::new();
     let mut local_eof = false;
     let mux;
+    let reverse;
+    let network;
     let mut received = false;
     let mut challenge = None;
     let mut pending_login = None;
@@ -463,7 +490,7 @@ async fn connect_and_login_mux(
                     match msg_in.union {
                         Some(message::Union::Hash(hash)) => {
                             challenge = Some(hash.clone());
-                            if !hash_arrived(&interface, password, hash, pending_login.take(), remote_host, remote_port, true, &mut trust, &mut stream).await {
+                            if !hash_arrived(&interface, password, hash, pending_login.take(), remote_host, remote_port, ask, &mut trust, &mut stream).await {
                                 return Ok(None);
                             }
                         }
@@ -475,6 +502,8 @@ async fn connect_and_login_mux(
                             }
                             Some(login_response::Union::PeerInfo(pi)) => {
                                 mux = peer_supports_mux(&pi);
+                                reverse = pi.features.as_ref().map(|f| f.port_forward_reverse).unwrap_or(false);
+                                network = pi.features.as_ref().map(|f| f.private_network).unwrap_or(false);
                                 interface.handle_peer_info(pi);
                                 break;
                             }
@@ -496,7 +525,7 @@ async fn connect_and_login_mux(
             d = ui_receiver.recv() => {
                 match d {
                     Some(Data::Login(login)) => match &challenge {
-                        Some(hash) => login_from_ui(&interface, hash, login, remote_host, remote_port, true, &mut trust, &mut stream).await,
+                        Some(hash) => login_from_ui(&interface, hash, login, remote_host, remote_port, ask, &mut trust, &mut stream).await,
                         None => pending_login = Some(login),
                     },
                     // The Close is the listener's, which never sees it once the login has
@@ -515,7 +544,7 @@ async fn connect_and_login_mux(
             // Stop pulling once the pre-read buffer is a window deep; the
             // rest waits in the kernel until the channel opens. A local EOF
             // no longer aborts the login: the tunnel may still be wanted.
-            res = forward.next(), if !local_eof && buffer.len() < CHANNEL_WINDOW as usize => {
+            res = next_local(&mut forward), if !local_eof && buffer.len() < CHANNEL_WINDOW as usize => {
                 if let Some(Ok(bytes)) = res {
                     buffer.extend(bytes);
                 } else {
@@ -528,9 +557,297 @@ async fn connect_and_login_mux(
         stream,
         kcp,
         mux,
+        reverse,
+        network,
         prebuf: buffer,
         local_eof,
     }))
+}
+
+/// The local connection's next bytes; a login with no local connection never has any.
+async fn next_local(
+    forward: &mut Option<&mut Framed<TcpStream, BytesCodec>>,
+) -> Option<Result<hbb_common::bytes::BytesMut, std::io::Error>> {
+    match forward {
+        Some(forward) => forward.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// SuperRemote (docs/DESIGN.md 3.10): a mapping that runs the other way. The device listens on
+/// its own `127.0.0.1:device_port`; each connection there comes up the tunnel as a channel and
+/// is connected, on this machine, to `local_host:local_port` - the rule this machine's person
+/// made, and the only place a channel can reach. Unlike `listen`, the tunnel is made at once:
+/// the device cannot listen before it is there.
+pub async fn serve_reverse(
+    id: String,
+    password: String,
+    device_port: i32,
+    interface: impl Interface,
+    ui_receiver: mpsc::UnboundedReceiver<Data>,
+    key: &str,
+    token: &str,
+    local_host: String,
+    local_port: i32,
+) -> ResultType<()> {
+    let target = reverse_target(&local_host, local_port);
+    let mut ui_receiver = ui_receiver;
+    loop {
+        let mut close = false;
+        let outcome = connect_and_login_mux(&id, &password, &mut ui_receiver, interface.clone(), None, key, token, false, &mut close, "", device_port, Ask::Reverse).await;
+        let outcome = match outcome {
+            Ok(Some(outcome)) => outcome,
+            // Closed from the window, or the login was refused and already reported.
+            Ok(None) => return Ok(()),
+            Err(err) => bail!(err),
+        };
+        if !outcome.reverse {
+            bail!("reverse-forward-unsupported-tip");
+        }
+        let up = tokio::time::Instant::now();
+        let Some(lost) = run_reverse_tunnel(outcome.stream, outcome.kcp, &target, &mut ui_receiver, &interface).await else {
+            return Ok(());
+        };
+        // A tunnel that held is made again; one that fell at once would only fall again.
+        if up.elapsed() < REVERSE_HELD {
+            bail!(lost);
+        }
+        log::info!("reverse forward :{} lost ({}), connecting again", device_port, lost);
+        tokio::time::sleep(REVERSE_AGAIN_AFTER).await;
+    }
+}
+
+const REVERSE_HELD: std::time::Duration = std::time::Duration::from_secs(10);
+const REVERSE_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Where a reverse mapping's channels end on this machine.
+fn reverse_target(local_host: &str, local_port: i32) -> String {
+    let host = local_host.trim();
+    format!("{}:{}", if host.is_empty() { "localhost" } else { host }, local_port)
+}
+
+/// The controller's end of the tunnel: the only task on the stream. `None` when the window
+/// closed it, else why it was lost.
+async fn run_reverse_tunnel(
+    mut stream: Stream,
+    // Drives a KCP stream's UDP I/O; dropping it kills the stream.
+    kcp: Option<crate::kcp_stream::KcpStream>,
+    target: &str,
+    ui_receiver: &mut mpsc::UnboundedReceiver<Data>,
+    interface: &impl Interface,
+) -> Option<String> {
+    use crate::server::port_forward_mux::PortForwardMux;
+    crate::port_forward_mux::cap_packet_size(&mut stream);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut mux = PortForwardMux::to_fixed_target(tx, target.to_owned());
+    let lost = loop {
+        tokio::select! {
+            Some((_, msg)) = rx.recv() => {
+                if let Err(e) = stream.send(&*msg).await {
+                    break Some(format!("send failed: {}", e));
+                }
+            }
+            res = stream.next_timeout(READ_TIMEOUT) => match res {
+                Some(Ok(bytes)) => {
+                    let Ok(msg) = Message::parse_from_bytes(&bytes) else { continue };
+                    match msg.union {
+                        Some(message::Union::PortForwardChannel(ch)) => mux.handle(ch, || true),
+                        Some(message::Union::TestDelay(t)) => {
+                            interface.handle_test_delay(t, &mut stream).await;
+                        }
+                        Some(message::Union::Misc(misc)) => {
+                            if let Some(misc::Union::CloseReason(r)) = misc.union {
+                                break Some(format!("closed by the device: {}", r));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Some(Err(e)) => break Some(format!("read failed: {}", e)),
+                None => break Some("timeout or reset by the device".to_owned()),
+            },
+            d = ui_receiver.recv() => match d {
+                Some(Data::Close) | None => break None,
+                _ => {}
+            },
+        }
+    };
+    mux.close_all();
+    if lost.is_none() && kcp.is_some() {
+        // KCP sends no FIN of its own once its handle is dropped: say so first.
+        let mut misc = Misc::new();
+        misc.set_close_reason("kcp".to_owned());
+        let mut msg = Message::new();
+        msg.set_misc(misc);
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(30), stream.send(&msg)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
+    lost
+}
+
+/// SuperRemote (docs/DESIGN.md 3.11): the private network with the device. One connection of
+/// its own; `on_state` is told, as JSON, how far the link is: `connecting`, `waiting` (for the
+/// device), `asking` (this machine's administrator), `up` with the two addresses.
+///
+/// A lost link is not made again by itself: making it asks this machine's administrator, and
+/// that question is only ever the answer to a person's own action.
+pub async fn serve_network(
+    id: String,
+    password: String,
+    interface: impl Interface,
+    ui_receiver: mpsc::UnboundedReceiver<Data>,
+    key: &str,
+    token: &str,
+    on_state: impl Fn(String) + Send + Sync,
+) -> ResultType<()> {
+    let mut ui_receiver = ui_receiver;
+    let mut close = false;
+    on_state(network_state("connecting", None));
+    let outcome = connect_and_login_mux(&id, &password, &mut ui_receiver, interface.clone(), None, key, token, false, &mut close, "", 0, Ask::Network).await;
+    let outcome = match outcome {
+        Ok(Some(outcome)) => outcome,
+        // Closed from the window, or the login was refused and already reported.
+        Ok(None) => return Ok(()),
+        Err(err) => bail!(err),
+    };
+    if !outcome.network {
+        bail!("private-network-unsupported-tip");
+    }
+    match run_network(outcome.stream, outcome.kcp, &mut ui_receiver, &interface, &on_state).await {
+        None => Ok(()),
+        Some(lost) => bail!(lost),
+    }
+}
+
+/// What the window is told of the link.
+fn network_state(state: &str, up: Option<&crate::vnet::Up>) -> String {
+    let mut json = serde_json::json!({ "state": state });
+    if let Some(up) = up {
+        let (local, remote) = sr_vnet::End::Controller.addresses(up.link);
+        json["local"] = local.to_string().into();
+        json["remote"] = remote.to_string().into();
+        json["interface"] = up.interface.clone().into();
+    }
+    json.to_string()
+}
+
+/// Packets of this machine's interface waiting for the connection; a full queue drops the
+/// packet, as a network does.
+const NETWORK_QUEUE: usize = 512;
+
+/// The controller's end of the link: the only task on the stream. `None` when the window
+/// closed it, else why there is no link (any more).
+async fn run_network(
+    mut stream: Stream,
+    // Drives a KCP stream's UDP I/O; dropping it kills the stream.
+    kcp: Option<crate::kcp_stream::KcpStream>,
+    ui_receiver: &mut mpsc::UnboundedReceiver<Data>,
+    interface: &impl Interface,
+    on_state: &(impl Fn(String) + Send + Sync),
+) -> Option<String> {
+    use crate::vnet;
+    use virtual_network::Union as V;
+    crate::port_forward_mux::cap_packet_size(&mut stream);
+    let local = vnet::local_networks();
+    if let Err(e) = stream.send(&vnet::hello(&local)).await {
+        return Some(format!("send failed: {}", e));
+    }
+    on_state(network_state("waiting", None));
+    let (packets, mut from_interface) = mpsc::channel::<Vec<u8>>(NETWORK_QUEUE);
+    let (helper_gone, mut helper_lost) = mpsc::unbounded_channel::<()>();
+    let mut up: Option<vnet::Up> = None;
+    let mut making: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ResultType<vnet::Up>> + Send>>> = None;
+    let lost = loop {
+        tokio::select! {
+            Some(packet) = from_interface.recv() => {
+                if let Err(e) = stream.send(&vnet::packet(packet)).await {
+                    break Some(format!("send failed: {}", e));
+                }
+            }
+            made = async { making.as_mut().unwrap().await }, if making.is_some() => {
+                making = None;
+                match made {
+                    Ok(link) => {
+                        if let Err(e) = stream.send(&vnet::ready(link.link, &link.interface)).await {
+                            break Some(format!("send failed: {}", e));
+                        }
+                        on_state(network_state("up", Some(&link)));
+                        up = Some(link);
+                    }
+                    Err(e) => {
+                        let why = e.to_string();
+                        let _ = stream.send(&vnet::error(&why)).await;
+                        break Some(why);
+                    }
+                }
+            }
+            Some(()) = helper_lost.recv() => break Some("private-network-lost-tip".to_owned()),
+            res = stream.next_timeout(READ_TIMEOUT) => match res {
+                Some(Ok(bytes)) => {
+                    let Ok(msg) = Message::parse_from_bytes(&bytes) else { continue };
+                    match msg.union {
+                        Some(message::Union::VirtualNetwork(v)) => match v.union {
+                            Some(V::Packet(packet)) => {
+                                if let Some(up) = up.as_ref() {
+                                    up.deliver(&packet);
+                                }
+                            }
+                            // The device's interface is up: now this machine's, once.
+                            Some(V::Ready(ready)) if up.is_none() && making.is_none() => {
+                                let Some(link) = vnet::link_of(&ready, &local) else {
+                                    let _ = stream.send(&vnet::error("private-network-no-range-tip")).await;
+                                    break Some("private-network-no-range-tip".to_owned());
+                                };
+                                on_state(network_state("asking", None));
+                                let packets = packets.clone();
+                                let helper_gone = helper_gone.clone();
+                                making = Some(Box::pin(vnet::bring_up(
+                                    link,
+                                    sr_vnet::End::Controller,
+                                    move |packet| {
+                                        packets.try_send(packet).ok();
+                                    },
+                                    move || {
+                                        helper_gone.send(()).ok();
+                                    },
+                                )));
+                            }
+                            Some(V::Error(why)) => break Some(why),
+                            _ => {}
+                        },
+                        Some(message::Union::TestDelay(t)) => {
+                            interface.handle_test_delay(t, &mut stream).await;
+                        }
+                        Some(message::Union::Misc(misc)) => {
+                            if let Some(misc::Union::CloseReason(r)) = misc.union {
+                                break Some(format!("closed by the device: {}", r));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Some(Err(e)) => break Some(format!("read failed: {}", e)),
+                None => break Some("timeout or reset by the device".to_owned()),
+            },
+            d = ui_receiver.recv() => match d {
+                Some(Data::Close) | Some(Data::PrivateNetwork(false)) | None => break None,
+                _ => {}
+            },
+        }
+    };
+    // This machine's interface goes with the link, whoever ended it.
+    drop(making);
+    drop(up);
+    if lost.is_none() && kcp.is_some() {
+        // KCP sends no FIN of its own once its handle is dropped: say so first.
+        let mut misc = Misc::new();
+        misc.set_close_reason("kcp".to_owned());
+        let mut msg = Message::new();
+        msg.set_misc(misc);
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(30), stream.send(&msg)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
+    lost
 }
 
 /// Today's raw pipe, for peers without multiplexing.
@@ -561,6 +878,10 @@ struct LoginOutcome {
     // Drives a KCP stream's UDP I/O; dropping it kills the stream.
     kcp: Option<crate::kcp_stream::KcpStream>,
     mux: bool,
+    /// SuperRemote: the device listens for this tunnel (docs/DESIGN.md 3.10).
+    reverse: bool,
+    /// SuperRemote: the device makes a private network on this connection (3.11).
+    network: bool,
     prebuf: Vec<u8>,
     local_eof: bool,
 }
@@ -793,6 +1114,32 @@ mod login_tests {
             let (mut a, mut a_peer) = loopback().await;
             assert!(login_with_hash(&ui, "pw", hash("a"), "a", 1, true, &mut Default::default(), &mut a).await);
             assert!(login_at(&mut a_peer).await.port_forward().multiplex);
+        });
+    }
+
+    /// SuperRemote (docs/DESIGN.md 3.10): a reverse mapping's login names the device's port
+    /// and nothing of this machine, and the logins after it ask for nothing of the kind.
+    #[test]
+    fn a_reverse_login_names_only_the_devices_port() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let ui = window();
+            let (mut a, mut a_peer) = loopback().await;
+            assert!(login_with_hash(&ui, "pw", hash("a"), "", 8080, Ask::Reverse, &mut Default::default(), &mut a).await);
+            let lr = login_at(&mut a_peer).await;
+            assert!(lr.port_forward().reverse);
+            assert!(lr.port_forward().multiplex);
+            assert_eq!(target(&lr), ("".to_owned(), 8080));
+            let (mut b, mut b_peer) = loopback().await;
+            assert!(login_with_hash(&ui, "pw", hash("b"), "b", 2, true, &mut Default::default(), &mut b).await);
+            let lr = login_at(&mut b_peer).await;
+            assert!(!lr.port_forward().reverse);
+            assert!(lr.port_forward().multiplex);
+            assert_eq!(reverse_target("", 3000), "localhost:3000");
+            assert_eq!(reverse_target(" 10.0.0.5 ", 22), "10.0.0.5:22");
         });
     }
 }

@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/common/superroute.dart';
+import 'package:flutter_hbb/common/window_drag.dart';
 import 'package:flutter_hbb/common/window_session.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/mobile/widgets/window_switch.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_hbb/models/window_drag_out.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 
 /// How long the device has to answer a request for its windows.
@@ -35,22 +37,35 @@ bool canListRemoteWindows(FFI ffi) =>
 /// on (`connToken`: the password it logged in with); else, for a device of the signed-in
 /// account, with a grant of its own from the provider; else as any new session to that
 /// device, with the remembered password, a password asked for, or accepted at the device.
-Future<String> openRemoteWindowFromMain(Map<dynamic, dynamic> args) async {
+Future<String> openRemoteWindowFromMain(Map<dynamic, dynamic> args) async =>
+    (await openDraggedRemoteWindowFromMain(args))['refused'] as String;
+
+/// Runs in the main window, as [openRemoteWindowFromMain]; the answer also names the window of
+/// the app that shows the session (`window`), and `left` / `top` in [args] is where that
+/// window starts - under the pointer that dragged the remote window out of its desktop
+/// (docs/DESIGN.md 3.6b).
+Future<Map<String, dynamic>> openDraggedRemoteWindowFromMain(
+    Map<dynamic, dynamic> args) async {
   final id = args['id']?.toString() ?? '';
   final remoteWindowId = args['window_id']?.toString() ?? '';
-  if (id.isEmpty || remoteWindowId.isEmpty) return translate('Failed');
+  if (id.isEmpty || remoteWindowId.isEmpty) {
+    return {'refused': translate('Failed')};
+  }
   final connToken = args['connToken']?.toString();
   if (connToken == null || connToken.isEmpty) {
     final refused = await SuperrouteAccount.instance.grantForSession(id);
-    if (refused != null) return refused;
+    if (refused != null) return {'refused': refused};
   }
+  final left = (args['left'] as num?)?.toDouble();
+  final top = (args['top'] as num?)?.toDouble();
   final width = (args['width'] as num?)?.toInt() ?? 0;
   final height = (args['height'] as num?)?.toInt() ?? 0;
   final picture = windowPictureLogicalSize(
       width, height, (args['scale'] as num?)?.toDouble());
-  await rustDeskWinManager.newRemoteWindow(
+  final opened = await rustDeskWinManager.newRemoteWindow(
     id,
     remoteWindowId,
+    position: (left != null && top != null) ? Offset(left, top) : null,
     title: args['title']?.toString() ?? '',
     connToken: (connToken == null || connToken.isEmpty) ? null : connToken,
     forceRelay: args['forceRelay'] == true,
@@ -59,7 +74,7 @@ Future<String> openRemoteWindowFromMain(Map<dynamic, dynamic> args) async {
         ? Size(picture.width, picture.height + kDesktopRemoteTabBarHeight)
         : null,
   );
-  return '';
+  return {'refused': '', 'window': opened.windowId};
 }
 
 Future<String> _openRemoteWindow(
@@ -345,6 +360,40 @@ void showRemoteWindowsDialog(String id, FFI ffi) {
             const SizedBox(height: 8),
           ],
           body(),
+          // A window can also be dragged out of the desktop (docs/DESIGN.md 3.6b); kept on
+          // this machine for every device.
+          if (canDragWindowsOut(ffi))
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () {
+                final on =
+                    bind.mainGetLocalOption(key: kOptionWindowDragOut) != 'N';
+                bind
+                    .mainSetLocalOption(
+                        key: kOptionWindowDragOut, value: on ? 'N' : '')
+                    .then((_) => update(() {}));
+              },
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 10, 4),
+                child: Row(
+                  children: [
+                    IgnorePointer(
+                      child: Checkbox(
+                        value: bind.mainGetLocalOption(
+                                key: kOptionWindowDragOut) !=
+                            'N',
+                        onChanged: (_) {},
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(translate('window-drag-out-option'),
+                          style: const TextStyle(fontSize: 13)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
       actions: [

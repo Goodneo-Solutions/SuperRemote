@@ -2635,6 +2635,12 @@ impl<T: InvokeUiSession> Remote<T> {
                         self.handler.window_list(&list);
                     }
                 }
+                Some(message::Union::WindowDrag(drag)) => {
+                    // SuperRemote: only the device's answer is of use here.
+                    if drag.taken {
+                        self.handler.window_drag(&drag);
+                    }
+                }
                 Some(message::Union::PeerInfo(pi)) => {
                     self.handler.set_displays(&pi.displays);
                     self.handler.set_platform_additions(&pi.platform_additions);

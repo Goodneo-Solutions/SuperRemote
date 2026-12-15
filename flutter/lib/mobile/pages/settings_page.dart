@@ -453,14 +453,15 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
     ];
     final List<AbstractSettingsTile> shareScreenTiles = [
       SettingsTile.switchTile(
-        title: Text(translate('Deny LAN discovery')),
-        initialValue: _denyLANDiscovery,
+        // SuperRemote: said the positive way (docs/DESIGN.md 3.9).
+        title: Text(translate('lan-discoverable-option')),
+        initialValue: !_denyLANDiscovery,
         onToggle: isOptionFixed(kOptionEnableLanDiscovery)
             ? null
             : (v) async {
                 await bind.mainSetOption(
                     key: kOptionEnableLanDiscovery,
-                    value: bool2option(kOptionEnableLanDiscovery, !v));
+                    value: bool2option(kOptionEnableLanDiscovery, v));
                 final newValue = !option2bool(kOptionEnableLanDiscovery,
                     await bind.mainGetOption(key: kOptionEnableLanDiscovery));
                 setState(() {
@@ -1293,8 +1294,12 @@ void showAbout(OverlayDialogManager dialogManager) {
     return CustomAlertDialog(
       title: Text(translate('About RustDesk')),
       content: Wrap(direction: Axis.vertical, spacing: 10, children: [
-        Text('${translate('Version')}: $kSuperRemoteVersion'),
-        Text('${translate('Based on RustDesk')} $version'),
+        Text('${translate('Version')}: $version'),
+        if (basedOnRustDeskLine(translate('Based on RustDesk'),
+                bind.mainGetRustdeskVersion()) !=
+            null)
+          Text(basedOnRustDeskLine(translate('Based on RustDesk'),
+              bind.mainGetRustdeskVersion())!),
         for (final link in [
           ('${translate('Website')}: $kSuperRemoteWebsiteLabel', kSuperRemoteWebsite),
           (translate('Privacy Policy'), kSuperRemotePrivacyUrl),
