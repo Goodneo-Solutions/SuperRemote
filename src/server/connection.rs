@@ -402,6 +402,10 @@ pub struct Connection<'a> {
     /// filled in by the look that was still under way.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     window_press: Arc<Mutex<(u64, Option<window_service::Press>)>>,
+    /// SuperRemote: where the controller's pointer was last moved to, in the units presses
+    /// are looked up in.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    window_pointer: Mutex<(i32, i32)>,
     terminal: bool,
     port_forward_socket: Option<Framed<TcpStream, BytesCodec>>,
     port_forward_mux: Option<super::port_forward_mux::PortForwardMux>,
@@ -664,6 +668,8 @@ impl Connection<'_> {
             window_slot: None,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             window_press: Default::default(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            window_pointer: Default::default(),
             terminal: false,
             port_forward_socket: None,
             port_forward_mux: None,
@@ -2770,6 +2776,12 @@ impl Connection<'_> {
         }
         let buttons = me.mask >> 3;
         let evt_type = me.mask & crate::input::MOUSE_TYPE_MASK;
+        // A press carries no position of its own (a controller sends the place with the
+        // moves and the button alone): where the pointer is, is where it was last moved to.
+        if evt_type == crate::input::MOUSE_TYPE_MOVE {
+            *self.window_pointer.lock().unwrap() = (me.x, me.y);
+            return;
+        }
         if buttons != crate::input::MOUSE_BUTTON_LEFT {
             return;
         }
@@ -2784,10 +2796,18 @@ impl Connection<'_> {
                 press.1 = None;
                 press.0
             };
-            let (x, y) = (me.x, me.y);
+            let (x, y) = if (me.x, me.y) != (0, 0) {
+                (me.x, me.y)
+            } else {
+                *self.window_pointer.lock().unwrap()
+            };
             let slot = self.window_press.clone();
             std::thread::spawn(move || {
                 let found = window_service::press_at(x, y);
+                log::debug!(
+                    "window drag: press at ({}, {}) is on {:?}",
+                    x, y, found.as_ref().map(|p| (&p.window.app, p.window.id))
+                );
                 let mut press = slot.lock().unwrap();
                 if press.0 == number {
                     press.1 = found;
@@ -2803,15 +2823,36 @@ impl Connection<'_> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     async fn take_dragged_window(&mut self) {
         let press = self.window_press.lock().unwrap().1.take();
+        // Each way this ends is written down: a drag that takes nothing shows nothing on
+        // either machine, and the reason is only known here.
+        match press.as_ref() {
+            Some(p) => log::info!(
+                "window drag: asked; the press at ({}, {}) held '{}' [{}] at ({}, {}) {}x{}",
+                p.x, p.y, p.window.app, p.window.id, p.window.x, p.window.y, p.window.width, p.window.height
+            ),
+            None => log::info!("window drag: asked; no window was under the press"),
+        }
         let found = match press {
             Some(press) => tokio::task::spawn_blocking(move || {
-                window_service::dragged(&press).map(|now| (press, now))
+                let now = window_service::dragged(&press);
+                match (&now, window_service::by_id(press.window.id)) {
+                    (Some(_), _) => {}
+                    (None, Some(w)) => log::info!(
+                        "window drag: the window did not follow the pointer: now at ({}, {}) {}x{}, minimized {}",
+                        w.x, w.y, w.width, w.height, w.minimized
+                    ),
+                    (None, None) => log::info!("window drag: the window is gone"),
+                }
+                now.map(|now| (press, now))
             })
             .await
             .ok()
             .flatten(),
             None => None,
         };
+        if let Some((_, now)) = found.as_ref() {
+            log::info!("window drag: gives '{}' [{}], now at ({}, {})", now.app, now.id, now.x, now.y);
+        }
         let mut answer = WindowDrag {
             taken: true,
             ..Default::default()

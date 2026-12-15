@@ -1240,6 +1240,10 @@ class RustdeskImpl {
   }
 
   // SuperRemote: none of these has a browser side (docs/DESIGN.md 3.6b, 3.10).
+  Future<void> mainSrTrace({required String line, dynamic hint}) {
+    return Future.value();
+  }
+
   Future<void> sessionWindowDragTake(
       {required UuidValue sessionId, dynamic hint}) {
     throw UnimplementedError("sessionWindowDragTake");

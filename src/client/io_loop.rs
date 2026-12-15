@@ -2638,6 +2638,10 @@ impl<T: InvokeUiSession> Remote<T> {
                 Some(message::Union::WindowDrag(drag)) => {
                     // SuperRemote: only the device's answer is of use here.
                     if drag.taken {
+                        log::info!(
+                            "window drag: the device answered with {}",
+                            drag.window.as_ref().map(|w| format!("'{}' [{}]", w.app, w.id)).unwrap_or_else(|| "no window".to_owned())
+                        );
                         self.handler.window_drag(&drag);
                     }
                 }

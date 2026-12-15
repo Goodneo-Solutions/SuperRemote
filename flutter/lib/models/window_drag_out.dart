@@ -46,6 +46,9 @@ class WindowDragOut {
   final InputModel input;
 
   _Stage _stage = _Stage.idle;
+
+  /// How far outside the picture the pointer has been since the press, for the log.
+  double _farthest = 0;
   Timer? _giveUp;
   DraggedWindow? _window;
 
@@ -79,6 +82,7 @@ class WindowDragOut {
     _giveUp?.cancel();
     _giveUp = null;
     _stage = _Stage.idle;
+    _farthest = 0;
     _window = null;
     _localWindow = null;
     _released = false;
@@ -87,13 +91,39 @@ class WindowDragOut {
 
   void dispose() => _reset();
 
+  /// Why a press of the left button cannot take a window, or null when it can.
+  String? get _whyNot {
+    final ffi = _ffi;
+    if (ffi == null) return 'no session';
+    if (kWindowId == null) return 'not a session window';
+    if (!isDesktop || isWeb) return 'not the desktop app';
+    if (ffi.connType != ConnType.defaultConn) return 'not a desktop session';
+    if (ffi.isWindowSession) return 'a window session';
+    if (ffi.ffiModel.pi.platformAdditions['sr_window_drag'] != true) {
+      return 'the device does not offer it';
+    }
+    if (!ffi.ffiModel.keyboard) return 'no keyboard and mouse permission';
+    if (ffi.ffiModel.viewOnly) return 'view only';
+    if (input.relativeMouseMode.value) return 'relative mouse mode';
+    if (bind.mainGetLocalOption(key: kOptionWindowDragOut) == 'N') {
+      return 'turned off in the settings';
+    }
+    return null;
+  }
+
+  void _trace(String what) => bind.mainSrTrace(line: 'window drag: $what');
+
   void onDown(PointerDownEvent e) {
     _reset();
     if (e.kind != PointerDeviceKind.mouse ||
-        e.buttons != kPrimaryMouseButton ||
-        !_enabled) {
+        e.buttons != kPrimaryMouseButton) {
       return;
     }
+    if (!_enabled) {
+      _trace('press not armed: $_whyNot');
+      return;
+    }
+    _trace('press armed at ${e.position}');
     _stage = _Stage.armed;
     _pointer = e.position;
     _frame = null;
@@ -111,7 +141,9 @@ class WindowDragOut {
     if (_stage == _Stage.idle) return false;
     _pointer = e.position;
     if (_stage == _Stage.armed) {
-      if (_outside(e.position) > kWindowDragOutDistance) {
+      final outside = _outside(e.position);
+      if (outside > _farthest) _farthest = outside;
+      if (outside > kWindowDragOutDistance) {
         _stage = _Stage.asked;
         bind.sessionWindowDragTake(sessionId: input.sessionId);
         _giveUp = Timer(kWindowDragOutAnswerTimeout, () {
@@ -135,6 +167,7 @@ class WindowDragOut {
       case _Stage.idle:
         return false;
       case _Stage.armed:
+        _trace('let go inside the picture, at most ${_farthest.toStringAsFixed(0)} outside it');
         _reset();
         return false;
       case _Stage.asked:

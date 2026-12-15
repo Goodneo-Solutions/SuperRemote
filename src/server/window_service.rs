@@ -302,6 +302,11 @@ fn follows(press: &Press, now: &WindowInfo) -> bool {
         && (now.width, now.height) == (press.window.width, press.window.height)
 }
 
+/// A window as it is now, by its id.
+pub fn by_id(id: WindowId) -> Option<WindowInfo> {
+    backend::info(id)
+}
+
 /// The pressed window as it is now, when it has been following the pointer.
 pub fn dragged(press: &Press) -> Option<WindowInfo> {
     let now = backend::info(press.window.id)?;

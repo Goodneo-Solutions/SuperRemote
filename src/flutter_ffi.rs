@@ -244,8 +244,15 @@ pub fn session_window_action(session_id: SessionID, width: i32, height: i32, foc
 /// SuperRemote: a desktop session's pointer left the picture with the left button held. The
 /// answer is the session event `window_drag` (`window` as JSON; an empty `id` when no window
 /// was following the pointer). A device that does not know the request gives no answer.
+/// SuperRemote: one line of the interface's own account of what it did, for the log file - a
+/// drag that takes no window shows nothing, and the reason is only known where it was decided.
+pub fn main_sr_trace(line: String) {
+    log::debug!("{}", line.chars().take(300).collect::<String>());
+}
+
 pub fn session_window_drag_take(session_id: SessionID) {
     if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        log::info!("window drag: the pointer left the picture with the button held; asking the device");
         session.request_window_drag_take();
     }
 }
