@@ -108,6 +108,9 @@ permissions from Superroute, audit, post-quantum security, device operations and
   dragged past the edge of the picture opens as a window session of its own (§3.6) under the pointer, and a
   window session dropped on its device's desktop picture is closed, the remote window put where it was
   dropped. The device decides which window the pointer holds. macOS and Windows devices; see §3.6b.
+- **SRM40 — A window session is part of the desktop session it came from (product owner 2026-12-15: "我认为是同一个
+  线程开多窗口，不应该需要再次验证密码或授权").** A window session opened from a desktop session logs in with a ticket the
+  device gave that session and asks for no password, acceptance or second factor while that session is in; see §3.6c.
 - **SRM37 — Machines on the same network (product owner 2026-12-15: "同局域网发现功能，当然每台机器可以单独关闭这个功能",
   "按你的建议").** RustDesk's search of the local network is kept and made SuperRemote's own: a port of its own,
   the machines that answer shown on the machines page and searched for by themselves, and each machine's
@@ -658,6 +661,25 @@ that does not is never asked.
   the app and ends on another display's window.
 - **Not run between two machines yet**: the device's part, the controller's rules and the messages are
   covered by unit tests; the gesture itself needs a run on macOS and on Windows.
+
+### 3.6c A window session is part of the desktop session it came from (SRM40, 2026-12-15)
+
+Product owner 2026-12-15: "我认为是同一个线程开多窗口，不应该需要再次验证密码或授权". A window session
+opened from a desktop session - dragged out (§3.6b) or chosen from the window list (§3.6) - asks for no
+password, no acceptance at the device and no second factor of its own.
+
+- The device gives each authorized desktop session a ticket: 32 random bytes, one per connection and
+  controller, sent only over that encrypted session, in `WindowDrag.ticket` (with a window that was
+  taken) and in `WindowList.ticket`.
+- The controller keeps it in the session and passes it on in the connection token to the window
+  session, which sends it as `LoginRequest.window_ticket` with its `window_id`.
+- The device lets such a login in while the connection the ticket belongs to is authorized and the
+  login names the same controller ID; nothing else is checked and nothing is asked. When that
+  connection ends the ticket is forgotten, and a window session still open goes on as it is; one that
+  connects again after that logs in as any new session.
+- A ticket admits only a window session (`window_id` not 0) of the desktop kind, never a file
+  transfer, terminal, tunnel or a desktop session.
+- Older controllers send no ticket and log in as before; older devices send none.
 
 ### 3.7 Voice in a session (SRM34, settled 2026-12-09; the browser's side built 2026-12-10 on branch `help-voice-design`, the app's on branch `help-app`)
 

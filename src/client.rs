@@ -2896,6 +2896,9 @@ struct ConnToken {
     password: Vec<u8>,
     password_source: PasswordSource,
     session_id: u64,
+    /// SuperRemote (DESIGN.md 3.6c): the device's ticket for window sessions of this session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    window_ticket: Vec<u8>,
 }
 
 /// Login config handler for [`Client`].
@@ -2962,6 +2965,9 @@ pub struct LoginConfigHandler {
     /// SuperRemote: the device's window this session carries; 0 for every other session. Such a
     /// session is a connection of its own to the peer, beside the desktop session's.
     pub window_id: u64,
+    /// SuperRemote (DESIGN.md 3.6c): the ticket the device gave this session for the window
+    /// sessions opened from it; in a window session, the ticket it logs in with.
+    pub window_ticket: Vec<u8>,
 }
 
 impl Deref for LoginConfigHandler {
@@ -3051,6 +3057,7 @@ impl LoginConfigHandler {
             sid = token.session_id;
             self.password = token.password; // use as last password
             self.password_source = token.password_source;
+            self.window_ticket = token.window_ticket;
         }
         if sid == 0 {
             sid = rand::random();
@@ -3982,6 +3989,9 @@ impl LoginConfigHandler {
         // SuperRemote: a session of one window is an ordinary desktop login that names the window.
         if self.conn_type == ConnType::DEFAULT_CONN {
             lr.window_id = self.window_id;
+            if self.window_id != 0 {
+                lr.window_ticket = self.window_ticket.clone().into();
+            }
         }
         match self.conn_type {
             ConnType::FILE_TRANSFER => lr.set_file_transfer(FileTransfer {
@@ -4061,13 +4071,14 @@ impl LoginConfigHandler {
     }
 
     pub fn get_conn_token(&self) -> Option<String> {
-        if self.password.is_empty() {
+        if self.password.is_empty() && self.window_ticket.is_empty() {
             return None;
         }
         serde_json::to_string(&ConnToken {
             password: self.password.clone(),
             password_source: self.password_source.clone(),
             session_id: self.session_id,
+            window_ticket: self.window_ticket.clone(),
         })
         .ok()
     }
@@ -4970,7 +4981,13 @@ pub async fn handle_hash(
 
     let password = if password.is_empty() {
         // login without password, the remote side can click accept
-        if !request_approval {
+        // SuperRemote (DESIGN.md 3.6c): a window session with its desktop session's ticket is
+        // let in by the ticket, so it asks for no password.
+        let ticketed = {
+            let lc = lc.read().unwrap();
+            lc.window_id != 0 && !lc.window_ticket.is_empty()
+        };
+        if !request_approval && !ticketed {
             interface.msgbox("input-password", "Password Required", "", "");
         }
         Vec::new()

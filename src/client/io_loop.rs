@@ -2632,12 +2632,18 @@ impl<T: InvokeUiSession> Remote<T> {
                 Some(message::Union::WindowList(list)) => {
                     // SuperRemote: only an answer is of use here; a request is the device's to take.
                     if !list.request {
+                        if !list.ticket.is_empty() {
+                            self.handler.lc.write().unwrap().window_ticket = list.ticket.to_vec();
+                        }
                         self.handler.window_list(&list);
                     }
                 }
                 Some(message::Union::WindowDrag(drag)) => {
                     // SuperRemote: only the device's answer is of use here.
                     if drag.taken {
+                        if !drag.ticket.is_empty() {
+                            self.handler.lc.write().unwrap().window_ticket = drag.ticket.to_vec();
+                        }
                         log::info!(
                             "window drag: the device answered with {}",
                             drag.window.as_ref().map(|w| format!("'{}' [{}]", w.app, w.id)).unwrap_or_else(|| "no window".to_owned())

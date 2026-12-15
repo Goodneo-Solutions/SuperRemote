@@ -98,6 +98,10 @@ message LoginRequest {
   string provider_grant = 100;
   // SuperRemote: a session of this one window of the device (DESIGN.md 3.6); 0 = the desktop.
   uint64 window_id = 101;
+  // SuperRemote: with `window_id`, the ticket the device gave the desktop session this window
+  // was opened from (WindowDrag.ticket, WindowList.ticket): the session is let in as long as
+  // that desktop session is, without a password or an acceptance of its own (DESIGN.md 3.6c).
+  bytes window_ticket = 102;
 }
 
 message Terminal {
@@ -846,6 +850,8 @@ message WindowList {
   bool request = 1;
   bool supported = 2;
   repeated WindowEntry windows = 3;
+  // SuperRemote: a ticket for the window sessions opened from this session (LoginRequest.window_ticket).
+  bytes ticket = 4;
 }
 
 // SuperRemote: what a window session asks of its window.
@@ -879,6 +885,9 @@ message WindowDrag {
   uint64 window_id = 8;
   int32 x = 9;
   int32 y = 10;
+  // Device, with `taken` and a window: a ticket for the window session that shows it
+  // (LoginRequest.window_ticket).
+  bytes ticket = 11;
 }
 
 message PublicKey {

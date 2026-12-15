@@ -402,6 +402,8 @@ pub struct Connection<'a> {
     /// filled in by the look that was still under way.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     window_press: Arc<Mutex<(u64, Option<window_service::Press>)>>,
+    /// SuperRemote: let in by the ticket of a desktop session of this device (DESIGN.md 3.6c).
+    window_ticketed: bool,
     /// SuperRemote: where the controller's pointer was last moved to, in the units presses
     /// are looked up in.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -670,6 +672,7 @@ impl Connection<'_> {
             window_press: Default::default(),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             window_pointer: Default::default(),
+            window_ticketed: false,
             terminal: false,
             port_forward_socket: None,
             port_forward_mux: None,
@@ -2024,7 +2027,11 @@ impl Connection<'_> {
         if self.authorized {
             return true;
         }
-        if self.require_2fa.is_some() && !self.is_recent_session(true) && !self.from_switch {
+        if self.require_2fa.is_some()
+            && !self.window_ticketed
+            && !self.is_recent_session(true)
+            && !self.from_switch
+        {
             self.require_2fa.as_ref().map(|totp| {
                 let bot = crate::auth_2fa::TelegramBot::get();
                 let bot = match bot {
@@ -2857,6 +2864,9 @@ impl Connection<'_> {
             taken: true,
             ..Default::default()
         };
+        if found.is_some() {
+            answer.ticket = window_tickets::issue(self.inner.id(), &self.lr.my_id).into();
+        }
         if let Some((press, now)) = found {
             let back = |mask: i32| MouseEvent {
                 mask,
@@ -3562,6 +3572,29 @@ impl Connection<'_> {
             // SuperRemote (SRM19): a session grant from the device's provider opens the session for that
             // account without a password; a grant that does not fit is refused and never falls back to the
             // password; and a bound device takes a password only where its owner allows it.
+            // SuperRemote (DESIGN.md 3.6c): a window session opened from a desktop session of
+            // this device that is still in is part of it - no password, acceptance or second
+            // factor of its own. The ticket is the desktop session's, sent to it alone.
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if lr.window_id != 0
+                && !lr.window_ticket.is_empty()
+                && self.is_remote()
+            {
+                if let Some(parent) = window_tickets::redeem(&lr.window_ticket[..], &lr.my_id) {
+                    log::info!(
+                        "window session of window {} let in by the ticket of connection #{}",
+                        lr.window_id,
+                        parent
+                    );
+                    self.window_ticketed = true;
+                    if !self.send_logon_response_and_keep_alive().await {
+                        return false;
+                    }
+                    self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
+                    return true;
+                }
+                log::info!("window session of window {}: its ticket is not valid", lr.window_id);
+            }
             let admission = if self.is_recent_session(false) {
                 // The same session reconnecting was admitted before.
                 crate::provider::Admission::Password
@@ -3771,6 +3804,7 @@ impl Connection<'_> {
                             }
                         })
                         .collect(),
+                    ticket: window_tickets::issue(self.inner.id(), &self.lr.my_id).into(),
                     ..Default::default()
                 });
                 self.send(msg_out).await;
@@ -8947,5 +8981,130 @@ mod test {
         // is all three fields, and either of those is someone else's screen to lock.
         assert!(!replaced_by(&conn(3, remote, key(8, "peer")), 2, &mine));
         assert!(!replaced_by(&conn(3, remote, key(7, "other")), 2, &mine));
+    }
+}
+
+/// SuperRemote (DESIGN.md 3.6c): the tickets desktop sessions of this device hand their
+/// controllers, so that a window session opened from one is let in as part of it. A ticket is
+/// 32 random bytes, one per connection, good for the controller it was given to while that
+/// connection is authorized and no longer: it goes with the connection.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) mod window_tickets {
+    use super::{AuthConnType, AUTHED_CONNS};
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    struct Ticket {
+        connection: i32,
+        controller: String,
+    }
+
+    lazy_static::lazy_static! {
+        static ref TICKETS: Mutex<HashMap<Vec<u8>, Ticket>> = Default::default();
+    }
+
+    fn alive(connection: i32) -> bool {
+        AUTHED_CONNS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.conn_id == connection && c.conn_type == AuthConnType::Remote)
+    }
+
+    fn forget_ended(tickets: &mut HashMap<Vec<u8>, Ticket>) {
+        tickets.retain(|_, t| alive(t.connection));
+    }
+
+    /// The ticket of an authorized connection for its controller; the same one while it lasts.
+    pub fn issue(connection: i32, controller: &str) -> Vec<u8> {
+        let mut tickets = TICKETS.lock().unwrap();
+        forget_ended(&mut tickets);
+        if let Some((ticket, _)) = tickets
+            .iter()
+            .find(|(_, t)| t.connection == connection && t.controller == controller)
+        {
+            return ticket.clone();
+        }
+        let ticket: Vec<u8> = (0..32).map(|_| hbb_common::rand::random::<u8>()).collect();
+        tickets.insert(
+            ticket.clone(),
+            Ticket {
+                connection,
+                controller: controller.to_owned(),
+            },
+        );
+        ticket
+    }
+
+    /// The connection whose ticket this is, when it is still authorized and was given to this
+    /// controller.
+    pub fn redeem(ticket: &[u8], controller: &str) -> Option<i32> {
+        let mut tickets = TICKETS.lock().unwrap();
+        forget_ended(&mut tickets);
+        let t = tickets.get(ticket)?;
+        if t.controller != controller {
+            return None;
+        }
+        Some(t.connection)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::{AuthedConn, SessionKey};
+        use super::*;
+
+        fn authorize(connection: i32) {
+            let (sender, _) = hbb_common::tokio::sync::mpsc::unbounded_channel();
+            AUTHED_CONNS.lock().unwrap().push(AuthedConn {
+                conn_id: connection,
+                conn_type: AuthConnType::Remote,
+                session_key: SessionKey {
+                    peer_id: "controller".to_owned(),
+                    name: String::new(),
+                    session_id: 1,
+                },
+                sender,
+                printer: false,
+            });
+        }
+
+        fn end(connection: i32) {
+            AUTHED_CONNS.lock().unwrap().retain(|c| c.conn_id != connection);
+        }
+
+        #[test]
+        fn a_ticket_lets_in_its_controller_while_its_session_is_in() {
+            let connection = 910_001;
+            authorize(connection);
+            let ticket = issue(connection, "controller");
+            assert_eq!(ticket.len(), 32);
+            assert_eq!(issue(connection, "controller"), ticket);
+            assert_eq!(redeem(&ticket, "controller"), Some(connection));
+            assert_eq!(redeem(&ticket, "controller"), Some(connection));
+            assert_eq!(redeem(&ticket, "someone else"), None);
+            end(connection);
+            assert_eq!(redeem(&ticket, "controller"), None);
+        }
+
+        #[test]
+        fn a_ticket_of_no_authorized_session_lets_nobody_in() {
+            let ticket = issue_unchecked(910_002, "controller");
+            assert_eq!(redeem(&ticket, "controller"), None);
+            assert_eq!(redeem(&[0u8; 32], "controller"), None);
+            assert_eq!(redeem(&[], "controller"), None);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn issue_unchecked(connection: i32, controller: &str) -> Vec<u8> {
+        let ticket: Vec<u8> = (0..32).map(|_| hbb_common::rand::random::<u8>()).collect();
+        TICKETS.lock().unwrap().insert(
+            ticket.clone(),
+            Ticket {
+                connection,
+                controller: controller.to_owned(),
+            },
+        );
+        ticket
     }
 }
