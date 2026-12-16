@@ -50,6 +50,8 @@ const val RES_FAILED = -100
 // Flutter channel
 const val START_ACTION = "start_action"
 const val GET_START_ON_BOOT_OPT = "get_start_on_boot_opt"
+// SuperRemote (SRM42): who installed the app; Google Play installs never check for updates.
+const val GET_INSTALLER_PACKAGE = "get_installer_package"
 const val SET_START_ON_BOOT_OPT = "set_start_on_boot_opt"
 const val SYNC_APP_DIR_CONFIG_PATH = "sync_app_dir"
 const val PICK_IMPORT_FILES = "pick_import_files"

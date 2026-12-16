@@ -5,7 +5,8 @@ use hbb_common::{
 use std::{io::Read, path::Path};
 
 const UPDATE_SIDECAR_MAX_BYTES: u64 = 1024 * 1024;
-const PUBLIC_MACOS_BUNDLE_ID: &str = "com.carriez.rustdesk";
+// SuperRemote (SRM42): the download center's macOS app updates as package "superremote".
+const PUBLIC_MACOS_BUNDLE_ID: &str = "ca.superroute.superremote";
 const MACOS_UPDATE_USAGE: &str = "Usage: --update [update.dmg --metadata rustdesk-update.json --signature rustdesk-update.json.sig]";
 const LEGACY_UPDATE_WARNING: &str =
     "legacy offline update: signed metadata not found; release hash was not verified";
@@ -186,8 +187,8 @@ mod tests {
     #[test]
     fn resolves_public_and_custom_update_package_identity() {
         assert_eq!(
-            "rustdesk",
-            expected_update_package_id(false, Some("com.carriez.rustdesk".to_owned())).unwrap()
+            "superremote",
+            expected_update_package_id(false, Some("ca.superroute.superremote".to_owned())).unwrap()
         );
         assert_eq!(
             "com.example.rustdesk-custom",

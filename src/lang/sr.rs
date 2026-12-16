@@ -933,6 +933,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("window-drag-out-option", "Prevucite prozor izvan radne površine da biste ga otvorili zasebno, a nazad na radnu površinu da biste ga vratili"),
         ("On this network", "Na ovoj mreži"),
         ("lan-discoverable-option", "Dozvoli računarima na ovoj mreži da pronađu ovaj računar"),
+        ("auto-update-option", "Automatski instaliraj nove verzije kada nijedna sesija nije otvorena"),
         ("Open SSH", "Otvori SSH"),
         ("ssh-user-tip", "Unesite korisničko ime na uređaju: samo slova, cifre i . _ - @."),
         ("debug-ports-tip", "Mapirajte port uređaja na slobodan lokalni port:"),

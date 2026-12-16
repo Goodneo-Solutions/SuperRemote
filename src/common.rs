@@ -92,6 +92,10 @@ pub mod input {
 
 lazy_static::lazy_static! {
     pub static ref SOFTWARE_UPDATE_URL: Arc<Mutex<String>> = Default::default();
+    /// The version the download center's list offers, while `SOFTWARE_UPDATE_URL` is set (SRM42).
+    pub static ref SOFTWARE_UPDATE_VERSION: Arc<Mutex<String>> = Default::default();
+    /// The verified artifact of that version for this machine (SRM42): Android and Linux open it.
+    pub static ref SOFTWARE_UPDATE_ARTIFACT_URL: Arc<Mutex<String>> = Default::default();
     pub static ref DEVICE_ID: Arc<Mutex<String>> = Default::default();
     pub static ref DEVICE_NAME: Arc<Mutex<String>> = Default::default();
     static ref PUBLIC_IPV6_ADDR: Arc<Mutex<(Option<SocketAddr>, Option<Instant>)>> = Default::default();
@@ -1069,72 +1073,44 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
     }
 }
 
-/// SuperRemote: the app never asks anyone whether a newer version exists. RustDesk's check posted
-/// the OS, its version, the architecture and a machine fingerprint to api.rustdesk.com, and the
-/// answer pointed at RustDesk's own builds. New SuperRemote versions come from the stores and the
-/// Superroute download center.
+/// SuperRemote (docs/DESIGN.md SRM42, amending SRM25): whether the Superroute download center
+/// has a newer version, asked in the background. The request is a plain GET of the download
+/// center's list (`update_metadata::UPDATE_LIST_URL`): no query, nothing about the machine.
+/// RustDesk's check (OS, version, architecture and a machine fingerprint to api.rustdesk.com)
+/// stays gone. Store builds never check.
 pub fn check_software_update() {
-    clear_software_update_url();
+    if update_artifact_query().is_none() {
+        clear_software_update_url();
+        return;
+    }
+    std::thread::spawn(|| {
+        if let Err(e) = do_check_software_update() {
+            log::info!("Update check: {}", e);
+        }
+    });
 }
 
-pub(crate) fn release_id_from_update_url(update_url: &str) -> ResultType<String> {
-    let url = url::Url::parse(update_url)?;
-    if url.scheme() != "https" || url.host_str() != Some("github.com") {
-        bail!(
-            "Update URL is not a GitHub HTTPS release URL: {}",
-            update_url
-        );
-    }
-    if url_has_explicit_port(update_url)
-        || url.port().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
+/// The artifact this build updates to, or none where the download center does not update it
+/// (iOS, an Android app from Google Play is decided by the Android side before asking).
+pub(crate) fn update_artifact_query() -> Option<crate::update_metadata::UpdateArtifactQuery<'static>> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        bail!(
-            "Update URL must not contain credentials or an explicit port: {}",
-            update_url
-        );
+        // Only the .exe is built; RustDesk's .msi is not.
+        let query = crate::updater::current_update_artifact_query(false);
+        (query.format != "unknown").then_some(query)
     }
-    if url.query().is_some() || url.fragment().is_some() {
-        bail!(
-            "Update URL must not contain query or fragment: {}",
-            update_url
-        );
-    }
-
-    let Some(segments) = url.path_segments() else {
-        bail!("Update URL has no path: {}", update_url);
-    };
-    let segments = segments.collect::<Vec<_>>();
-    let release_id = match segments.as_slice() {
-        ["rustdesk", "rustdesk", "releases", "tag", release_id] => *release_id,
-        ["rustdesk", "rustdesk", "releases", "tag", release_id, ""] => *release_id,
-        _ => bail!(
-            "Update URL is not a RustDesk release tag URL: {}",
-            update_url
-        ),
-    };
-    if release_id.is_empty()
-        || release_id == "."
-        || release_id == ".."
-        || release_id.contains([' ', '/', '\\', '?', '#'])
-        || release_id.contains('%')
+    #[cfg(target_os = "android")]
     {
-        bail!("Update URL has no release id: {}", update_url);
+        Some(crate::update_metadata::UpdateArtifactQuery {
+            platform: "android",
+            arch: std::env::consts::ARCH,
+            format: "apk",
+        })
     }
-    Ok(release_id.to_owned())
-}
-
-pub(crate) fn url_has_explicit_port(raw_url: &str) -> bool {
-    let Some((_, rest)) = raw_url.split_once("://") else {
-        return false;
-    };
-    let authority = rest
-        .split(|c| matches!(c, '/' | '?' | '#'))
-        .next()
-        .unwrap_or_default();
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    host_port.rsplit_once(':').is_some()
+    #[cfg(target_os = "ios")]
+    {
+        None
+    }
 }
 
 pub(crate) fn display_version_from_release_id(release_id: &str) -> ResultType<String> {
@@ -1158,13 +1134,45 @@ pub(crate) fn display_version_from_release_id(release_id: &str) -> ResultType<St
 fn clear_software_update_url() {
     let mut update_url = SOFTWARE_UPDATE_URL.lock().unwrap();
     *update_url = String::new();
+    SOFTWARE_UPDATE_VERSION.lock().unwrap().clear();
+    SOFTWARE_UPDATE_ARTIFACT_URL.lock().unwrap().clear();
 }
 
 
-/// SuperRemote: no request is made (see `check_software_update`); there is never an update URL.
+/// Fetches and checks the download center's list (both signatures, a higher version, an artifact
+/// of this platform on the download center). A newer version sets `SOFTWARE_UPDATE_URL` to the
+/// list's address and `SOFTWARE_UPDATE_VERSION` to its version, and tells the interface.
 pub fn do_check_software_update() -> hbb_common::ResultType<()> {
-    clear_software_update_url();
-    bail!("SuperRemote does not check for software updates")
+    let Some(query) = update_artifact_query() else {
+        clear_software_update_url();
+        return Ok(());
+    };
+    match crate::update_metadata::fetch_verified_update(query) {
+        Ok(artifact) => {
+            *SOFTWARE_UPDATE_VERSION.lock().unwrap() = artifact.version.clone();
+            *SOFTWARE_UPDATE_ARTIFACT_URL.lock().unwrap() = artifact.url.clone();
+            *SOFTWARE_UPDATE_URL.lock().unwrap() = crate::update_metadata::UPDATE_LIST_URL.to_owned();
+            #[cfg(feature = "flutter")]
+            {
+                let mut m = HashMap::new();
+                m.insert("name", "check_software_update_finish");
+                m.insert("url", crate::update_metadata::UPDATE_LIST_URL);
+                m.insert("version", artifact.version.as_str());
+                if let Ok(data) = serde_json::to_string(&m) {
+                    let _ = crate::flutter::push_global_event(crate::flutter::APP_TYPE_MAIN, data);
+                }
+            }
+            Ok(())
+        }
+        Err(e) if crate::update_metadata::is_not_newer(&e) => {
+            clear_software_update_url();
+            Ok(())
+        }
+        Err(e) => {
+            clear_software_update_url();
+            Err(e)
+        }
+    }
 }
 
 #[inline]
@@ -3257,36 +3265,9 @@ mod tests {
     }
 
     #[test]
-    fn parses_stable_rustdesk_release_url() {
-        let update_url = "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6";
-
-        assert_eq!(release_id_from_update_url(update_url).unwrap(), "v1.4.6");
+    fn only_stable_release_ids_name_a_version() {
         assert_eq!(display_version_from_release_id("v1.4.6").unwrap(), "1.4.6");
-        assert_eq!(
-            release_id_from_update_url(&format!("{update_url}/")).unwrap(),
-            "v1.4.6"
-        );
-    }
-
-    #[test]
-    fn rejects_untrusted_release_urls_and_unstable_versions() {
-        for update_url in [
-            "http://github.com/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://github.com:8443/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://github.com:443/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://user@github.com/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://example.com/rustdesk/rustdesk/releases/tag/v1.4.6",
-            "https://github.com/other/rustdesk/releases/tag/v1.4.6",
-            "https://github.com/rustdesk/other/releases/tag/v1.4.6",
-            "https://github.com/rustdesk/rustdesk/releases/download/v1.4.6/rustdesk.exe",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6?x=1",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6#asset",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1.4.6/extra",
-            "https://github.com/rustdesk/rustdesk/releases/tag/v1%2F4%2F6",
-            "https://github.com/rustdesk/rustdesk/releases/tag/%2e%2e",
-        ] {
-            assert!(release_id_from_update_url(update_url).is_err());
-        }
+        assert_eq!(display_version_from_release_id("0.6.0").unwrap(), "0.6.0");
         for release_id in ["v1.4.6-rc1", "nightly", "v9223372036854775807.1.1"] {
             assert!(display_version_from_release_id(release_id).is_err());
         }

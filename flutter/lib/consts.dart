@@ -190,6 +190,8 @@ const String kOptionEnablePortForwardMux = "enable-port-forward-mux";
 const String kOptionAllowAlwaysSoftwareRender = "allow-always-software-render";
 const String kOptionEnableCheckUpdate = "enable-check-update";
 const String kOptionAllowAutoUpdate = "allow-auto-update";
+// SuperRemote (SRM42): automatic update from the download center, on unless "N".
+const String kOptionEnableAutoUpdate = "enable-auto-update";
 const String kOptionAllowRemoveWallpaper = "allow-remove-wallpaper";
 const String kOptionStopService = "stop-service";
 const String kOptionDirectxCapture = "enable-directx-capture";
@@ -503,6 +505,8 @@ const kAndroid13Notification = "android.permission.POST_NOTIFICATIONS";
 class AndroidChannel {
   static final kStartAction = "start_action";
   static final kGetStartOnBootOpt = "get_start_on_boot_opt";
+  // SuperRemote (SRM42): who installed the app.
+  static final kGetInstallerPackage = "get_installer_package";
   static final kSetStartOnBootOpt = "set_start_on_boot_opt";
   static final kSyncAppDirConfigPath = "sync_app_dir";
   static final kPickImportFiles = "pick_import_files";

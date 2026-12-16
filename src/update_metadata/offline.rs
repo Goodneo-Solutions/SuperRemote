@@ -1,7 +1,8 @@
 use super::{
-    verify_update_metadata_with_options, ArtifactUrlPolicy, MetadataRequirements, TrustedUpdateKey,
-    UpdateArtifactQuery, VerificationOptions, VerifiedUpdateArtifact,
+    verify_update_metadata_with_options, ArtifactUrlPolicy, MetadataRequirements, UpdateArtifactQuery,
+    VerificationOptions, VerifiedUpdateArtifact, VersionRule,
 };
+use hbb_common::update_sign::TrustedKey;
 use hbb_common::{anyhow::Context, bail, ResultType};
 use serde_derive::Deserialize;
 
@@ -14,7 +15,7 @@ pub(crate) struct OfflineUpdateMetadataRequirements<'a> {
 
 pub(super) struct OfflineVerificationOptions<'a> {
     pub(super) requirements: OfflineUpdateMetadataRequirements<'a>,
-    pub(super) trusted_keys: &'a [TrustedUpdateKey],
+    pub(super) trusted_keys: &'a [TrustedKey],
 }
 
 #[derive(Deserialize)]
@@ -39,8 +40,7 @@ pub(super) fn verify_offline_update_metadata_with_options(
         signature_bytes,
         VerificationOptions {
             requirements: MetadataRequirements {
-                expected_version: &expected_version,
-                expected_release_id: &header.release_id,
+                version: VersionRule::Exact { version: &expected_version, release_id: &header.release_id },
                 artifact: options.requirements.artifact,
             },
             expected_package_id: options.requirements.expected_package_id,

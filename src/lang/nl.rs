@@ -933,6 +933,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("window-drag-out-option", "Een venster uit het bureaublad slepen om het apart te openen, en terug op het bureaublad om het terug te zetten"),
         ("On this network", "In dit netwerk"),
         ("lan-discoverable-option", "Machines in dit netwerk mogen deze machine vinden"),
+        ("auto-update-option", "Nieuwe versies automatisch installeren wanneer er geen sessie open is"),
         ("Open SSH", "SSH openen"),
         ("ssh-user-tip", "Voer de gebruikersnaam op het apparaat in: alleen letters, cijfers en . _ - @."),
         ("debug-ports-tip", "Een poort van het apparaat koppelen aan een vrije lokale poort:"),

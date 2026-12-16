@@ -1276,6 +1276,13 @@ pub fn update_from_dmg_as_root(dmg_path: &str, expected_version: &str) -> Result
     log::info!("[root-update] DMG extracted to {}", tmp_dir);
     validate_update_tree(Path::new(&src_app), None)?;
     verify_update_app_identity(Path::new(&app_bundle), Path::new(&src_app))?;
+    // SuperRemote (SRM42): the app inside is signed by Superroute's Developer ID team too.
+    if let Err(err) = crate::updater::verify_platform_signature(Path::new(&src_app)) {
+        if let Err(cleanup_err) = std::fs::remove_dir_all(&tmp_dir) {
+            log::warn!("[root-update] Failed to remove temp dir {}: {}", tmp_dir, cleanup_err);
+        }
+        return Err(err);
+    }
 
     // Bind the downloaded asset to the version returned by the update
     // service before changing plists or executing anything from the staged

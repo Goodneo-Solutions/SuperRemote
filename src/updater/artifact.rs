@@ -1,18 +1,11 @@
 use crate::{
-    common::{display_version_from_release_id, release_id_from_update_url},
-    hbbs_http::create_http_client_with_url_strict,
-    update_metadata::{UpdateArtifactQuery, UpdateMetadataRequirements, VerifiedUpdateArtifact},
+    update_metadata::{UpdateArtifactQuery, VerifiedUpdateArtifact, UPDATE_ARTIFACT_PREFIX, UPDATE_LIST_URL},
 };
 use hbb_common::{bail, ResultType};
 use std::{
-    io::Read,
     path::{Component, Path, PathBuf},
     sync::Mutex,
-    time::Duration,
 };
-
-const UPDATE_SIDECAR_HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const UPDATE_METADATA_SIDECAR_MAX_BYTES: u64 = 1024 * 1024;
 
 lazy_static::lazy_static! {
     static ref VERIFIED_UPDATE_ARTIFACT: Mutex<Option<VerifiedUpdateArtifact>> = Mutex::new(None);
@@ -65,7 +58,13 @@ pub(crate) fn current_update_format(update_msi: bool) -> &'static str {
     {
         "dmg"
     }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    // SuperRemote (SRM42): Linux updates the download center's .deb, only where it was installed
+    // from one (decided before installing, `platform::linux::installed_from_deb`).
+    #[cfg(target_os = "linux")]
+    {
+        "deb"
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         "unknown"
     }
@@ -100,94 +99,33 @@ pub fn verified_update_artifact_for_download_url(
         .ok_or_else(|| hbb_common::anyhow::anyhow!("update artifact was not verified"))
 }
 
+/// The download center's list, checked (SRM42): `update_url` is the list's address, the only one
+/// an app asks, never one a server or a setting names.
 pub(super) fn verified_update_artifact_from_release_page_url(
     update_url: &str,
     query: &UpdateArtifactQuery<'_>,
 ) -> ResultType<VerifiedUpdateArtifact> {
-    let release_id = release_id_from_update_url(update_url)?;
-    let display_version = display_version_from_release_id(&release_id)?;
-    let expected_artifact_url_prefix =
-        format!("https://github.com/rustdesk/rustdesk/releases/download/{release_id}/");
-    let metadata_url = format!("{expected_artifact_url_prefix}rustdesk-update.json");
-    let signature_url = format!("{metadata_url}.sig");
-    let metadata_bytes = fetch_update_sidecar_bytes(&metadata_url)?;
-    let signature_bytes = fetch_update_sidecar_bytes(&signature_url)?;
-    let requirements = UpdateMetadataRequirements {
-        expected_version: display_version.as_str(),
-        expected_release_id: release_id.as_str(),
-        expected_artifact_url_prefix: expected_artifact_url_prefix.as_str(),
-        artifact: *query,
-    };
-    crate::update_metadata::verify_update_metadata(&metadata_bytes, &signature_bytes, requirements)
-}
-
-fn fetch_update_sidecar_bytes(url: &str) -> ResultType<Vec<u8>> {
-    let client = create_http_client_with_url_strict(url)?;
-    let mut response = client
-        .get(url)
-        .timeout(UPDATE_SIDECAR_HTTP_REQUEST_TIMEOUT)
-        .send()?;
-    if !response.status().is_success() {
-        bail!(
-            "Failed to download update metadata sidecar: {}",
-            response.status()
-        );
+    if update_url != UPDATE_LIST_URL {
+        bail!("Update list address is not the download center's: {}", update_url);
     }
-    read_limited_response_bytes(
-        &mut response,
-        UPDATE_METADATA_SIDECAR_MAX_BYTES,
-        "Update metadata sidecar",
-    )
+    crate::update_metadata::fetch_verified_update(*query)
 }
 
-fn read_limited_response_bytes<R: Read>(
-    reader: &mut R,
-    limit: u64,
-    what: &str,
-) -> ResultType<Vec<u8>> {
-    let mut limited_reader = reader.take(limit.saturating_add(1));
-    let mut bytes = Vec::new();
-    limited_reader.read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > limit {
-        bail!("{what} exceeds maximum allowed size of {limit} bytes");
-    }
-    Ok(bytes)
-}
-
+/// Where a download of `url` is kept: only an artifact directly under the download center's
+/// address (SRM42), named as it is there.
 pub fn get_update_download_file_from_url(url: &str) -> Option<PathBuf> {
     let parsed = url::Url::parse(url).ok()?;
-    // Check the raw prefix before Url normalizes default ports.
-    if !url.starts_with("https://github.com/")
-        || parsed.scheme() != "https"
-        || parsed.host_str() != Some("github.com")
+    let filename = url.strip_prefix(UPDATE_ARTIFACT_PREFIX)?;
+    if parsed.scheme() != "https"
         || !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.port().is_some()
         || parsed.query().is_some()
         || parsed.fragment().is_some()
-    {
-        return None;
-    }
-
-    let mut segments = parsed.path_segments()?;
-    let owner = segments.next()?;
-    let repo = segments.next()?;
-    let releases = segments.next()?;
-    let download = segments.next()?;
-    let tag = segments.next()?;
-    let filename = segments.next()?;
-
-    if owner != "rustdesk"
-        || repo != "rustdesk"
-        || releases != "releases"
-        || download != "download"
-        || tag.is_empty()
-        || segments.next().is_some()
         || !is_plain_update_filename(filename)
     {
         return None;
     }
-
     Some(std::env::temp_dir().join(filename))
 }
 
@@ -212,34 +150,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn update_download_file_accepts_expected_github_asset_urls() {
+    fn update_download_file_accepts_the_download_center_artifacts() {
         let file = get_update_download_file_from_url(
-            "https://github.com/rustdesk/rustdesk/releases/download/1.4.0/rustdesk-1.4.0-x86_64.dmg",
+            "https://admin.superroute.ca/downloads/superremote/SuperRemote-0.6.0-windows-x64.exe",
         )
-        .expect("valid GitHub release asset URL");
-
-        assert_eq!(
-            file.file_name().and_then(|name| name.to_str()),
-            Some("rustdesk-1.4.0-x86_64.dmg")
-        );
+        .expect("valid download center artifact URL");
+        assert_eq!(file.file_name().and_then(|name| name.to_str()), Some("SuperRemote-0.6.0-windows-x64.exe"));
     }
 
     #[test]
     fn update_download_file_rejects_untrusted_or_malformed_urls() {
         for url in [
-            "http://github.com/rustdesk/rustdesk/releases/download/1/rustdesk.exe",
-            "https://example.com/rustdesk.exe",
-            "https://github.com/other/project/releases/download/1/rustdesk.exe",
-            "https://github.com/rustdesk/rustdesk/releases/download/1/",
-            "https://github.com/rustdesk/rustdesk/releases/download/1/nested/rustdesk.exe",
-            "https://github.com/rustdesk/rustdesk/releases/download/1/C:rustdesk.exe",
-            "https://user@github.com/rustdesk/rustdesk/releases/download/1/rustdesk.exe",
-            "https://github.com:443/rustdesk/rustdesk/releases/download/1/rustdesk.exe",
-            "https://github.com/rustdesk/rustdesk/releases/download/1/rustdesk.exe?download=1",
-            "https://github.com/rustdesk/rustdesk/releases/download/1/rustdesk.exe#download",
+            "http://admin.superroute.ca/downloads/superremote/SuperRemote.exe",
+            "https://example.com/downloads/superremote/SuperRemote.exe",
+            "https://github.com/rustdesk/rustdesk/releases/download/1.4.6/rustdesk.exe",
+            "https://admin.superroute.ca/downloads/superremote/",
+            "https://admin.superroute.ca/downloads/superremote/nested/SuperRemote.exe",
+            "https://admin.superroute.ca/downloads/superremote/C:SuperRemote.exe",
+            "https://admin.superroute.ca/downloads/superremote/SuperRemote.exe?download=1",
+            "https://admin.superroute.ca/downloads/superremote/SuperRemote.exe#download",
+            "https://admin.superroute.ca:443/downloads/superremote/SuperRemote.exe",
             "not a url",
         ] {
             assert!(get_update_download_file_from_url(url).is_none(), "{url}");
         }
+    }
+
+    #[test]
+    fn only_the_download_center_list_is_asked() {
+        let query = UpdateArtifactQuery { platform: "windows", arch: "x86_64", format: "exe" };
+        assert!(verified_update_artifact_from_release_page_url(
+            "https://github.com/rustdesk/rustdesk/releases/tag/1.4.6",
+            &query
+        )
+        .is_err());
     }
 }

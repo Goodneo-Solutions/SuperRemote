@@ -19,6 +19,7 @@ pub mod proxy;
 pub mod socket_client;
 pub mod pq_kx;
 pub mod pq_sign;
+pub mod update_sign;
 // SuperRemote: session grants signed by a sign-in provider.
 pub mod grant;
 // SuperRemote: the server's side of the client–server key exchange.

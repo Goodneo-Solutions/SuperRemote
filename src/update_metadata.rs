@@ -1,14 +1,15 @@
+//! SuperRemote: the update list of the Superroute download center (docs/DESIGN.md SRM42, §3.13).
+//!
+//! RustDesk's signed metadata, kept in shape, but signed twice (Ed25519 and ML-DSA-65, both
+//! required, `hbb_common::update_sign`) with SuperRemote's own key, its artifacts only on the
+//! download center, and its version only ever higher than the running one.
+
 use hbb_common::{
     anyhow::{anyhow, Context},
-    base64::{engine::general_purpose::STANDARD, Engine as _},
-    sodiumoxide::{
-        self,
-        crypto::sign::{verify_detached, PublicKey, Signature},
-    },
+    update_sign::{verify_list, TrustedKey},
     ResultType,
 };
 use serde_derive::Deserialize;
-use std::sync::OnceLock;
 
 mod artifact;
 
@@ -20,20 +21,22 @@ use artifact::{validate_artifact, validate_artifact_file_name, ArtifactUrlPolicy
 #[cfg(target_os = "macos")]
 pub(crate) use offline::{verify_offline_update_metadata, OfflineUpdateMetadataRequirements};
 
-const UPDATE_METADATA_SIGNATURE_CONTEXT: &[u8] = b"RustDesk update metadata v1\n";
-const UPDATE_APP: &str = "rustdesk";
-pub(crate) const PUBLIC_UPDATE_PACKAGE_ID: &str = "rustdesk";
-const METADATA_SCHEMA_VERSION: u32 = 1;
-const SIGNATURE_SCHEMA_VERSION: u32 = 1;
-const SIGNATURE_ALGORITHM: &str = "ed25519";
+/// The one address an app asks: a plain GET, nothing about the machine.
+pub(crate) const UPDATE_LIST_URL: &str = "https://admin.superroute.ca/downloads/superremote/update.json";
+/// Every artifact the list names lies directly under this address.
+pub(crate) const UPDATE_ARTIFACT_PREFIX: &str = "https://admin.superroute.ca/downloads/superremote/";
 
-const TRUSTED_UPDATE_KEYS: &[TrustedUpdateKey] = &[TrustedUpdateKey {
-    key_id: "2026-ed25519-main",
-    algorithm: SIGNATURE_ALGORITHM,
-    public_key: [
-        52, 214, 32, 65, 191, 134, 137, 75, 157, 74, 67, 221, 150, 161, 118, 215, 218, 35, 236,
-        156, 127, 120, 133, 156, 197, 141, 37, 22, 47, 106, 181, 177,
-    ],
+const UPDATE_APP: &str = "superremote";
+pub(crate) const PUBLIC_UPDATE_PACKAGE_ID: &str = "superremote";
+const METADATA_SCHEMA_VERSION: u32 = 1;
+const NOT_NEWER: &str = "update metadata version is not newer than the running version";
+
+/// The keys the app is built with. A new key is added here one release before the list is
+/// signed by it.
+pub(crate) const TRUSTED_UPDATE_KEYS: &[TrustedKey] = &[TrustedKey {
+    key_id: "2026-12-superremote-update",
+    ed25519: *include_bytes!("../res/update-keys/ed25519.pub"),
+    ml_dsa_65: include_bytes!("../res/update-keys/ml-dsa-65.pub"),
 }];
 
 #[derive(Deserialize)]
@@ -60,20 +63,6 @@ struct UpdateArtifact {
     sha256: String,
 }
 
-#[derive(Deserialize)]
-struct UpdateSignature {
-    schema_version: u32,
-    algorithm: String,
-    key_id: String,
-    signature: String,
-}
-
-struct TrustedUpdateKey {
-    key_id: &'static str,
-    algorithm: &'static str,
-    public_key: [u8; 32],
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct UpdateArtifactQuery<'a> {
     pub platform: &'a str,
@@ -81,10 +70,11 @@ pub(crate) struct UpdateArtifactQuery<'a> {
     pub format: &'a str,
 }
 
+/// What the list of the download center must say for this app to take it.
 #[derive(Clone, Copy)]
 pub(crate) struct UpdateMetadataRequirements<'a> {
-    pub expected_version: &'a str,
-    pub expected_release_id: &'a str,
+    /// The running version: the list's must be higher.
+    pub newer_than: &'a str,
     pub expected_artifact_url_prefix: &'a str,
     pub artifact: UpdateArtifactQuery<'a>,
 }
@@ -93,7 +83,7 @@ pub(crate) struct UpdateMetadataRequirements<'a> {
 pub(crate) struct VerifiedUpdateArtifact {
     pub version: String,
     pub url: String,
-    #[cfg(target_os = "macos")]
+    #[allow(dead_code)]
     pub file_name: String,
     pub size: u64,
     pub sha256: String,
@@ -103,13 +93,21 @@ struct VerificationOptions<'a> {
     requirements: MetadataRequirements<'a>,
     expected_package_id: &'a str,
     artifact_url_policy: ArtifactUrlPolicy<'a>,
-    trusted_keys: &'a [TrustedUpdateKey],
+    trusted_keys: &'a [TrustedKey],
+}
+
+#[derive(Clone, Copy)]
+enum VersionRule<'a> {
+    /// The download center's list: higher than the running version, never the same or lower.
+    NewerThan(&'a str),
+    /// An update file a person hands the app (macOS `--update`): the version its release names.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Exact { version: &'a str, release_id: &'a str },
 }
 
 #[derive(Clone, Copy)]
 struct MetadataRequirements<'a> {
-    expected_version: &'a str,
-    expected_release_id: &'a str,
+    version: VersionRule<'a>,
     artifact: UpdateArtifactQuery<'a>,
 }
 
@@ -118,27 +116,15 @@ fn verify_update_metadata_with_options(
     signature_bytes: &[u8],
     options: VerificationOptions<'_>,
 ) -> ResultType<VerifiedUpdateArtifact> {
-    let update_signature: UpdateSignature =
-        serde_json::from_slice(signature_bytes).context("invalid update signature JSON")?;
-    validate_signature_schema(&update_signature)?;
-    let signature = decode_signature(&update_signature.signature)?;
-    let trusted_key = options
-        .trusted_keys
-        .iter()
-        .find(|key| {
-            key.key_id == update_signature.key_id && key.algorithm == update_signature.algorithm
-        })
-        .ok_or_else(|| anyhow!("unsupported update signature key"))?;
-    verify_metadata_signature(metadata_bytes, &signature, trusted_key)?;
+    let key_id = verify_list(metadata_bytes, signature_bytes, options.trusted_keys).map_err(|e| anyhow!(e))?;
     let metadata: UpdateMetadata =
         serde_json::from_slice(metadata_bytes).context("invalid update metadata JSON")?;
-    validate_metadata(&metadata, &update_signature, &options)?;
+    validate_metadata(&metadata, key_id, &options)?;
     let artifact = select_artifact(&metadata, &options.requirements.artifact)?;
     validate_artifact(artifact, options.artifact_url_policy)?;
     Ok(VerifiedUpdateArtifact {
         version: metadata.version.clone(),
         url: artifact.url.clone(),
-        #[cfg(target_os = "macos")]
         file_name: artifact.file_name.clone(),
         size: artifact.size,
         sha256: artifact.sha256.clone(),
@@ -150,83 +136,37 @@ pub(crate) fn verify_update_metadata(
     signature_bytes: &[u8],
     requirements: UpdateMetadataRequirements<'_>,
 ) -> ResultType<VerifiedUpdateArtifact> {
-    let artifact_url_policy =
-        ArtifactUrlPolicy::ExactPrefix(requirements.expected_artifact_url_prefix);
-    let metadata_requirements = MetadataRequirements {
-        expected_version: requirements.expected_version,
-        expected_release_id: requirements.expected_release_id,
-        artifact: requirements.artifact,
-    };
     verify_update_metadata_with_options(
         metadata_bytes,
         signature_bytes,
         VerificationOptions {
-            requirements: metadata_requirements,
+            requirements: MetadataRequirements {
+                version: VersionRule::NewerThan(requirements.newer_than),
+                artifact: requirements.artifact,
+            },
             expected_package_id: PUBLIC_UPDATE_PACKAGE_ID,
-            artifact_url_policy,
+            artifact_url_policy: ArtifactUrlPolicy::ExactPrefix(requirements.expected_artifact_url_prefix),
             trusted_keys: TRUSTED_UPDATE_KEYS,
         },
     )
 }
 
-fn validate_signature_schema(signature: &UpdateSignature) -> ResultType<()> {
-    if signature.schema_version != SIGNATURE_SCHEMA_VERSION {
-        return Err(anyhow!("unsupported update signature schema version"));
+/// A stable version `x.y.z` of plain numbers.
+fn stable_version_number(version: &str) -> Option<i64> {
+    let segments = version.split('.').collect::<Vec<_>>();
+    if segments.len() != 3
+        || segments.iter().any(|s| s.is_empty() || !s.chars().all(|c| c.is_ascii_digit()) || s.parse::<u16>().is_err())
+    {
+        return None;
     }
-    if signature.algorithm != SIGNATURE_ALGORITHM {
-        return Err(anyhow!("unsupported update signature algorithm"));
-    }
-    Ok(())
+    Some(hbb_common::get_version_number(version))
 }
 
-fn decode_signature(encoded: &str) -> ResultType<Signature> {
-    let decoded = STANDARD
-        .decode(encoded)
-        .context("invalid update signature base64")?;
-    if decoded.len() != 64 || STANDARD.encode(&decoded) != encoded {
-        return Err(anyhow!("invalid update signature length or encoding"));
-    }
-    let mut signature = [0u8; 64];
-    signature.copy_from_slice(&decoded);
-    Signature::from_bytes(&signature).map_err(|_| anyhow!("invalid update signature bytes"))
-}
-
-fn verify_metadata_signature(
-    metadata_bytes: &[u8],
-    signature: &Signature,
-    trusted_key: &TrustedUpdateKey,
-) -> ResultType<()> {
-    init_sodiumoxide()?;
-    let mut signed_bytes =
-        Vec::with_capacity(UPDATE_METADATA_SIGNATURE_CONTEXT.len() + metadata_bytes.len());
-    signed_bytes.extend_from_slice(UPDATE_METADATA_SIGNATURE_CONTEXT);
-    signed_bytes.extend_from_slice(metadata_bytes);
-    if !verify_detached(signature, &signed_bytes, &PublicKey(trusted_key.public_key)) {
-        return Err(anyhow!("invalid update metadata signature"));
-    }
-    Ok(())
-}
-
-fn init_sodiumoxide() -> ResultType<()> {
-    static INIT: OnceLock<Result<(), String>> = OnceLock::new();
-    let result = INIT.get_or_init(|| {
-        sodiumoxide::init().map_err(|_| "failed to initialize sodiumoxide".to_string())
-    });
-    match result {
-        Ok(()) => Ok(()),
-        Err(err) => Err(anyhow!(err.clone())),
-    }
-}
-
-fn validate_metadata(
-    metadata: &UpdateMetadata,
-    signature: &UpdateSignature,
-    options: &VerificationOptions<'_>,
-) -> ResultType<()> {
+fn validate_metadata(metadata: &UpdateMetadata, key_id: &str, options: &VerificationOptions<'_>) -> ResultType<()> {
     if metadata.schema_version != METADATA_SCHEMA_VERSION {
         return Err(anyhow!("unsupported update metadata schema version"));
     }
-    if metadata.signature_key_id != signature.key_id {
+    if metadata.signature_key_id != key_id {
         return Err(anyhow!("update metadata signature key id mismatch"));
     }
     if metadata.app != UPDATE_APP {
@@ -235,11 +175,21 @@ fn validate_metadata(
     if metadata.package_id != options.expected_package_id {
         return Err(anyhow!("update metadata package id is not allowed"));
     }
-    if options.requirements.expected_version != metadata.version {
-        return Err(anyhow!("update metadata version mismatch"));
-    }
-    if options.requirements.expected_release_id != metadata.release_id {
-        return Err(anyhow!("update metadata release id mismatch"));
+    let listed = stable_version_number(&metadata.version).ok_or_else(|| anyhow!("update metadata version is not a stable version"))?;
+    match options.requirements.version {
+        VersionRule::NewerThan(running) => {
+            if listed <= hbb_common::get_version_number(running) {
+                return Err(anyhow!(NOT_NEWER));
+            }
+        }
+        VersionRule::Exact { version, release_id } => {
+            if metadata.version != version {
+                return Err(anyhow!("update metadata version mismatch"));
+            }
+            if metadata.release_id != release_id {
+                return Err(anyhow!("update metadata release id mismatch"));
+            }
+        }
     }
     for artifact in &metadata.artifacts {
         validate_artifact_file_name(&artifact.file_name)?;
@@ -247,25 +197,57 @@ fn validate_metadata(
     Ok(())
 }
 
-fn select_artifact<'a>(
-    metadata: &'a UpdateMetadata,
-    query: &UpdateArtifactQuery<'_>,
-) -> ResultType<&'a UpdateArtifact> {
-    let mut matches = metadata.artifacts.iter().filter(|artifact| {
-        artifact.platform == query.platform
-            && artifact.arch == query.arch
-            && artifact.format == query.format
-    });
-    let artifact = matches
-        .next()
-        .ok_or_else(|| anyhow!("matching update artifact not found"))?;
+fn select_artifact<'a>(metadata: &'a UpdateMetadata, query: &UpdateArtifactQuery<'_>) -> ResultType<&'a UpdateArtifact> {
+    let mut matches = metadata
+        .artifacts
+        .iter()
+        .filter(|artifact| artifact.platform == query.platform && artifact.arch == query.arch && artifact.format == query.format);
+    let artifact = matches.next().ok_or_else(|| anyhow!("matching update artifact not found"))?;
     if matches.next().is_some() {
         return Err(anyhow!("multiple matching update artifacts found"));
     }
     Ok(artifact)
 }
 
-#[cfg(target_os = "macos")]
+const LIST_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const LIST_MAX_BYTES: u64 = 1024 * 1024;
+
+/// The download center's list and its signatures, fetched and checked: the artifact of `query`
+/// when the list is newer than this app, an error otherwise (also "not newer").
+pub(crate) fn fetch_verified_update(query: UpdateArtifactQuery<'_>) -> ResultType<VerifiedUpdateArtifact> {
+    let list = fetch_limited(UPDATE_LIST_URL)?;
+    let signature = fetch_limited(&format!("{UPDATE_LIST_URL}.sig"))?;
+    verify_update_metadata(
+        &list,
+        &signature,
+        UpdateMetadataRequirements {
+            newer_than: crate::common::PRODUCT_VERSION,
+            expected_artifact_url_prefix: UPDATE_ARTIFACT_PREFIX,
+            artifact: query,
+        },
+    )
+}
+
+/// Whether an error of `fetch_verified_update` only says the list holds nothing newer.
+pub(crate) fn is_not_newer(error: &hbb_common::anyhow::Error) -> bool {
+    error.to_string() == NOT_NEWER
+}
+
+fn fetch_limited(url: &str) -> ResultType<Vec<u8>> {
+    use std::io::Read;
+    let client = crate::hbbs_http::create_http_client_with_url_strict(url)?;
+    let response = client.get(url).timeout(LIST_REQUEST_TIMEOUT).send()?;
+    if !response.status().is_success() {
+        return Err(anyhow!("Failed to download the update list: {}", response.status()));
+    }
+    let mut bytes = Vec::new();
+    response.take(LIST_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIST_MAX_BYTES {
+        return Err(anyhow!("The update list exceeds {LIST_MAX_BYTES} bytes"));
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 #[path = "update_metadata_tests.rs"]
 mod tests;

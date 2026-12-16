@@ -342,6 +342,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("window-drag-out-option", "Drag a window out of the desktop to open it on its own, and back onto the desktop to return it"),
         ("On this network", "On this network"),
         ("lan-discoverable-option", "Let machines on this network find this machine"),
+        ("auto-update-option", "Install new versions automatically when no session is open"),
         ("Open SSH", "Open SSH"),
         ("ssh-user-tip", "Enter the user name on the device: letters, digits, and . _ - @ only."),
         ("debug-ports-tip", "Map a port of the device to a free local port:"),

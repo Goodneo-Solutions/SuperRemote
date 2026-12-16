@@ -933,6 +933,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("window-drag-out-option", "將視窗拖出桌面即可單獨開啟，拖回桌面即可放回"),
         ("On this network", "本網路中的機器"),
         ("lan-discoverable-option", "允許本網路中的機器發現這台機器"),
+        ("auto-update-option", "沒有工作階段時自動安裝新版本"),
         ("Open SSH", "開啟 SSH"),
         ("ssh-user-tip", "請輸入裝置上的使用者名稱，只能包含字母、數字和 . _ - @。"),
         ("debug-ports-tip", "將裝置的連接埠對應到本機的閒置連接埠："),

@@ -1,142 +1,123 @@
 use super::*;
-use hbb_common::{
-    base64::engine::general_purpose::STANDARD,
-    sodiumoxide::{self, crypto::sign},
-    ResultType,
-};
+use hbb_common::update_sign::{public_keys, sign_list};
 use serde_json::{json, Value};
 
-const KEY_ID: &str = "test-ed25519-main";
+const KEY_ID: &str = "test-superremote-update";
+const SEED: [u8; 32] = [42u8; 32];
 const SHA256: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const PREFIX: &str = "https://admin.superroute.ca/downloads/superremote/";
+const FILE: &str = "SuperRemote-0.6.0-windows-x64.exe";
 
 struct Fixture {
     metadata: Vec<u8>,
     signature: Vec<u8>,
-    public_key: [u8; 32],
+    seed: [u8; 32],
 }
 
 fn artifact() -> Value {
-    json!({"platform":"windows","arch":"x86_64","format":"exe","url":"https://github.com/rustdesk/rustdesk/releases/download/v1.4.6/rustdesk-1.4.6-x86_64.exe","file_name":"rustdesk-1.4.6-x86_64.exe","size":123456,"sha256":SHA256})
+    json!({"platform":"windows","arch":"x86_64","format":"exe","url":format!("{PREFIX}{FILE}"),"file_name":FILE,"size":123456,"sha256":SHA256})
 }
 
 fn metadata() -> Value {
-    json!({"schema_version":1,"app":"rustdesk","package_id":"rustdesk","version":"1.4.6","release_id":"v1.4.6","published_at":"2026-05-14T00:00:00Z","signature_key_id":KEY_ID,"artifacts":[artifact()]})
+    json!({"schema_version":1,"app":"superremote","package_id":"superremote","version":"0.6.0","release_id":"0.6.0","published_at":"2026-12-16T00:00:00Z","signature_key_id":KEY_ID,"artifacts":[artifact()]})
 }
 
 fn set_value(metadata: &mut Value, key: &str, value: Value, artifact_field: bool) {
-    let target = if artifact_field {
-        &mut metadata["artifacts"][0]
-    } else {
-        metadata
-    };
-    target
-        .as_object_mut()
-        .expect("JSON object")
-        .insert(key.to_string(), value);
+    let target = if artifact_field { &mut metadata["artifacts"][0] } else { metadata };
+    target.as_object_mut().expect("JSON object").insert(key.to_string(), value);
 }
 
-fn sign_fixture(metadata: Value, signature_key_id: &str) -> Fixture {
-    sodiumoxide::init().expect("test sodiumoxide init");
+fn sign_with(metadata: Value, key_id: &str, seed: [u8; 32]) -> Fixture {
     let metadata = serde_json::to_vec(&metadata).expect("metadata JSON");
-    let (public_key, secret_key) = sign::gen_keypair();
-    let mut signed = UPDATE_METADATA_SIGNATURE_CONTEXT.to_vec();
-    signed.extend_from_slice(&metadata);
-    let sig = sign::sign_detached(&signed, &secret_key);
-    let sig_json = json!({"schema_version":1,"algorithm":"ed25519","key_id":signature_key_id,"signature":STANDARD.encode(sig.to_bytes())});
-    Fixture {
-        metadata,
-        signature: serde_json::to_vec(&sig_json).expect("signature JSON"),
-        public_key: public_key.0,
-    }
+    let signature = sign_list(&seed, key_id, &metadata).expect("signed");
+    Fixture { metadata, signature, seed: SEED }
+}
+
+fn sign_fixture(metadata: Value, key_id: &str) -> Fixture {
+    sign_with(metadata, key_id, SEED)
 }
 
 fn valid_fixture() -> Fixture {
     sign_fixture(metadata(), KEY_ID)
 }
-fn key(public_key: [u8; 32]) -> TrustedUpdateKey {
-    TrustedUpdateKey {
-        key_id: KEY_ID,
-        algorithm: "ed25519",
-        public_key,
-    }
+
+fn key(fixture: &Fixture) -> TrustedKey {
+    let (ed25519, ml_dsa_65) = public_keys(&fixture.seed).expect("public keys");
+    TrustedKey { key_id: KEY_ID, ed25519, ml_dsa_65: Box::leak(ml_dsa_65.into_boxed_slice()) }
 }
+
 fn query<'a>() -> UpdateArtifactQuery<'a> {
-    UpdateArtifactQuery {
-        platform: "windows",
-        arch: "x86_64",
-        format: "exe",
-    }
+    UpdateArtifactQuery { platform: "windows", arch: "x86_64", format: "exe" }
 }
-fn requirements<'a>(artifact: UpdateArtifactQuery<'a>) -> MetadataRequirements<'a> {
-    MetadataRequirements {
-        expected_version: "1.4.6",
-        expected_release_id: "v1.4.6",
-        artifact,
-    }
-}
-fn verify_with_query(
-    fixture: &Fixture,
-    query: &UpdateArtifactQuery<'_>,
-) -> ResultType<VerifiedUpdateArtifact> {
-    let trusted_keys = [key(fixture.public_key)];
+
+fn verify_running(fixture: &Fixture, running: &str) -> ResultType<VerifiedUpdateArtifact> {
+    let trusted_keys = [key(fixture)];
     verify_update_metadata_with_options(
         &fixture.metadata,
         &fixture.signature,
         VerificationOptions {
-            requirements: requirements(*query),
+            requirements: MetadataRequirements { version: VersionRule::NewerThan(running), artifact: query() },
             expected_package_id: PUBLIC_UPDATE_PACKAGE_ID,
-            artifact_url_policy: ArtifactUrlPolicy::ExactPrefix(
-                "https://github.com/rustdesk/rustdesk/releases/download/v1.4.6/",
-            ),
+            artifact_url_policy: ArtifactUrlPolicy::ExactPrefix(PREFIX),
             trusted_keys: &trusted_keys,
         },
     )
 }
 
 fn verify(fixture: &Fixture) -> ResultType<VerifiedUpdateArtifact> {
-    verify_with_query(fixture, &query())
+    verify_running(fixture, "0.5.6")
 }
 
 #[test]
-fn accepts_valid_metadata_and_signature() {
+fn accepts_a_newer_list_signed_twice_by_the_trusted_key() {
     let artifact = verify(&valid_fixture()).expect("verified artifact");
-    assert_eq!("rustdesk-1.4.6-x86_64.exe", artifact.file_name);
+    assert_eq!(FILE, artifact.file_name);
     assert_eq!(123456, artifact.size);
     assert_eq!(SHA256, artifact.sha256);
-    assert_eq!("1.4.6", artifact.version);
+    assert_eq!("0.6.0", artifact.version);
 }
 
 #[test]
-fn rejects_bad_signature_or_tampered_metadata() {
+fn never_the_same_or_an_older_version() {
+    assert!(verify_running(&valid_fixture(), "0.6.0").is_err());
+    assert!(verify_running(&valid_fixture(), "0.6.1").is_err());
+    assert!(verify_running(&valid_fixture(), "1.0.0").is_err());
+    for version in ["0.6", "0.6.0-beta", "v0.6.0", "0.6.0.1"] {
+        let mut m = metadata();
+        set_value(&mut m, "version", json!(version), false);
+        assert!(verify(&sign_fixture(m, KEY_ID)).is_err(), "{version}");
+    }
+}
+
+#[test]
+fn rejects_a_changed_list_or_signatures_of_another_key() {
     let mut fixture = valid_fixture();
     fixture.metadata.push(b' ');
     assert!(verify(&fixture).is_err());
-    for (key, value) in [
-        ("schema_version", json!(2)),
-        ("algorithm", json!("rsa")),
-        ("signature", json!("not base64")),
-        ("signature", json!(STANDARD.encode([1u8; 63]))),
-    ] {
-        let mut fixture = valid_fixture();
-        let mut sig: Value = serde_json::from_slice(&fixture.signature).expect("signature");
-        sig.as_object_mut()
-            .expect("signature object")
-            .insert(key.to_string(), value);
-        fixture.signature = serde_json::to_vec(&sig).expect("signature bytes");
-        assert!(verify(&fixture).is_err(), "{}", key);
-    }
+
+    // Signed by another seed under the trusted id.
+    let other = sign_with(metadata(), KEY_ID, [7u8; 32]);
+    assert!(verify(&other).is_err());
+
+    // RustDesk's single Ed25519 signature file.
+    let mut fixture = valid_fixture();
+    fixture.signature = br#"{"schema_version":1,"algorithm":"ed25519","key_id":"test-superremote-update","signature":"AA=="}"#.to_vec();
+    assert!(verify(&fixture).is_err());
 }
 
 #[test]
 fn rejects_schema_policy_artifact_and_url_mismatches() {
     let cases = [
-        ("schema_version", json!(2), false), ("app", json!("other"), false),
-        ("version", json!("1.4.7"), false), ("release_id", json!("v1.4.7"), false),
-        ("package_id", json!("custom"), false), ("signature_key_id", json!("different-key"), false),
-        ("arch", json!("x86"), true),
+        ("schema_version", json!(2), false),
+        ("app", json!("rustdesk"), false),
+        ("package_id", json!("rustdesk"), false),
+        ("signature_key_id", json!("different-key"), false),
+        ("arch", json!("aarch64"), true),
         ("sha256", json!("not-a-sha256"), true),
-        ("url", json!("https://github.com/rustdesk/rustdesk/releases/download/v1.4.7/rustdesk-1.4.6-x86_64.exe"), true),
-        ("url", json!("https://github.com/rustdesk/rustdesk/releases/download/v1.4.6/other.exe"), true),
+        ("url", json!(format!("https://github.com/rustdesk/rustdesk/releases/download/1.4.6/{FILE}")), true),
+        ("url", json!(format!("http://admin.superroute.ca/downloads/superremote/{FILE}")), true),
+        ("url", json!(format!("{PREFIX}nested/{FILE}")), true),
+        ("url", json!(format!("{PREFIX}other.exe")), true),
     ];
     for (key, value, artifact_field) in cases {
         let mut metadata = metadata();
@@ -147,62 +128,32 @@ fn rejects_schema_policy_artifact_and_url_mismatches() {
 
 #[test]
 fn rejects_artifact_file_name_path_components() {
-    for file_name in [
-        "",
-        "nested/rustdesk.exe",
-        r"nested\rustdesk.exe",
-        "..",
-        "rust desk.exe",
-        "rustdesk*.exe",
-        "rustdesk\n.exe",
-        "rüstdesk.exe",
-    ] {
+    for file_name in ["", "nested/sr.exe", r"nested\sr.exe", "..", "super remote.exe", "sr*.exe", "sr\n.exe", "süper.exe"] {
         let mut invalid_metadata = metadata();
         invalid_metadata["artifacts"][0]["file_name"] = json!(file_name);
-        invalid_metadata["artifacts"][0]["url"] = json!(format!(
-            "https://github.com/rustdesk/rustdesk/releases/download/v1.4.6/{file_name}"
-        ));
-        let fixture = sign_fixture(invalid_metadata, KEY_ID);
-
-        let error = verify_with_query(&fixture, &query())
-            .err()
-            .expect("invalid file name");
-
+        invalid_metadata["artifacts"][0]["url"] = json!(format!("{PREFIX}{file_name}"));
+        let error = verify(&sign_fixture(invalid_metadata, KEY_ID)).err().expect("invalid file name");
         assert_eq!("invalid update artifact file name", error.to_string());
     }
 }
 
 #[test]
-fn verifies_metadata_generated_by_python_release_script_fixture() {
-    const PYTHON_KEY_ID: &str = "python-test-ed25519-main";
-    let metadata = br#"{"schema_version":1,"app":"rustdesk","package_id":"rustdesk","version":"1.4.6","release_id":"v1.4.6","published_at":"2026-05-14T00:00:00Z","signature_key_id":"python-test-ed25519-main","artifacts":[{"platform":"windows","arch":"x86_64","format":"exe","url":"https://github.com/rustdesk/rustdesk/releases/download/v1.4.6/rustdesk-1.4.6-x86_64.exe","file_name":"rustdesk-1.4.6-x86_64.exe","size":8,"sha256":"304ca1638c5effa6832e0e15b958a8f74847efe4df9c3f3187216e921c168fed"}]}"#;
-    let signature = br#"{"schema_version":1,"algorithm":"ed25519","key_id":"python-test-ed25519-main","signature":"ZMcod9VNaEGTYK0gIfGmMQ44HAvrYAkYDyIL9JTKjzUH+hVFYs8KpvnGSlteAHwqiJuJDdiKBVCPEdtcRRAJCA=="}"#;
-    let trusted_key = TrustedUpdateKey {
-        key_id: PYTHON_KEY_ID,
-        algorithm: "ed25519",
-        public_key: [
-            3, 161, 7, 191, 243, 206, 16, 190, 29, 112, 221, 24, 231, 75, 192, 153, 103, 228, 214,
-            48, 155, 165, 13, 95, 29, 220, 134, 100, 18, 85, 49, 184,
-        ],
-    };
-
-    let trusted_keys = [trusted_key];
-    let artifact = verify_update_metadata_with_options(
-        metadata,
-        signature,
-        VerificationOptions {
-            requirements: requirements(query()),
-            expected_package_id: PUBLIC_UPDATE_PACKAGE_ID,
-            artifact_url_policy: ArtifactUrlPolicy::ExactPrefix(
-                "https://github.com/rustdesk/rustdesk/releases/download/v1.4.6/",
-            ),
-            trusted_keys: &trusted_keys,
-        },
+fn the_app_trusts_the_release_key_only() {
+    assert_eq!(1, TRUSTED_UPDATE_KEYS.len());
+    let key = &TRUSTED_UPDATE_KEYS[0];
+    assert_eq!("2026-12-superremote-update", key.key_id);
+    assert_eq!(hbb_common::pq_sign::PUBLIC_KEY_LEN, key.ml_dsa_65.len());
+    // A list signed by any other seed is refused under the app's own keys.
+    let fixture = sign_fixture(metadata(), "2026-12-superremote-update");
+    assert!(verify_update_metadata(
+        &fixture.metadata,
+        &fixture.signature,
+        UpdateMetadataRequirements { newer_than: "0.5.6", expected_artifact_url_prefix: PREFIX, artifact: query() },
     )
-    .expect("Python-generated update metadata verifies");
-
-    assert_eq!("rustdesk-1.4.6-x86_64.exe", artifact.file_name);
+    .is_err());
+    assert!(UPDATE_LIST_URL.starts_with(UPDATE_ARTIFACT_PREFIX));
 }
 
+#[cfg(target_os = "macos")]
 #[path = "update_metadata/offline_tests.rs"]
 mod offline_tests;

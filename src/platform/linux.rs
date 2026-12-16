@@ -1356,6 +1356,8 @@ pub fn start_os_service() {
     std::thread::spawn(|| {
         allow_err!(crate::ipc::start(crate::POSTFIX_SERVICE));
     });
+    // SuperRemote (SRM42): the service installs updates of a .deb install (`updater::check_update`).
+    crate::updater::start_auto_update();
 
     let running = Arc::new(AtomicBool::new(true));
     let r = running.clone();
@@ -3595,4 +3597,74 @@ pub fn has_gnome_shortcuts_inhibitor_permission() -> bool {
             false
         }
     }
+}
+
+/// SuperRemote (SRM42): whether this machine was installed from the download center's .deb,
+/// the only Linux install the app updates by itself.
+pub fn installed_from_deb() -> bool {
+    std::process::Command::new("dpkg-query")
+        .args(["-W", "-f=${Status}", "superremote"])
+        .output()
+        .map(|output| output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "install ok installed")
+        .unwrap_or(false)
+}
+
+/// Where the root service keeps the .deb it installs: root's own, never `/tmp`.
+const DEB_UPDATE_DIR: &str = "/var/cache/superremote-update";
+
+/// SuperRemote (SRM42): installs a downloaded, verified .deb. The file is copied into root's own
+/// directory and checked again there; the install runs as its own transient systemd unit,
+/// because the package's scripts stop this service (and with it any child of the service).
+pub fn install_verified_deb(file: &std::path::Path, expected_sha256: &str) -> ResultType<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    if !is_root() {
+        bail!("Only the service installs an update");
+    }
+    let systemd = std::fs::read_link("/proc/1/exe")
+        .map(|exe| exe.file_name().map_or(false, |name| name == "systemd"))
+        .unwrap_or(false);
+    if !systemd {
+        bail!("Automatic update needs systemd");
+    }
+    let dir = std::path::Path::new(DEB_UPDATE_DIR);
+    // Whatever an earlier update left is removed first.
+    if dir.exists() {
+        std::fs::remove_dir_all(dir)?;
+    }
+    std::fs::DirBuilder::new().mode(0o700).create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    let copy = dir.join("superremote-update.deb");
+    std::fs::copy(file, &copy)?;
+    let actual = crate::update_hash::sha256_reader_hex(&mut std::fs::File::open(&copy)?)?;
+    if !actual.eq_ignore_ascii_case(expected_sha256) {
+        bail!("The copied update does not match its SHA-256");
+    }
+    let package = std::process::Command::new("dpkg-deb").arg("-f").arg(&copy).arg("Package").output()?;
+    if String::from_utf8_lossy(&package.stdout).trim() != "superremote" {
+        bail!("The update is not the superremote package");
+    }
+    let unit = format!("superremote-update-{}", std::process::id());
+    let status = std::process::Command::new("systemd-run")
+        .args([
+            "--unit",
+            &unit,
+            "--collect",
+            "--quiet",
+            "--no-block",
+            "--setenv=DEBIAN_FRONTEND=noninteractive",
+            "--property=Type=oneshot",
+            // Whether the install worked or not, the service runs again afterwards, so a failed
+            // install never leaves the machine without remote access.
+            "--property=ExecStopPost=/bin/systemctl start superremote",
+            "/usr/bin/apt-get",
+            "install",
+            "-y",
+        ])
+        .arg(&copy)
+        .status()?;
+    if !status.success() {
+        bail!("The update could not be started: {}", status);
+    }
+    log::info!("Update started as {}", unit);
+    Ok(())
 }

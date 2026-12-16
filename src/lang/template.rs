@@ -933,6 +933,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("window-drag-out-option", ""),
         ("On this network", ""),
         ("lan-discoverable-option", ""),
+        ("auto-update-option", ""),
         ("Open SSH", ""),
         ("ssh-user-tip", ""),
         ("debug-ports-tip", ""),

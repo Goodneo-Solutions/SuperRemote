@@ -3054,6 +3054,9 @@ pub fn main_get_common(key: String) -> String {
                     format!("error:{}", e)
                 }
             }
+        } else if key == "update-artifact-url" {
+            // SuperRemote (SRM42): the artifact the last check verified, empty without one.
+            crate::common::SOFTWARE_UPDATE_ARTIFACT_URL.lock().unwrap().clone()
         } else if let Some(release_page_url) = key.strip_prefix("verified-download-url-") {
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             {
@@ -3104,9 +3107,7 @@ fn push_update_me_error(error: String) {
 fn verified_update_artifact_for_release_page_url(
     release_page_url: &str,
 ) -> ResultType<crate::update_metadata::VerifiedUpdateArtifact> {
-    #[cfg(target_os = "windows")]
-    let update_msi = crate::platform::windows::is_msi_installed()? && !crate::is_custom_client();
-    #[cfg(target_os = "macos")]
+    // SuperRemote builds only the .exe installer (SRM42).
     let update_msi = false;
     let query = crate::updater::current_update_artifact_query(update_msi);
     crate::updater::verified_update_artifact_for_release_page_url(release_page_url, query)
@@ -3214,6 +3215,14 @@ pub fn main_set_common(_key: String, _value: String) {
                 "New version file is downloaded, update begin, {:?}",
                 new_version_file_str
             );
+            // SuperRemote (SRM42): only a file signed by Superroute (Developer ID / Authenticode).
+            if let Err(e) = crate::updater::verify_platform_signature(&new_version_file) {
+                crate::updater::remove_update_file(&new_version_file);
+                let error = format!("Failed to update to new version, {}", e);
+                log::error!("{}", error);
+                push_update_me_error(error);
+                return;
+            }
             #[cfg(target_os = "windows")]
             let update_res = crate::platform::update_to_verified(
                 new_version_file_str,

@@ -933,66 +933,78 @@ desktop is needed.
   for half a minute while Windows names the network); both owners accepted the link. A failure leaves it
   Public and is logged. Tested 2026-12-15: Mac to Windows SSH over the link answers once Private.
 
-### 3.13 Automatic update (SRM42, settled 2026-12-16; not built)
+### 3.13 Automatic update (SRM42, settled 2026-12-16; built on branch `auto-update`, not released)
 
 Builds from the Superroute download center keep themselves current from it. RustDesk's updater (`src/updater.rs`,
 `src/update_metadata.rs`: a signed list, a download checked by its hash, install when no session is open) is the
 base; what changes is whose list, whose keys, which platforms and when.
 
-**The list.** `https://admin.superroute.ca/downloads/superremote/update.json` and beside it `update.json.sig`. The list
-keeps upstream's shape (`schema_version`, `app` = `superremote`, `package_id`, `version`, `release_id`,
-`published_at`, `artifacts[]` of `platform`, `arch`, `format`, `url`, `file_name`, `size`, `sha256`) with one
-artifact per build of the download center: macOS (`dmg`, universal), Windows x64 and ARM64 (`exe`), Linux x64 and
-ARM64 (`deb`), Android (`apk`, arm64-v8a). The request is a plain GET of that address: no query, no machine
-fingerprint, no version, no account. It goes to the address compiled in, never to one a server or a setting names.
+**The list.** `https://admin.superroute.ca/downloads/superremote/update.json` and beside it `update.json.sig`
+(`update_metadata::UPDATE_LIST_URL`). The list keeps upstream's shape (`schema_version` 1, `app` = `superremote`,
+`package_id` = `superremote`, `version`, `release_id` = the version, `published_at`, `signature_key_id`,
+`artifacts[]` of `platform`, `arch`, `format`, `url`, `file_name`, `size`, `sha256`) with one artifact per build of
+the download center: macOS (`macos`/`aarch64`/`dmg`, `SuperRemote.dmg`), Windows x64 and ARM64 (`exe`), Linux x64
+and ARM64 (`deb`), Android (`android`/`aarch64`/`apk`, `superremote.apk`). Every artifact lies directly under
+`https://admin.superroute.ca/downloads/superremote/` (`UPDATE_ARTIFACT_PREFIX`; no other host, no sub-folder, no
+query). The request is a plain GET of that address: no query, no machine fingerprint, no version, no account. It
+goes to the address compiled in, never to one a server or a setting names.
 
-**Two signatures, both required.** `update.json.sig` carries an Ed25519 signature and an ML-DSA-65 signature of
-the list's bytes under a context of their own (`superremote-update-v1`). The app holds both public keys compiled
-in (key ids `2026-ed25519-superremote`, `2026-mldsa65-superremote`) and installs nothing unless both verify;
-RustDesk's key is removed from `TRUSTED_UPDATE_KEYS`. The private keys are made once on the release Mac, kept
-there and in the signing-keys store of the release process, and never reach a server: the Superroute download
-center only serves the two files it is given. A new key is added to the app one release before the list is signed
-by it.
+**Two signatures, both required.** `update.json.sig` (`schema_version` 2, `key_id`, `signatures[]`) carries an
+Ed25519 signature and an ML-DSA-65 signature of the list's bytes, each over the domain `superremote-update-v1\n`
+followed by the bytes (`hbb_common::update_sign`). Both keys come from one release seed (32 bytes; the ML-DSA-65 key
+derived from it as in `hbb_common::pq_sign`), key id `2026-12-superremote-update`; the app holds both public keys
+compiled in (`res/update-keys/`, `TRUSTED_UPDATE_KEYS`) and installs nothing unless both verify; RustDesk's key is
+gone. The seed was made once on the release Mac and lives only in its signing-keys store; it never reaches a server
+or the repository: the Superroute download center only serves the two files it is given. A new key is added to the
+app one release before the list is signed by it.
 
 **What is checked before anything runs.**
-- The list: both signatures, `app` and `package_id` this app's, a `version` higher than the running one (never a
-  downgrade, never the same version again), a `release_id` not seen before on this machine.
-- The artifact for this machine's platform and architecture: its `url` on the download center's host over https,
-  the downloaded size and SHA-256 equal to the list's.
-- The platform's own signature of the package, as a second lock: macOS — the app inside the DMG signed by the
-  Developer ID of Superroute Inc. (team id compiled in) and notarized (`spctl` assessment); Windows — the installer's
-  Authenticode signature valid and issued to Superroute Inc. (the Trusted Signing certificate subject compiled in);
-  Android — the APK signed by the same certificate as the running app (Android itself refuses another). The Linux
-  `.deb` has no platform signature; the two list signatures and the hash are its locks.
+- The list: both signatures, the signature key id the list names equal to the verifying key's, `app` and
+  `package_id` this app's, a stable `version` (`x.y.z`) higher than the running one (never a downgrade, never the
+  same version again; a higher version is all the replay protection needed, so no `release_id` is remembered).
+- The artifact for this machine's platform and architecture: exactly one, its `url` under the download center's
+  address, the downloaded size and SHA-256 equal to the list's.
+- The platform's own signature of the package, as a second lock (`updater/platform_signature.rs`): macOS — the DMG
+  (signed, notarized and stapled by the release) passes `codesign --verify --strict` and its team is Superroute's
+  Developer ID team `PB7CG5AT97`, and in the root path the app inside it as well; Windows — the copy that will run
+  has a `Valid` Authenticode signature whose subject's CN is `Superroute Inc.`; Android — the APK signed by the same
+  certificate as the running app (Android itself refuses another). The Linux `.deb` has no platform signature; the
+  two list signatures and the hash are its locks.
 A failed check deletes the download and logs why; the running version stays.
 
-**When.** At start (after one minute) and every 6 hours with up to 30 minutes of random spread. The download runs in
-the background into the app's own data folder. The install waits until no session is open in either direction
-(upstream's `has_no_active_conns`: no one controls this machine and this machine controls no one, file transfers,
-tunnels and the private network included); it is never started in a session's middle. Then:
-- Windows: the service (SYSTEM) runs the installer silently and starts the new version (upstream's path, pointed at
-  our `exe`).
-- macOS: the root helper replaces the app from the checked DMG and restarts it (upstream's `check_update_as_root`).
-- Linux: the service installs the `.deb` (`dpkg -i`, then `apt-get -f install` only for missing dependencies) and
-  restarts. Only an installation that came from our `.deb` updates; any other (a copy, a build from source) only
-  shows that a newer version exists.
-- Android (download-center APK only; an app installed from Google Play never checks): downloaded and checked in the
-  background, then — when the app is in front and no session is open — Android's own install prompt is shown.
-  Android lets no app install another silently; the person confirms there. Refused, it is offered again at the next
-  check.
-An install that fails is tried again at the next check, at most once a day for the same version; after the third
-failure of one version it only shows that a newer version exists.
+**When.** At start (after one minute) and every 6 hours with up to 30 minutes of random spread. The install waits
+until no session is open in either direction (upstream's `has_no_active_conns`; the root services of macOS and
+Linux ask the user's `--server` over IPC); it is never started in a session's middle. Then:
+- Windows: the `--server` (SYSTEM) runs the checked installer and starts the new version (upstream's path, pointed
+  at our `exe`; no `.msi`, no custom-client staging).
+- macOS: the root service replaces the app from the checked DMG and restarts it (upstream's `check_update_as_root`).
+- Linux: the root service copies the `.deb` into its own `/var/cache/superremote-update` (0700), checks its SHA-256
+  and package name there, and installs it with `apt-get install -y` as a transient systemd unit (`systemd-run
+  --no-block`), because the package's `prerm` stops `superremote.service` and with it every child of the service;
+  the unit starts the service again afterwards whether the install worked or not (`ExecStopPost`). Only an
+  installation that came from our `.deb` (`dpkg-query` says `superremote` is installed) on systemd updates; any
+  other only shows that a newer version exists.
+- Android (download-center APK only; an app installed by Google Play, `com.android.vending`, never checks): the app
+  shows that a newer version exists; *Update now* opens the checked APK's address, and Android's own install prompt
+  takes it from there. Android lets no app install another silently; the person confirms there. The app does not
+  download the APK itself: that needs `REQUEST_INSTALL_PACKAGES`, which the shared manifest would also carry into
+  the Google Play build.
+An install that fails is tried again at most once a day for the same version; after the third failure of one
+version it only shows that a newer version exists (counted while the service runs).
 
-**The switch.** Settings → General → *Automatic update*, on by default on every computer and on the download-center
-APK. On Windows and Linux it is the service's setting and changing it asks for the administrator, as other service
-settings do; on macOS it asks for the administrator likewise. Off means: the list is still checked and a newer
-version is shown with an *Update now* button, nothing is downloaded or installed by itself. The Superroute side
-neither reads nor sets it (product owner: the machine decides).
+**The switch.** Settings → Security → *Install new versions automatically when no session is open*
+(`enable-auto-update`, a service setting: on unless set to `N`), shown on installed computers. On an installed
+machine the Security settings open only after *Unlock Security Settings* (the administrator, or the unlock PIN), as
+other service settings do. Off means: the list is still checked and a newer version is shown with an *Update now*
+button, nothing is downloaded or installed by itself. RustDesk's `allow-auto-update` is no longer read. Android has
+no switch: nothing installs there by itself. The Superroute side neither reads nor sets it (product owner: the
+machine decides).
 
-**Release process.** The release script writes `update.json` from the built files, signs it on the release Mac
-(`scripts/sign-update.sh`, both keys), checks the result with the app's own verifier (`superremote --verify-update
-update.json update.json.sig`), and the two files go to the download center with the builds, last, so a list never
-names a file that is not there yet. `latest.json` / `latest-desktop.json` stay as they are for the download page.
+**Release process.** With the builds already in the download center's folder, `scripts/sign-update.sh <version>
+<folder> <seed-file>` writes `update.json` from them, signs it with the release seed (`update_signer sign`, both
+algorithms) and checks the result against the app's own keys (`update_signer verify res/update-keys …`). The two
+files go to the download center with the builds, last, so a list never names a file that is not there yet.
+`latest.json` / `latest-desktop.json` stay as they are for the download page.
 
 **Not in this round.** Delta updates; staged rollout; a client administrator's setting in Superroute; updating builds
 from the App Store or Google Play; Linux packages other than `.deb`.

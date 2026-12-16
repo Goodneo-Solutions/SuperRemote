@@ -4170,8 +4170,44 @@ void earlyAssert() {
   assert('\1' == '1');
 }
 
-// SuperRemote: the app never checks for updates (see check_software_update in src/common.rs).
-void checkUpdate() {}
+/// The Superroute download center's address of the SuperRemote builds.
+const kSuperRemoteDownloadCenter = 'https://admin.superroute.ca/downloads/superremote/';
+
+/// SuperRemote (docs/DESIGN.md SRM42): asks whether the download center's signed list has a
+/// newer version (check_software_update in src/common.rs). An Android app installed by Google
+/// Play is updated by Play and never asks; iOS and the browser never ask.
+void checkUpdate() {
+  if (isWeb || isIOS) {
+    return;
+  }
+  platformFFI.registerEventHandler(
+      kCheckSoftwareUpdateFinish, kCheckSoftwareUpdateFinish,
+      (Map<String, dynamic> evt) async {
+    if (evt['url'] is String) {
+      stateGlobal.updateUrl.value = evt['url'];
+    }
+  });
+  Timer(const Duration(seconds: 1), () async {
+    if (isAndroid) {
+      final installer = await platformFFI
+              .invokeMethodWithResult<String>(AndroidChannel.kGetInstallerPackage) ??
+          '';
+      if (installer == 'com.android.vending') {
+        return;
+      }
+    }
+    bind.mainGetSoftwareUpdateUrl();
+  });
+}
+
+/// Opens the verified build of the new version (Android: the APK, which Android installs after
+/// its own prompt and its check that the APK is signed with the installed app's key; Linux: the
+/// .deb), or the download center when the check kept none.
+Future<void> openUpdateDownload() async {
+  final url = await bind.mainGetCommon(key: 'update-artifact-url');
+  await launchUrl(Uri.parse(url.isNotEmpty ? url : kSuperRemoteDownloadCenter),
+      mode: LaunchMode.externalApplication);
+}
 
 // https://github.com/flutter/flutter/issues/153560#issuecomment-2497160535
 // For TextField, TextFormField

@@ -1631,6 +1631,10 @@ _SrToggle(
         _OptionCheckBox(context, 'allow-only-conn-window-open-tip',
             'allow-only-conn-window-open',
             reverse: false, enabled: enabled),
+      // SuperRemote (SRM42): on unless turned off here; off still shows the notice.
+      if (!isWeb && bind.mainIsInstalled())
+        _OptionCheckBox(context, 'auto-update-option', kOptionEnableAutoUpdate,
+            isServer: true, enabled: enabled),
       if (bind.mainIsInstalled() && !isUnlockPinDisabled()) unlockPin()
     ]);
   }
