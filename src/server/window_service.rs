@@ -302,6 +302,25 @@ fn follows(press: &Press, now: &WindowInfo) -> bool {
         && (now.width, now.height) == (press.window.width, press.window.height)
 }
 
+/// How deep the band along a window's top is that is taken for its title bar, in its picture's
+/// pixels (DESIGN.md 3.6b).
+const TITLE_BAND: f64 = 96.0;
+
+/// Whether the press held the window by its title bar - the band along its top. Such a window is
+/// taken although it did not move: a window as large as the screen, or one already at the top,
+/// cannot go any further where the pointer takes it.
+fn held_by_title(press: &Press, now: &WindowInfo) -> bool {
+    let scale = if press.window.scale > 0.0 {
+        press.window.scale
+    } else {
+        1.0
+    };
+    let depth = (press.y - press.window.y) as f64 * scale;
+    !now.minimized
+        && (0.0..=TITLE_BAND).contains(&depth)
+        && (now.width, now.height) == (press.window.width, press.window.height)
+}
+
 /// A window as it is now, by its id.
 pub fn by_id(id: WindowId) -> Option<WindowInfo> {
     backend::info(id)
@@ -310,7 +329,7 @@ pub fn by_id(id: WindowId) -> Option<WindowInfo> {
 /// The pressed window as it is now, when it has been following the pointer.
 pub fn dragged(press: &Press) -> Option<WindowInfo> {
     let now = backend::info(press.window.id)?;
-    follows(press, &now).then_some(now)
+    (follows(press, &now) || held_by_title(press, &now)).then_some(now)
 }
 
 /// Where the pointer held the window, in its picture's pixels.
@@ -511,6 +530,30 @@ mod tests {
         assert_eq!(front_at(&windows, 499, 349).map(|w| w.id), Some(7));
         assert_eq!(front_at(&windows, 500, 50), None);
         assert_eq!(front_at(&windows, 99, 50), None);
+    }
+
+    #[test]
+    fn a_window_held_by_its_title_bar_is_taken_although_it_did_not_move() {
+        // 10 units below its top in a Retina picture: 20 pixels, in the title band.
+        let press = Press {
+            window: window(2.0),
+            x: 150,
+            y: 60,
+        };
+        assert!(held_by_title(&press, &window(2.0)));
+        // 60 units down: 120 pixels, below the band - its content, not its title bar.
+        let low = Press {
+            window: window(2.0),
+            x: 150,
+            y: 110,
+        };
+        assert!(!held_by_title(&low, &window(2.0)));
+        let mut resized = window(2.0);
+        resized.height = 200;
+        assert!(!held_by_title(&press, &resized));
+        let mut minimized = window(2.0);
+        minimized.minimized = true;
+        assert!(!held_by_title(&press, &minimized));
     }
 
     #[test]

@@ -638,6 +638,10 @@ that does not is never asked.
   the pointer cannot get 48 pixels outside the picture - it is at an edge of the session window's view,
   which is then the edge of the screen, and on or within 8 pixels of the picture's edge - holding the
   window there for half a second takes it the same way.
+- **Held by its title bar** (2026-12-15: a window as large as the screen, dragged up out of a Windows
+  controller's picture, did not move on a Mac and was not taken). A window pressed in the band along its
+  top - 96 pixels of its picture - is taken when the pointer leaves, moved or not; pressed lower, it is
+  taken only if it followed the pointer, as before.
 - **Which window.** The device knows, the controller does not. A press of the left button in a desktop
   session is looked at beside the input, never before it: the window in front under the pointer and its
   place (`window_service::press_at`). When the controller says the pointer left the picture
@@ -1499,3 +1503,12 @@ Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): 
 - Hosting of the rendezvous and relay servers: Superroute's existing relay hosts, or new ones per region.
 - Store distribution: Google Play's rules on accessibility services and Apple's review of a remote-control app;
   whether field devices get the agent outside the stores (device owner).
+
+## Mac builds capture the system's sound, never the microphone
+
+A Mac device sends its sound through ScreenCaptureKit (cargo feature `screencapturekit`, as RustDesk's own
+Apple-silicon builds), under the screen recording permission it already has. Built without it, a Mac
+device with no input chosen in its settings sent its default input - the microphone - to every desktop
+session, which turned the microphone on (found 2026-12-15 in the 0.5.0 test builds; the released 0.2.12
+and earlier Mac builds were built the same way). Every Mac build is built with `flutter,screencapturekit`.
+On macOS before 13, where ScreenCaptureKit has no sound, RustDesk's fallback to the default input remains.
