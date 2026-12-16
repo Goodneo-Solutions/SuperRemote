@@ -835,7 +835,7 @@ and reaches a host and port from the device. Three things are added to its windo
   made the device listen on 127.0.0.1:9000 and a request there reached the Mac's service; deleting the rule
   closed the port. Each reverse rule's tunnel is a login of its own and is accepted like any other.
 
-### 3.11 A private network between the two machines (SRM39, released 0.5.0; working from 0.5.5)
+### 3.11 A private network between the two machines (SRM39, released 0.5.0; working from 0.5.5, Windows Private category 0.5.6)
 
 SRM38 moves one port at a time. SRM39 gives the two machines a link: an address each, and every port of the
 other machine behind it - SSH either way, a debugger attaching to a process, a database, a development server,
@@ -918,6 +918,11 @@ desktop is needed.
   RustDesk 1.5.5 let only port forward channels through, so in 0.5.0–0.5.2 the device dropped them
   ("out-of-scope message") and the controller waited for ever. `is_port_forward_scoped_message` admits
   `VirtualNetwork` too; `handle_virtual_network` still ignores it unless the login asked for one.
+- **0.5.6**: Windows puts a new interface in the Public category, where its firewall refuses what it
+  allows only on private networks (OpenSSH's rule among them). The helper puts the link's interface
+  in the Private category (`sr_vnet::helper::device::mark_private`, `Set-NetConnectionProfile`, retried
+  for half a minute while Windows names the network); both owners accepted the link. A failure leaves it
+  Public and is logged. Tested 2026-12-15: Mac to Windows SSH over the link answers once Private.
 
 ### 3.8 Help sessions (SRM35, settled 2026-12-09; the help channel built 2026-12-09, its screen, voice and pointing 2026-12-10, on branch `help-voice-design`)
 

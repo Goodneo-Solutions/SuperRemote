@@ -1,3 +1,9 @@
+# 0.5.6
+
+## Private network
+
+- **Reaches the services of a Windows computer**: Windows puts the private network in its Private networks, as a home network, so its firewall lets through what it allows on private networks, such as SSH. Before, Windows kept it among public networks and refused those connections.
+
 # 0.5.5
 
 ## Private network

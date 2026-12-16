@@ -109,6 +109,8 @@ pub async fn run(config: Config) -> io::Result<()> {
     let name = device.name().unwrap_or_default();
     stream.write_all(format!("{OK}{name}\n").as_bytes()).await?;
     log::info!("private network interface {} up: {} <-> {}", name, local, peer);
+    #[cfg(target_os = "windows")]
+    device::mark_private(&name);
     relay(device, stream).await
 }
 
@@ -196,6 +198,49 @@ mod device {
             // At most 15 characters on Linux.
             format!("srnet{}x{}", o[2], o[3])
         }
+    }
+
+    /// Windows puts a new interface in the Public category, where firewall rules for private
+    /// networks (OpenSSH's, file sharing, ...) do not apply. The link joins two machines whose
+    /// owners both accepted it, so it is put in the Private category, as a home network is
+    /// (docs/DESIGN.md 3.11). Windows names the interface's network a few seconds after it is up,
+    /// so this tries for half a minute in a thread of its own; a failure leaves it Public.
+    #[cfg(target_os = "windows")]
+    pub fn mark_private(name: &str) {
+        // The name is ours ("SuperRemote <n>.<n>"); anything else is never put in a command.
+        if !name.starts_with("SuperRemote ")
+            || !name["SuperRemote ".len()..].chars().all(|c| c.is_ascii_digit() || c == '.')
+        {
+            return;
+        }
+        let command = format!(
+            "Set-NetConnectionProfile -InterfaceAlias '{name}' -NetworkCategory Private -ErrorAction Stop"
+        );
+        let name = name.to_owned();
+        std::thread::spawn(move || {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let powershell = std::env::var_os("SystemRoot")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| "C:\\Windows".into())
+                .join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+            for _ in 0..30 {
+                let done = std::process::Command::new(&powershell)
+                    .args(["-NoProfile", "-NonInteractive", "-Command", &command])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if done {
+                    log::info!("private network interface {} in the Private category", name);
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            log::warn!("private network interface {} left in the Public category", name);
+        });
     }
 
     /// Wintun's library, only from the program's own folder: never from the search path, where
