@@ -224,6 +224,22 @@ fn no_session_open() -> bool {
     has_no_active_conns()
 }
 
+/// SuperRemote (SRM42): an update that waits for the open session to end. Not a failure of the
+/// version; the next try comes after RETRY_INTERVAL.
+const WAITS_FOR_SESSION: &str = "A session is open; the update waits for the next check.";
+
+fn waits_for_session(e: &hbb_common::anyhow::Error) -> bool {
+    e.to_string() == WAITS_FOR_SESSION
+}
+
+fn log_check_error(e: &hbb_common::anyhow::Error) {
+    if waits_for_session(e) {
+        log::info!("{}", WAITS_FOR_SESSION);
+    } else {
+        log::error!("Error checking for updates: {}", e);
+    }
+}
+
 fn start_auto_update_check() -> Sender<UpdateMsg> {
     let (tx, rx) = channel();
     std::thread::spawn(move || start_auto_update_check_(rx));
@@ -232,12 +248,21 @@ fn start_auto_update_check() -> Sender<UpdateMsg> {
 
 fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
     std::thread::sleep(INITIAL_CHECK_DELAY);
-    if let Err(e) = check_update(false) {
-        log::error!("Error checking for updates: {}", e);
-    }
-
+    // SuperRemote (SRM42): the first check waits for an open session like every later one, and a
+    // check that did not finish is tried again after RETRY_INTERVAL, not after the next interval.
+    let first = if no_session_open() {
+        check_update(false)
+    } else {
+        Err(hbb_common::anyhow::anyhow!(WAITS_FOR_SESSION))
+    };
+    let mut check_interval = match first {
+        Ok(()) => next_check_interval(),
+        Err(e) => {
+            log_check_error(&e);
+            RETRY_INTERVAL
+        }
+    };
     let mut last_check_time = Instant::now();
-    let mut check_interval = next_check_interval();
     loop {
         let recv_res = rx_msg.recv_timeout(check_interval);
         match &recv_res {
@@ -252,7 +277,7 @@ fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
                     continue;
                 }
                 if let Err(e) = check_update(matches!(recv_res, Ok(UpdateMsg::CheckUpdate))) {
-                    log::error!("Error checking for updates: {}", e);
+                    log_check_error(&e);
                     check_interval = RETRY_INTERVAL;
                 } else {
                     last_check_time = Instant::now();
@@ -298,8 +323,10 @@ fn check_update(manually: bool) -> ResultType<()> {
     let version = artifact.version.clone();
     let result = download_and_install(&artifact);
     if let Err(e) = &result {
-        log::error!("Update to {} failed: {}", version, e);
-        record_install_failure(&version);
+        if !waits_for_session(e) {
+            log::error!("Update to {} failed: {}", version, e);
+            record_install_failure(&version);
+        }
     }
     result
 }
@@ -314,8 +341,7 @@ fn download_and_install(artifact: &crate::update_metadata::VerifiedUpdateArtifac
     // We have checked if the `conns` is empty before, but we need to check again.
     // The download is kept, so a later check installs it without downloading again.
     if !no_session_open() {
-        log::info!("A session is open; the update waits for the next check.");
-        return Ok(());
+        bail!(WAITS_FOR_SESSION);
     }
     #[cfg(target_os = "windows")]
     if !update_new_version(false, &artifact.version, &file_path, &artifact.sha256) {
