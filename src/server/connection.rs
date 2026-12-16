@@ -6994,10 +6994,13 @@ impl Connection<'_> {
         false
     }
 
+    /// SuperRemote (docs/DESIGN.md 3.11): a private network rides on the port forward
+    /// connection, so its packets are in the scope of that session; `handle_virtual_network`
+    /// still ignores them unless the login asked for a private network.
     fn is_port_forward_scoped_message(msg: &Message) -> bool {
         matches!(
             msg.union.as_ref(),
-            Some(message::Union::PortForwardChannel(_))
+            Some(message::Union::PortForwardChannel(_)) | Some(message::Union::VirtualNetwork(_))
         )
     }
 
@@ -7152,6 +7155,7 @@ impl Connection<'_> {
             Some(message::Union::TerminalAction(_)) => "terminal_action",
             Some(message::Union::TerminalResponse(_)) => "terminal_response",
             Some(message::Union::PortForwardChannel(_)) => "port_forward_channel",
+            Some(message::Union::VirtualNetwork(_)) => "virtual_network",
             Some(message::Union::OsLogin(_)) => "os_login",
             Some(message::Union::Misc(misc)) => Self::misc_message_family(misc),
             Some(_) => "message.other",
@@ -8886,6 +8890,10 @@ mod test {
                 AuthConnType::PortForward,
                 vec![
                     (msg(|m| m.set_test_delay(TestDelay::new())), None),
+                    (
+                        msg(|m| m.set_virtual_network(VirtualNetwork::new())),
+                        None,
+                    ),
                     (misc_msg(|m| m.set_close_reason("closed".to_owned())), None),
                     (
                         msg(|m| m.set_file_action(FileAction::new())),

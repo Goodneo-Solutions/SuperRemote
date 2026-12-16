@@ -3956,7 +3956,7 @@ mod tests {
 /// by. The app and the browser library share it (`flutter/pubspec.yaml`, `web/core/Cargo.toml`).
 /// It is not `VERSION`: that one is the level of the protocol, which devices, controllers and
 /// RustDesk peers compare to decide what the other side can do, and it stays RustDesk's.
-pub const PRODUCT_VERSION: &str = "0.5.2";
+pub const PRODUCT_VERSION: &str = "0.5.5";
 
 /// SuperRemote (docs/DESIGN.md 3.10): the ports a controller may have the device listen on for
 /// a mapping that runs the other way - none of the well-known ones, which the device's own

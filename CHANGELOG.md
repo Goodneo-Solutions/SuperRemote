@@ -1,3 +1,9 @@
+# 0.5.5
+
+## Private network
+
+- **Starts again**: a private network between two computers connects again; in 0.5.0 to 0.5.2 the remote computer did not answer and the tunnel window kept waiting for it.
+
 # 0.5.2
 
 ## Release

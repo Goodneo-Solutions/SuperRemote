@@ -830,11 +830,12 @@ and reaches a host and port from the device. Three things are added to its windo
     of `[device port, local host, local port]`), and started with the window like the other mappings.
   - *Older devices.* A device without it answers as an ordinary tunnel (`Features.port_forward_reverse`
     false): the rule reports that the device's SuperRemote does not support it, and nothing listens.
-- **Not run between two machines yet**: the channel layer and the login are tested in the crate
-  (`port_forward_reverse`, `port_forward::login_tests`), the rules of the interface in
-  `flutter/test/remote_debug_test.dart`.
+- **Run between two machines** on 2026-12-15 (Mac 0.5.2 controlling Windows): *Open SSH* opened Terminal with
+  the command, the SSH host key through the tunnel was the device's own; a reverse rule 9000 → localhost:3000
+  made the device listen on 127.0.0.1:9000 and a request there reached the Mac's service; deleting the rule
+  closed the port. Each reverse rule's tunnel is a login of its own and is accepted like any other.
 
-### 3.11 A private network between the two machines (SRM39, released 0.5.0)
+### 3.11 A private network between the two machines (SRM39, released 0.5.0; working from 0.5.5)
 
 SRM38 moves one port at a time. SRM39 gives the two machines a link: an address each, and every port of the
 other machine behind it - SSH either way, a debugger attaching to a process, a database, a development server,
@@ -912,6 +913,11 @@ desktop is needed.
   out through the helper, a packet in to a socket, the interface gone with the connection, a link outside the
   range never made); the state parsing of the interface (`flutter/test/remote_debug_test.dart`).
   **Not run between two machines yet**, and not on a real macOS or Windows interface.
+
+- **0.5.5**: the private network's packets ride on the tunnel session, and the session scope taken from
+  RustDesk 1.5.5 let only port forward channels through, so in 0.5.0–0.5.2 the device dropped them
+  ("out-of-scope message") and the controller waited for ever. `is_port_forward_scoped_message` admits
+  `VirtualNetwork` too; `handle_virtual_network` still ignores it unless the login asked for one.
 
 ### 3.8 Help sessions (SRM35, settled 2026-12-09; the help channel built 2026-12-09, its screen, voice and pointing 2026-12-10, on branch `help-voice-design`)
 
