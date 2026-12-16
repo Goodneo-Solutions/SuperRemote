@@ -2923,6 +2923,8 @@ impl Connection<'_> {
         self.send(msg_out).await;
     }
 
+    #[inline]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn input_mouse(
         &self,
         msg: MouseEvent,
@@ -3804,6 +3806,7 @@ impl Connection<'_> {
                             }
                         })
                         .collect(),
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     ticket: window_tickets::issue(self.inner.id(), &self.lr.my_id).into(),
                     ..Default::default()
                 });

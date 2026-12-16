@@ -4,14 +4,9 @@
 use super::connection::Sender;
 use base::message_proto::PortForwardChannel;
 
-/// The ports a controller may have the device listen on: none of the well-known ones, which
-/// the device's own services expect to find free or already hold.
-pub const MIN_PORT: i32 = 1024;
-pub const MAX_PORT: i32 = 65535;
-
-pub fn valid_port(port: i32) -> bool {
-    (MIN_PORT..=MAX_PORT).contains(&port)
-}
+// The ports a controller may have the device listen on are decided in one place, which a
+// controller without a device part (iOS) compiles too.
+pub use crate::common::reverse_forward_port_valid as valid_port;
 
 /// What the connection manager and the audit show for such a tunnel.
 pub fn describe(port: i32) -> String {

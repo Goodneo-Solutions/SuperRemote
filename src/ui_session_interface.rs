@@ -2373,7 +2373,7 @@ const PRIVATE_NETWORK_QUEUE: i32 = i32::MIN;
 
 /// The device's port is one it may listen on; this machine's is any port.
 pub fn reverse_forward_valid(rule: &(i32, String, i32)) -> bool {
-    crate::server::port_forward_reverse::valid_port(rule.0)
+    crate::common::reverse_forward_port_valid(rule.0)
         && (1..=65535).contains(&rule.2)
         && rule.1.len() <= 255
         && !rule.1.chars().any(|c| c.is_whitespace() || c.is_control())

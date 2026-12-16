@@ -1,3 +1,9 @@
+# 0.5.1
+
+## Phones and tablets
+
+- **Android and iOS**: the Android and iOS apps of 0.5.0, with everything in it that applies to a phone or tablet. The desktop apps stay at 0.5.0.
+
 # 0.5.0
 
 ## Windows of a remote desktop
