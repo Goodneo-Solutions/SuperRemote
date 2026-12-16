@@ -127,6 +127,11 @@ permissions from Superroute, audit, post-quantum security, device operations and
   the window stays open. Computers only (macOS, Linux, Windows) — a phone neither offers nor asks for it. Each
   machine's interface is owned by a privileged helper of the same program; the controller's administrator is
   asked each time, the device must be installed. Design and build: 3.11.
+- **SRM41 — Shared folders read through a sign-in provider (product owner 2026-12-16: "客户可以登录或者绑定后，可以
+  把自己的一个目录共享，同一个client有权限的客户可以通过api获得这个目录的数据"; Superroute SRP30–SRP39).** On a device
+  bound to a provider, its owner shares folders chosen on the device; the provider decides who reads them and how
+  (live from the device, or a copy the device keeps on the provider), and the owner sees neither. Computers only
+  (macOS, Windows, Linux) in the first version. Read only; hidden and system files never shared. Design: §3.12.
 
 - **SRM42 — Automatic update from the Superroute download center (product owner 2026-12-16: "要增加自动升级功能";
   computers and the download center's Android APK, "电脑 + Android APK"; installed when the machine is idle,
@@ -932,6 +937,50 @@ desktop is needed.
   in the Private category (`sr_vnet::helper::device::mark_private`, `Set-NetConnectionProfile`, retried
   for half a minute while Windows names the network); both owners accepted the link. A failure leaves it
   Public and is logged. Tested 2026-12-15: Mac to Windows SSH over the link answers once Private.
+
+### 3.12 Shared folders (SRM41, settled 2026-12-16 on Superroute's side; SuperRemote's part a proposal, not built)
+
+What the provider settled (Superroute `docs/SUPERREMOTE-PROVIDER-DESIGN.md` SRP30–SRP39): the owner of a bound
+device shares a folder; the provider's client administrators choose readers and the mode, `live` or `sync`; a
+share has a code that names it and never opens it; every byte reaches a reader through the provider; computers only.
+SuperRemote's part:
+
+- **Sharing, on the device.** The machine's card (and "This machine") gets **Shared folders**, offered only while the
+  device is bound to a provider that says it takes them (the provider's answer below). The person picks a folder in
+  the system's picker and names the share; the app shows one fixed notice — the folder's content may be kept on the
+  server so that people the client authorises can read it — and nothing of the mode or the readers. The app tells the
+  provider (`POST /api/v1/remote-devices/device/shares` with `X-Device-Token`: name, a local id; never the path) and
+  keeps the path itself, in its own settings, by the local id. Stopping a share on the device tells the provider;
+  a share the provider says is stopped (by the owner on the web or by an administrator) is forgotten on the device.
+  **Windows:** the service reads the folder as SYSTEM, so a share works while nobody is signed in; when the folder
+  is shared, the app (running as the person) checks that the person may list and read it, and refuses otherwise
+  (product owner 2026-12-16: checked once, at sharing).
+- **One rule for what a share holds** (`src/shares.rs`, used by both modes): under the share's root only; a name
+  that is `.` or `..` refused; a link (symlink, junction, alias) leading out of the root refused; hidden and system
+  files skipped as if absent — names beginning with `.`, `Thumbs.db`, `desktop.ini`, and on Windows the hidden or
+  system attribute; read only, every change refused. The same rule answers a live read and builds the sync listing.
+- **The provider's instructions.** The device asks `GET /api/v1/remote-devices/device/shares` (its token) at start
+  and every 5 minutes. The answer lists each share's code, local id, status and `sync: true|false` —
+  how the device must serve it; the app never shows it.
+- **live — a drive session for the provider's reader.** A reader's request reaches the device as a drive session
+  without a window (SRM24) opened by the **share reader**, a headless controller beside the SuperRemote server
+  (`superremote-share-reader`, its own ML-DSA-65 identity registered with the provider). Superroute calls the share
+  reader over HTTPS (`SUPERREMOTE_SERVER_TOKEN` and a grant of purpose `share_read` with claims `share` = the code and
+  `root` = the local id, at most 120 s); the reader opens the session with that grant, sends `DriveRequest` stat /
+  list / read, and answers Superroute's HTTP request with the result — a listing as JSON, a file's bytes as a
+  stream (reads of 256 KiB, `Range` passed on). The device, not the reader, resolves the local id to its folder and
+  applies the rule above; a grant of purpose `share_read` reaches nothing else of the device. The share reader sees
+  the files it passes on: it is the provider's reader, run by the provider, as Superroute itself is in this mode.
+- **sync — a copy kept on the provider.** The device keeps the provider's copy of each `sync` share: a watcher on
+  the folder (FSEvents / ReadDirectoryChangesW / inotify) sends changes as they happen, and every hour a full listing
+  (path, size, modified, SHA-256) to `PUT /api/v1/remote-devices/device/shares/{code}/listing`; the answer names the
+  hashes the provider still needs, uploaded one by one to `PUT …/shares/{code}/blobs/{sha256}` (the file's bytes;
+  the provider checks the hash). Limits come in the answer (a file at most 2 GB, a share at most 10 GB, a client's
+  quota): a file over them is listed and not uploaded. Hashes are kept per path with size and modified time, so an
+  unchanged file is not read again. Uploads resume by `Content-Range`; at most one share uploads at a time, at a
+  rate that leaves the machine usable.
+- **Not built in the first version:** Android and iOS (a phone does not offer Shared folders), writing to a share,
+  several roots in one share, the browser.
 
 ### 3.13 Automatic update (SRM42, settled 2026-12-16; built on branch `auto-update`, not released)
 
