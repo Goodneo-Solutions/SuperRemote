@@ -1,8 +1,8 @@
 # 0.5.1
 
-## Phones and tablets
+## Release
 
-- **Android and iOS**: the Android and iOS apps of 0.5.0, with everything in it that applies to a phone or tablet. The desktop apps stay at 0.5.0.
+- **0.5.0 on every platform**: 0.5.0 as released on every platform, the Android and iOS apps included. Read 0.5.0 below for what changed.
 
 # 0.5.0
 
