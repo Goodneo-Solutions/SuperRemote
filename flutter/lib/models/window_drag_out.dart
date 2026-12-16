@@ -50,6 +50,9 @@ class WindowDragOut {
   /// How far outside the picture the pointer has been since the press, for the log.
   double _farthest = 0;
   Timer? _giveUp;
+
+  /// Runs out while the pointer rests against an edge it cannot pass.
+  Timer? _atEdge;
   DraggedWindow? _window;
 
   /// The app's window that shows the dragged window, once it is there.
@@ -81,6 +84,8 @@ class WindowDragOut {
   void _reset() {
     _giveUp?.cancel();
     _giveUp = null;
+    _atEdge?.cancel();
+    _atEdge = null;
     _stage = _Stage.idle;
     _farthest = 0;
     _window = null;
@@ -144,11 +149,17 @@ class WindowDragOut {
       final outside = _outside(e.position);
       if (outside > _farthest) _farthest = outside;
       if (outside > kWindowDragOutDistance) {
-        _stage = _Stage.asked;
-        bind.sessionWindowDragTake(sessionId: input.sessionId);
-        _giveUp = Timer(kWindowDragOutAnswerTimeout, () {
-          if (_stage == _Stage.asked) _reset();
+        _ask('the pointer left the picture');
+      } else if (_pinned(e.position)) {
+        _atEdge ??= Timer(kWindowDragOutEdgeRest, () {
+          _atEdge = null;
+          if (_stage == _Stage.armed && _pinned(_pointer)) {
+            _ask('the pointer rested against the edge of the screen');
+          }
         });
+      } else {
+        _atEdge?.cancel();
+        _atEdge = null;
       }
       return false;
     }
@@ -194,6 +205,31 @@ class WindowDragOut {
     _window = w;
     _stage = _Stage.taken;
     _open(w);
+  }
+
+  void _ask(String why) {
+    _atEdge?.cancel();
+    _atEdge = null;
+    _trace(why);
+    _stage = _Stage.asked;
+    bind.sessionWindowDragTake(sessionId: input.sessionId);
+    _giveUp = Timer(kWindowDragOutAnswerTimeout, () {
+      if (_stage == _Stage.asked) _reset();
+    });
+  }
+
+  /// Whether the pointer is held at the picture's edge where it cannot go on: at an edge of this
+  /// window's view, which is then the edge of the screen.
+  bool _pinned(Offset position) {
+    final view = WidgetsBinding.instance.platformDispatcher.views.first;
+    final size = view.physicalSize / view.devicePixelRatio;
+    if (!atViewEdge(size, position)) return false;
+    final ffi = _ffi;
+    final rect = ffi?.ffiModel.rect;
+    final remote = input.remotePositionOf(position);
+    if (ffi == null || rect == null || remote == null) return false;
+    return distanceInside(rect, remote) * ffi.canvasModel.scale <=
+        kWindowDragOutPictureEdge;
   }
 
   /// How far the pointer is outside the picture, in logical pixels; 0 inside.

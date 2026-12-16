@@ -633,6 +633,11 @@ that does not is never asked.
   the app's new window appears under the pointer, held where the remote window was held, and follows the
   pointer until the button is let go. On the device the window goes back to where it was pressed. It stays
   on the device's desktop: a window session shows a window, it does not take it off the screen.
+- **Against the edge of the screen** (product owner 2026-12-15: a Windows controller in full screen, or
+  with its window against the top or bottom of its only display, could not drag out up or down). Where
+  the pointer cannot get 48 pixels outside the picture - it is at an edge of the session window's view,
+  which is then the edge of the screen, and on or within 8 pixels of the picture's edge - holding the
+  window there for half a second takes it the same way.
 - **Which window.** The device knows, the controller does not. A press of the left button in a desktop
   session is looked at beside the input, never before it: the window in front under the pointer and its
   place (`window_service::press_at`). When the controller says the pointer left the picture
@@ -769,7 +774,9 @@ answer. Three things are changed.
   and on phones: the machines that answered the last search (`lan_online` in the list the interface reads),
   searched for when the page opens and every 30 seconds while it is shown, with a refresh button; nothing is
   shown while none answers. A machine is opened as connecting by its ID does - with its password, or accepted
-  at the machine. The "Discovered" list stays as it is, with the machines that did not answer this time.
+  at the machine. Its card has the whole menu a machine of the "Discovered" list has (product owner
+  2026-12-15: "lan discover的机器，只能链接，缺乏完整的按钮选项") - files, terminal, camera, tunnel, drives,
+  favourites, ... - from its "More" button, a right click or a long press. The "Discovered" list stays as it is, with the machines that did not answer this time.
 - **Each machine's switch**, the option it always was (`enable-lan-discovery`, on unless turned off), said
   the positive way - "Let machines on this network find this machine" - in the settings' Security card, in
   a phone's settings, and on "This machine". On an installed machine a change on "This machine" asks for the

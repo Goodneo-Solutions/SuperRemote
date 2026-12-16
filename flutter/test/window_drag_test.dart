@@ -39,6 +39,25 @@ void main() {
     expect(distanceOutside(rect, const Offset(97, 46)), 5);
   });
 
+  test('the pointer is at the edge of the view only within the margin', () {
+    const size = Size(1000, 600);
+    expect(atViewEdge(size, const Offset(500, 300)), isFalse);
+    expect(atViewEdge(size, const Offset(2, 300)), isTrue);
+    expect(atViewEdge(size, const Offset(500, 0)), isTrue);
+    expect(atViewEdge(size, const Offset(998, 300)), isTrue);
+    expect(atViewEdge(size, const Offset(500, 598)), isTrue);
+    expect(atViewEdge(size, const Offset(500, 596)), isFalse);
+    expect(atViewEdge(size, const Offset(-5, 300)), isTrue);
+  });
+
+  test('how far a point lies inside the picture from its nearest edge', () {
+    const rect = Rect.fromLTWH(0, 0, 3840, 2160);
+    expect(distanceInside(rect, const Offset(1920, 4)), 4);
+    expect(distanceInside(rect, const Offset(3830, 1000)), 10);
+    expect(distanceInside(rect, const Offset(1920, 1080)), 1080);
+    expect(distanceInside(rect, const Offset(-3, 100)), 0);
+  });
+
   test('a placed window can be taken hold of again', () {
     const display = Rect.fromLTWH(0, 0, 1920, 1080);
     const window = Size(800, 600);

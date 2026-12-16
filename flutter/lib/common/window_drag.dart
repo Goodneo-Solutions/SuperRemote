@@ -9,6 +9,31 @@ import 'dart:ui' show Offset, Rect, Size;
 /// window pushed against that edge is not taken by a small overshoot.
 const double kWindowDragOutDistance = 48;
 
+/// Where the pointer cannot leave the picture - the picture reaches the edge of the local screen,
+/// in full screen or with the window against that edge - a window held against that edge for
+/// [kWindowDragOutEdgeRest] is taken as well: the pointer within [kWindowDragOutViewEdge] of an
+/// edge of this window's view, and on or within [kWindowDragOutPictureEdge] of the picture's edge
+/// (logical pixels of the local screen).
+const double kWindowDragOutViewEdge = 3;
+const double kWindowDragOutPictureEdge = 8;
+const Duration kWindowDragOutEdgeRest = Duration(milliseconds: 500);
+
+/// Whether [p] lies within [margin] of an edge of a view of [size], or beyond it.
+bool atViewEdge(Size size, Offset p, [double margin = kWindowDragOutViewEdge]) =>
+    p.dx <= margin ||
+    p.dy <= margin ||
+    p.dx >= size.width - margin ||
+    p.dy >= size.height - margin;
+
+/// How far [p] lies inside [rect] from its nearest edge; 0 on or outside it.
+double distanceInside(Rect rect, Offset p) {
+  if (!rect.contains(p)) return 0;
+  return math.max(
+      0.0,
+      [p.dx - rect.left, rect.right - p.dx, p.dy - rect.top, rect.bottom - p.dy]
+          .reduce(math.min));
+}
+
 /// How long the device has to say which window the pointer holds.
 const Duration kWindowDragOutAnswerTimeout = Duration(seconds: 2);
 

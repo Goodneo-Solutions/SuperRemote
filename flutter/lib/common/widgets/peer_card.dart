@@ -1623,3 +1623,37 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
       isTcpTunneling: isTcpTunneling,
       isRDP: isRDP);
 }
+
+/// SuperRemote (DESIGN.md 3.9): the menu of a machine on this network, shown at [at] (a global
+/// position) - its card's menu in the "Discovered" list, so every way in that list offers.
+Future<void> showLanMachineMenu(BuildContext context, Offset at,
+    {required String id,
+    String hostname = '',
+    String username = '',
+    String platform = ''}) async {
+  final card = DiscoveredPeerCard(
+      peer: Peer(
+    id: id,
+    hash: '',
+    password: '',
+    username: username,
+    hostname: hostname,
+    platform: platform,
+    alias: '',
+    tags: [],
+    forceAlwaysRelay: false,
+    rdpPort: '',
+    rdpUsername: '',
+    loginName: '',
+    device_group_name: '',
+    note: '',
+  ));
+  final items = await card._buildPopupMenuEntry(context);
+  if (!context.mounted) return;
+  await mod_menu.showMenu(
+    context: context,
+    position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+    items: items,
+    elevation: 8,
+  );
+}

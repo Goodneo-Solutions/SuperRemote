@@ -8,6 +8,7 @@ import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/common/lan_machines.dart';
 import 'package:flutter_hbb/common/sr_style.dart';
+import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 
@@ -54,6 +55,13 @@ class _LanMachinesStripState extends State<LanMachinesStrip> {
     }
   }
 
+  void _menu(BuildContext context, LanMachine m, Offset at) =>
+      showLanMachineMenu(context, at,
+          id: m.id,
+          hostname: m.hostname,
+          username: m.username,
+          platform: m.platform);
+
   Widget _card(BuildContext context, LanMachine m) {
     final id = formatID(m.id);
     final second = m.name == m.id
@@ -66,6 +74,12 @@ class _LanMachinesStripState extends State<LanMachinesStrip> {
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: () => connect(context, m.id),
+          // The rest of the ways in - files, terminal, camera, tunnel, ... - as on any machine.
+          onSecondaryTapUp: (d) => _menu(context, m, d.globalPosition),
+          onLongPress: () {
+            final box = context.findRenderObject() as RenderBox?;
+            if (box != null) _menu(context, m, box.localToGlobal(Offset.zero));
+          },
           child: Container(
             width: 232,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -96,8 +110,18 @@ class _LanMachinesStripState extends State<LanMachinesStrip> {
                     ],
                   ),
                 ),
-                Icon(Icons.chevron_right_rounded,
-                    size: 18, color: srMuted(context)),
+                Tooltip(
+                  message: translate('More'),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (d) => _menu(context, m, d.globalPosition),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(Icons.more_vert_rounded,
+                          size: 18, color: srMuted(context)),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
