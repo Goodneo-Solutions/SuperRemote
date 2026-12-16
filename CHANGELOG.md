@@ -1,3 +1,13 @@
+# 0.5.2
+
+## Release
+
+- **0.5.0 on every platform**: 0.5.0 as released on every platform, Linux included. Read 0.5.0 below for what changed.
+
+## Private network
+
+- **Linux**: a Linux computer asks for the administrator password when a private network starts, as Mac and Windows do.
+
 # 0.5.1
 
 ## Release

@@ -3266,6 +3266,21 @@ fn has_cmd(cmd: &str) -> bool {
         .unwrap_or_default()
 }
 
+/// SuperRemote (docs/DESIGN.md 3.11): runs this program with `args` as root, asking for the
+/// password in the GTK dialog, and returns when it ends - true when it ended well. Nothing with
+/// a space or a shell character is run: the dialog's `su` path passes the words unquoted.
+pub fn elevate(args: Vec<&str>) -> ResultType<bool> {
+    let exe = std::env::current_exe()?.to_string_lossy().into_owned();
+    let unsafe_word = |w: &str| w.is_empty() || w.chars().any(|c| c.is_whitespace() || "\"'\\$`;&|<>()*?[]{}~#!".contains(c));
+    if unsafe_word(&exe) || args.iter().any(|a| unsafe_word(a)) {
+        log::warn!("elevate: refused a word with a space or a shell character");
+        return Ok(false);
+    }
+    let mut cmds = vec![exe.as_str()];
+    cmds.extend(args);
+    Ok(gtk_sudo::run(cmds).is_ok())
+}
+
 pub fn run_cmds_privileged(cmds: &str) -> bool {
     crate::platform::gtk_sudo::run(vec![cmds]).is_ok()
 }
