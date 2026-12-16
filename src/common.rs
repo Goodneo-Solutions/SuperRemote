@@ -3956,7 +3956,7 @@ mod tests {
 /// by. The app and the browser library share it (`flutter/pubspec.yaml`, `web/core/Cargo.toml`).
 /// It is not `VERSION`: that one is the level of the protocol, which devices, controllers and
 /// RustDesk peers compare to decide what the other side can do, and it stays RustDesk's.
-pub const PRODUCT_VERSION: &str = "0.2.12";
+pub const PRODUCT_VERSION: &str = "0.5.0";
 
 #[cfg(test)]
 mod product_version_tests {

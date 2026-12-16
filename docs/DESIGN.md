@@ -621,7 +621,7 @@ window sessions are refused by the same devices.
   works for it as for a display. Not in this round: Open all in the browser, fitting a window to a browser
   window, and starting an application that is not running.
 
-### 3.6b A window dragged out of the desktop, and dropped back (SRM36, built 2026-12-15 on branch `window-drag`)
+### 3.6b A window dragged out of the desktop, and dropped back (SRM36, released 0.5.0)
 
 Product owner, 2026-12-15: "如果拖住某个应用往桌面外面拖，能拖出来一个独立应用的远程窗口，如果拖进去，则窗口合并".
 A second way into the window sessions of §3.6, beside the list: the pointer. Nothing of a window session
@@ -668,10 +668,10 @@ that does not is never asked.
 - **Not in this round.** Phones and the browser (the list stays their way in); a device on Linux; taking
   the window off the device's screen while it is shown on its own; a drag that started in one window of
   the app and ends on another display's window.
-- **Not run between two machines yet**: the device's part, the controller's rules and the messages are
-  covered by unit tests; the gesture itself needs a run on macOS and on Windows.
+- **Run between two machines** on 2026-12-15: a Mac controlling a Windows machine and a Windows machine
+  controlling a Mac, both ways, windows dragged out and their sessions let in by the ticket (§3.6c).
 
-### 3.6c A window session is part of the desktop session it came from (SRM40, 2026-12-15)
+### 3.6c A window session is part of the desktop session it came from (SRM40, released 0.5.0)
 
 Product owner 2026-12-15: "我认为是同一个线程开多窗口，不应该需要再次验证密码或授权". A window session
 opened from a desktop session - dragged out (§3.6b) or chosen from the window list (§3.6) - asks for no
@@ -763,7 +763,7 @@ Product owner, 2026-12-09: "使用 SuperRemote 远程操作时，也可以支持
     as any controller's (checked against `client.rs` `handle_format` / `handle_frame`, no change needed).
     Items (2) and (3) are built on branch `help-app` (above).
 
-### 3.9 Machines on the same network (SRM37, built 2026-12-15 on branch `window-drag`)
+### 3.9 Machines on the same network (SRM37, released 0.5.0)
 
 RustDesk has this already: a UDP broadcast asks, installed machines answer with their ID, name, user and
 platform, and the answers are the "Discovered" list under connecting by ID; a machine's setting refuses to
@@ -790,7 +790,7 @@ answer. Three things are changed.
   is not found.
 - **Not run between two machines yet.**
 
-### 3.10 Remote debugging over the tunnel (SRM38, built 2026-12-15 on branch `window-drag`)
+### 3.10 Remote debugging over the tunnel (SRM38, released 0.5.0)
 
 The tunnel is RustDesk's TCP tunnelling: a connection of its own kind with a window of its own, opened from
 a machine's menu, with no desktop session. Each mapping listens on a local port of the controlling machine
@@ -834,7 +834,7 @@ and reaches a host and port from the device. Three things are added to its windo
   (`port_forward_reverse`, `port_forward::login_tests`), the rules of the interface in
   `flutter/test/remote_debug_test.dart`.
 
-### 3.11 A private network between the two machines (SRM39, built 2026-12-15 on branch `upstream-1.5.5`)
+### 3.11 A private network between the two machines (SRM39, released 0.5.0)
 
 SRM38 moves one port at a time. SRM39 gives the two machines a link: an address each, and every port of the
 other machine behind it - SSH either way, a debugger attaching to a process, a database, a development server,

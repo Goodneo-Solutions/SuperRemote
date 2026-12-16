@@ -1,3 +1,30 @@
+# 0.5.0
+
+## Windows of a remote desktop
+
+- **Drag a window out**: in a desktop session, drag a window of the remote machine by its title bar past the edge of the picture and it opens as a window of its own; drop it back on the desktop to put it back. Works with Mac and Windows machines. Where the picture reaches the edge of the screen, holding the window at that edge for half a second does the same.
+- **No second sign-in**: a window dragged out or opened from the window list joins the desktop session it came from, without asking for the password or an acceptance again.
+
+## Machines on the same network
+
+- **On this network**: the machines page shows the machines found on the local network, searched again every half minute and with a refresh button. Each card has the full menu: files, terminal, camera, tunnel, drives, favourites and more.
+- **Own switch**: each machine decides whether machines on its network may find it, in its settings and on This machine.
+
+## Remote debugging
+
+- **SSH in one step**: the tunnel window opens an SSH session to the remote machine through the encrypted connection, without a desktop session, and offers ready-made mappings for common debugging ports.
+- **Reverse mappings**: a port of the remote machine can reach a service on this computer.
+- **Private network**: two computers (Mac, Windows, Linux) can be joined in a private network of their own over the session, as if on one local network. On Windows the network driver is installed with the app.
+
+## Privacy
+
+- **No microphone on a controlled Mac**: a Mac that someone connects to sends the sound it plays instead of turning on its microphone.
+
+## Fixes and improvements
+
+- **Upstream improvements**: security, screen capture, keyboard and stability fixes from the upstream project, among them authentication of local connections on Linux and Windows, clipboard access only after a session is accepted, a camera view for Mac machines and resizable address book panels.
+- **About**: the About page shows the right version numbers.
+
 # 0.2.12
 
 ## Settings
