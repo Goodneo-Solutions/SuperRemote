@@ -4180,6 +4180,10 @@ pub fn try_remove_temp_update_files() {
                 if (file_name.starts_with("rustdesk-")
                     && (file_name.ends_with(".msi") || file_name.ends_with(".exe")))
                     || (file_name.starts_with("rustdesk_install_") && file_name.ends_with(".bat"))
+                    // SuperRemote (SRM42): installers downloaded from the download center.
+                    || (file_name.starts_with("SuperRemote-")
+                        && file_name.contains("-windows-")
+                        && file_name.ends_with(".exe"))
                 {
                     // Skip files modified within the last hour to avoid deleting files being downloaded
                     if let Ok(metadata) = std::fs::metadata(&path) {

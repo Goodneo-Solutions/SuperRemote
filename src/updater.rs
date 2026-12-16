@@ -271,6 +271,11 @@ fn check_update(manually: bool) -> ResultType<()> {
     if !manually {
         return Ok(());
     }
+    // SuperRemote (SRM42): the service's own temporary folder (C:\Windows\SystemTemp) keeps
+    // every downloaded installer and its verified copy; only the main window cleaned its own
+    // folder before. Files younger than an hour are left alone.
+    #[cfg(target_os = "windows")]
+    crate::platform::try_remove_temp_update_files();
     // SuperRemote (SRM42): with automatic update off, the interface still shows the notice
     // (`check_software_update`); nothing is downloaded or installed here.
     if !(manually || auto_update_on()) {
