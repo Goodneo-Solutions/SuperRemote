@@ -1,3 +1,13 @@
+# 0.6.0
+
+## Updates
+
+- **Updates itself**: SuperRemote installed from the Superroute download center installs new versions by itself on Mac, Windows and Linux. It looks for a new version a minute after it starts and then every six hours, downloads it in the background and installs it only while no session is open; when a session is open it tries again half an hour later. Copies from the App Store and Google Play are updated by their stores.
+- **Only genuine versions**: a new version is installed only when the list of versions carries both of Superroute's signatures (Ed25519 and the post-quantum ML-DSA-65), the downloaded file matches the list, and the installer is signed by Superroute (Developer ID on Mac, Authenticode on Windows). An older version is never installed.
+- **Can be turned off**: Settings → Security → "Install new versions automatically when no session is open", on by default. Turned off, the app still shows that a new version is available.
+- **Android**: the app from the download center shows when a new version is available and opens its download.
+- **Nothing sent**: looking for a new version reads one public file; nothing about the machine is sent.
+
 # 0.5.6
 
 ## Private network
