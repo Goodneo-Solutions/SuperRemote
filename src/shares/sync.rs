@@ -194,7 +194,7 @@ fn still_copied(share: &Share) -> bool {
 }
 
 /// The limits and part size the provider last told, and the pace of the uploads.
-struct Sender {
+struct Uploader {
     file_bytes: u64,
     next_upload: Instant,
 }
@@ -215,7 +215,7 @@ fn read_part(file: &Path, from: u64, length: u64) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
-impl Sender {
+impl Uploader {
     /// Lists the share and sends what the provider needs. Unless `whatever`, only if the share
     /// is not as it was at the last look.
     async fn send(&mut self, provider: &Provider, share: &Share, whatever: bool) -> ResultType<()> {
@@ -442,7 +442,7 @@ impl Due {
 /// Runs for as long as the device service does.
 pub(super) async fn run() {
     let mut watched = Some(Watched::new());
-    let mut sender = Sender { file_bytes: DEFAULT_FILE_BYTES, next_upload: Instant::now() };
+    let mut sender = Uploader { file_bytes: DEFAULT_FILE_BYTES, next_upload: Instant::now() };
     let mut due: HashMap<String, Due> = HashMap::new();
     loop {
         let shares: Vec<Share> = super::all().into_iter().filter(|s| s.sync).collect();
