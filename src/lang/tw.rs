@@ -986,7 +986,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("help-control-other-host-tip", "此連結屬於另一個 Superroute 伺服器，與本應用程式登入的伺服器不同。"),
         ("Remote help", "遠端協助"),
         ("voice-no-audio-tip", "此工作階段的聲音權限已關閉：對方聽不到本裝置的聲音。"),
-        ("Shared folders", "共用資料夾"),
+        ("Shared folders", "已共用的資料夾"),
         ("Name of the share", "共用名稱"),
         ("share-folder-tip", "將此電腦上的資料夾共用給所註冊的帳戶。由該帳戶決定誰可以讀取。任何人都不能更改其中的內容。"),
         ("share-folder-notice-tip", "檔案可能會保存在伺服器上，以便該帳戶授權的人員讀取。隱藏檔案不會被共用。"),
