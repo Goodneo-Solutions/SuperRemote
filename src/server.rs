@@ -247,18 +247,6 @@ pub async fn create_tcp_connection(
         }
     }
 
-    #[cfg(target_os = "macos")]
-    {
-        use std::process::Command;
-        if let Ok(task) = Command::new("/usr/bin/caffeinate")
-            .arg("-u")
-            .arg("-t 5")
-            .spawn()
-        {
-            super::CHILD_PROCESS.lock().unwrap().push(task);
-        }
-        log::info!("wake up macos");
-    }
     Connection::start(
         addr,
         stream,
@@ -269,6 +257,21 @@ pub async fn create_tcp_connection(
     )
     .await;
     Ok(())
+}
+
+/// Wakes the display for whoever logs in. Not at the connection itself: the reader of a shared
+/// folder (SRM41) sees no screen, and lights up none.
+#[cfg(target_os = "macos")]
+fn wake_display() {
+    use std::process::Command;
+    if let Ok(task) = Command::new("/usr/bin/caffeinate")
+        .arg("-u")
+        .arg("-t 5")
+        .spawn()
+    {
+        super::CHILD_PROCESS.lock().unwrap().push(task);
+    }
+    log::info!("wake up macos");
 }
 
 /// Our signed identity goes out and, when `secure`, the controller's reply keys `stream`.

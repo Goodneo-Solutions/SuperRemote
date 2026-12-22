@@ -450,6 +450,9 @@ pub enum Data {
     HelpStart(String),
     /// SuperRemote (SRM35): the person at the device ends the help session.
     HelpEnd,
+    /// SuperRemote (SRM41): what the interface asks about the shared folders, and the answer
+    /// (`shares::asked`).
+    Shares(String),
     #[cfg(windows)]
     SyncWinCpuUsage(Option<f64>),
     FileTransferLog((String, String)),
@@ -921,6 +924,11 @@ async fn handle(data: Data, stream: &mut Connection) {
             allow_err!(stream.send(&Data::HelpStart(result)).await);
         }
         Data::HelpEnd => crate::help::end(),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        Data::Shares(request) => {
+            let answer = crate::shares::asked(&request).await;
+            allow_err!(stream.send(&Data::Shares(answer)).await);
+        }
         Data::SystemInfo(_) => {
             let info = format!(
                 "log_path: {}, config: {}, username: {}",
@@ -2705,6 +2713,19 @@ pub async fn help_start(answer: String) -> String {
     match result.await {
         Ok(r) => r,
         Err(err) => format!("help: the service is not running ({err})"),
+    }
+}
+
+/// SuperRemote (SRM41): asks the process that keeps the shared folders. `None`: it did not
+/// answer. It may have to ask the provider first.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tokio::main(flavor = "current_thread")]
+pub async fn shares(request: String) -> Option<String> {
+    let mut c = connect(1000, "").await.ok()?;
+    c.send(&Data::Shares(request)).await.ok()?;
+    match c.next_timeout(70_000).await {
+        Ok(Some(Data::Shares(answer))) => Some(answer),
+        _ => None,
     }
 }
 

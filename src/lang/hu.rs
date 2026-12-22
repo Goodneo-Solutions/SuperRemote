@@ -986,5 +986,15 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("help-control-other-host-tip", "Ez a hivatkozás egy másik Superroute-kiszolgálóhoz tartozik, mint amelyikbe az alkalmazás be van jelentkezve."),
         ("Remote help", "Távsegítség"),
         ("voice-no-audio-tip", "A munkamenet hangengedélye ki van kapcsolva: a másik fél nem hallja ezt az eszközt."),
+        ("Shared folders", "Megosztott mappák"),
+        ("Name of the share", "A megosztás neve"),
+        ("share-folder-tip", "Ossza meg a számítógép egyik mappáját azzal a fiókkal, amelynél regisztrálva van. A fiók dönti el, ki olvashatja. Senki sem módosíthat benne semmit."),
+        ("share-folder-notice-tip", "A fájlok a kiszolgálón tárolhatók, hogy a fiók által felhatalmazott személyek olvashassák őket. A rejtett fájlok nem kerülnek megosztásra."),
+        ("share-stop-tip", "Leállítja a mappa megosztását? Ezután senki sem olvashatja. A számítógépen lévő mappa nem változik."),
+        ("share-folder-unreadable-tip", "Ez a mappa nem olvasható."),
+        ("share-name-needed-tip", "Adja meg a megosztás nevét."),
+        ("share-already-tip", "Ez a mappa már meg van osztva."),
+        ("share-provider-failed-tip", "A kiszolgáló nem érhető el. Próbálja újra később."),
+        ("share-not-offered-tip", "A számítógép fiókja nem fogad megosztott mappákat."),
     ].iter().cloned().collect();
 }

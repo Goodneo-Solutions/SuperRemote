@@ -2731,6 +2731,29 @@ pub fn main_drive_withdraw(id: String) {
     let _ = id;
 }
 
+/// SuperRemote (SRM41): the folders this computer shares through its provider. The request and
+/// the answer are JSON (`shares::asked`). It waits for the service, which may ask the provider.
+pub fn main_shares(request: String) -> String {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let mut v: serde_json::Value = serde_json::from_str(&request).unwrap_or_default();
+        let refused = |why: &str| serde_json::json!({ "error": why }).to_string();
+        if v["do"] == "share" {
+            // Asked here, where this runs as the person: the service may read more.
+            match crate::shares::shareable(v["path"].as_str().unwrap_or_default()) {
+                Ok(path) => v["path"] = path.into(),
+                Err(why) => return refused(&why),
+            }
+        }
+        return crate::ipc::shares(v.to_string()).unwrap_or_else(|| refused("share-provider-failed-tip"));
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = request;
+        "{}".to_owned()
+    }
+}
+
 /// The folders offered now, as JSON: `[{"id": …, "folder": …, "place": …, "read_only": …}]`.
 pub fn main_drive_offers() -> SyncReturn<String> {
     #[cfg(not(target_os = "ios"))]

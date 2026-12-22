@@ -201,6 +201,10 @@ pub fn grant_id(
 ) -> Option<String> {
     let provider_key = provider_key?;
     let claims = grant::verify(grant_text, provider_key, now).ok()?;
+    // Reading a shared folder is no session; the provider keeps its own log of what was read.
+    if claims.purpose == grant::PURPOSE_SHARE_READ {
+        return None;
+    }
     if bound_until <= now && claims.purpose != grant::PURPOSE_HELP {
         return None;
     }
@@ -418,6 +422,20 @@ mod tests {
         // Reported, for a device of nobody as for a bound one.
         assert_eq!(grant_id(Some(&key), 0, &help, NOW).as_deref(), Some("h-1"));
         assert_eq!(grant_id(Some(&key), 0, &ticket_for(ID), NOW), None);
+    }
+
+    #[test]
+    fn a_share_read_grant_reaches_its_device_and_is_not_reported_as_a_session() {
+        let key = provider();
+        let share = grant::testing::grant(&SEED, &serde_json::json!({
+            "v": 1, "jti": "s-1", "device_id": 15, "remote_id": ID,
+            "device_key": base64::encode(pk(), Variant::Original), "sub": 9, "name": "Ana",
+            "purpose": "share_read", "share": "rfs_abc", "root": "r1", "iat": NOW - 5, "exp": NOW + 115}));
+        assert!(may_reach(Some(&key), NOW + 1000, &share, ID, &pk(), NOW));
+        assert!(may_relay(Some(&key), NOW + 1000, &share, ID, &pk(), NOW));
+        assert_eq!(grant_id(Some(&key), NOW + 1000, &share, NOW), None);
+        // A device that belongs to nobody shares nothing.
+        assert!(!may_relay(Some(&key), 0, &share, ID, &pk(), NOW));
     }
 
     #[test]

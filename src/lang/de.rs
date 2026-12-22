@@ -986,5 +986,15 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("help-control-other-host-tip", "Dieser Link gehört zu einem anderen Superroute-Server als dem, bei dem diese App angemeldet ist."),
         ("Remote help", "Fernhilfe"),
         ("voice-no-audio-tip", "Die Tonberechtigung dieser Sitzung ist ausgeschaltet: Die Gegenseite hört dieses Gerät nicht."),
+        ("Shared folders", "Freigegebene Ordner"),
+        ("Name of the share", "Name der Freigabe"),
+        ("share-folder-tip", "Geben Sie einen Ordner dieses Computers für das Konto frei, bei dem er registriert ist. Das Konto bestimmt, wer ihn lesen darf. Niemand kann darin etwas ändern."),
+        ("share-folder-notice-tip", "Die Dateien werden möglicherweise auf dem Server gespeichert, damit die vom Konto berechtigten Personen sie lesen können. Versteckte Dateien werden nicht freigegeben."),
+        ("share-stop-tip", "Freigabe dieses Ordners beenden? Danach kann ihn niemand mehr lesen. Der Ordner auf diesem Computer wird nicht verändert."),
+        ("share-folder-unreadable-tip", "Dieser Ordner kann nicht gelesen werden."),
+        ("share-name-needed-tip", "Geben Sie einen Namen für die Freigabe ein."),
+        ("share-already-tip", "Dieser Ordner ist bereits freigegeben."),
+        ("share-provider-failed-tip", "Der Server ist nicht erreichbar. Versuchen Sie es später erneut."),
+        ("share-not-offered-tip", "Das Konto dieses Computers nimmt keine freigegebenen Ordner an."),
     ].iter().cloned().collect();
 }

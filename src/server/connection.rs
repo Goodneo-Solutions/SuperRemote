@@ -484,6 +484,11 @@ pub struct Connection<'a> {
     voice_call_outgoing_timestamp: Option<NonZeroI64>,
     /// SuperRemote (SRM35): the help request this connection was admitted for, and its provider.
     help: Option<(String, String)>,
+    /// SuperRemote (SRM41): the shared folder this connection was let in to read, by its code and
+    /// this device's own id. Such a connection is no session: it is answered about that folder
+    /// and never becomes authorized.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    share: Option<(String, String)>,
     options_in_login: Option<OptionMessage>,
     #[cfg(not(any(target_os = "ios")))]
     pressed_modifiers: HashSet<rdev::Key>,
@@ -730,6 +735,8 @@ impl Connection<'_> {
             voice_calling: false,
             voice_call_outgoing_timestamp: None,
             help: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            share: None,
             options_in_login: None,
             #[cfg(not(any(target_os = "ios")))]
             pressed_modifiers: Default::default(),
@@ -845,7 +852,7 @@ impl Connection<'_> {
                     conn.on_close("Timeout", true).await;
                     break;
                 }
-                _ = login_deadline(conn.authorized, started) => {
+                _ = login_deadline(conn.authorized || conn.reads_share(), started) => {
                     conn.on_close("Timeout", true).await;
                     break;
                 }
@@ -3376,6 +3383,67 @@ impl Connection<'_> {
         }
     }
 
+    fn reads_share(&self) -> bool {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        return self.share.is_some();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        false
+    }
+
+    /// SuperRemote (SRM41): lets the provider's share reader in to one shared folder. No window
+    /// tells of it, no service is subscribed: what the person agreed to is the share.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn open_share(&mut self, admission: Result<(String, String), String>) -> bool {
+        match admission {
+            Ok(share) => {
+                log::info!("#{} reads shared folder {}", self.inner.id(), share.0);
+                self.share = Some(share);
+                self.unauthorized_id = None;
+                let mut res = LoginResponse::new();
+                res.set_peer_info(PeerInfo::new());
+                let mut msg_out = Message::new();
+                msg_out.set_login_response(res);
+                self.send(msg_out).await;
+                true
+            }
+            Err(why) => {
+                log::warn!("share reader refused: {}", why);
+                self.send_login_error_before_close(why).await;
+                false
+            }
+        }
+    }
+
+    /// Answers the share reader, in the order it asks. Anything but a question about the folder
+    /// ends the connection.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn on_share_message(&mut self, msg: Message) -> bool {
+        let request = match msg.union {
+            Some(message::Union::TestDelay(_)) => {
+                self.last_test_delay = None;
+                return true;
+            }
+            Some(message::Union::FileAction(FileAction {
+                union: Some(file_action::Union::Drive(request)),
+                ..
+            })) => request,
+            _ => return false,
+        };
+        let Some((code, local_id)) = self.share.clone() else {
+            return false;
+        };
+        let told = tokio::task::spawn_blocking(move || crate::shares::told(&code, &local_id, &request));
+        let Ok(answer) = told.await else {
+            return false;
+        };
+        let mut response = FileResponse::new();
+        response.set_drive(answer);
+        let mut msg_out = Message::new();
+        msg_out.set_file_response(response);
+        self.send(msg_out).await;
+        true
+    }
+
     async fn on_message(&mut self, msg: Message) -> bool {
         if let Some(message::Union::Misc(misc)) = &msg.union {
             // Move the CloseReason forward, as this message needs to be received when unauthorized, especially for kcp.
@@ -3385,6 +3453,18 @@ impl Connection<'_> {
                 raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
                 return false;
             }
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if self.reads_share() {
+            return self.on_share_message(msg).await;
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let (false, Some(message::Union::LoginRequest(lr))) = (self.authorized, &msg.union) {
+            if let Some(admission) = crate::provider::admit_share(&lr.provider_grant) {
+                return self.open_share(admission).await;
+            }
+            #[cfg(target_os = "macos")]
+            super::wake_display();
         }
         if self.authorized {
             if matches!(msg.union.as_ref(), Some(message::Union::LoginRequest(_))) {

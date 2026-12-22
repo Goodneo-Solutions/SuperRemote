@@ -325,6 +325,9 @@ impl RendezvousMediator {
         tokio::spawn(crate::superedge::run());
         // SuperRemote: the registration with the sign-in provider, which tells the device what it enforces.
         tokio::spawn(crate::provider::run());
+        // SuperRemote: the folders shared through that provider.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        tokio::spawn(crate::shares::run());
         // SuperRemote (SRM42): automatic update from the Superroute download center.
         #[cfg(target_os = "windows")]
         if crate::platform::is_installed() && crate::is_server() {

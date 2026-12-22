@@ -30,6 +30,9 @@ pub const PURPOSE_TERMINAL: &str = "terminal";
 /// A help session (docs/DESIGN.md §3.8): staff of a provider's client control a visitor's device
 /// for one help request. The device takes it only while it runs a help session for that request.
 pub const PURPOSE_HELP: &str = "help";
+/// Reading one folder the device shares (docs/DESIGN.md §3.12). It opens no session: the device
+/// answers what is in that folder and nothing else.
+pub const PURPOSE_SHARE_READ: &str = "share_read";
 
 /// What a grant says, after its signature was checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +54,10 @@ pub struct Claims {
     /// The provider's id of the help request a `help` grant is for (claim `request`). Empty in
     /// every other grant.
     pub request: String,
+    /// The provider's code of the shared folder a `share_read` grant is for, and the device's own
+    /// name for it (claims `share` and `root`). Empty in every other grant.
+    pub share: String,
+    pub root: String,
 }
 
 /// Checks the form, the signature and the times of a grant. `now`: seconds since the epoch.
@@ -158,6 +165,8 @@ fn claims_of(v: &serde_json::Value, now: i64) -> ResultType<Claims> {
         issued_at,
         expires_at,
         request: text("request").unwrap_or_default(),
+        share: text("share").unwrap_or_default(),
+        root: text("root").unwrap_or_default(),
     })
 }
 

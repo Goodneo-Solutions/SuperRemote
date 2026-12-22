@@ -986,5 +986,15 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("help-control-other-host-tip", "Deze link hoort bij een andere Superroute-server dan die waarbij deze app is aangemeld."),
         ("Remote help", "Hulp op afstand"),
         ("voice-no-audio-tip", "De geluidsmachtiging van deze sessie staat uit: de andere kant hoort dit apparaat niet."),
+        ("Shared folders", "Gedeelde mappen"),
+        ("Name of the share", "Naam van de gedeelde map"),
+        ("share-folder-tip", "Deel een map van deze computer met het account waarbij hij is geregistreerd. Het account bepaalt wie de map mag lezen. Niemand kan er iets in wijzigen."),
+        ("share-folder-notice-tip", "De bestanden kunnen op de server worden bewaard, zodat de door het account gemachtigde personen ze kunnen lezen. Verborgen bestanden worden niet gedeeld."),
+        ("share-stop-tip", "Het delen van deze map stoppen? Niemand kan de map dan nog lezen. De map op deze computer verandert niet."),
+        ("share-folder-unreadable-tip", "Deze map kan niet worden gelezen."),
+        ("share-name-needed-tip", "Voer een naam in voor de gedeelde map."),
+        ("share-already-tip", "Deze map wordt al gedeeld."),
+        ("share-provider-failed-tip", "De server is niet bereikbaar. Probeer het later opnieuw."),
+        ("share-not-offered-tip", "Het account van deze computer accepteert geen gedeelde mappen."),
     ].iter().cloned().collect();
 }

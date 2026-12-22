@@ -986,5 +986,15 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("help-control-other-host-tip", "Tento odkaz patrí inému serveru Superroute, než ku ktorému je táto aplikácia prihlásená."),
         ("Remote help", "Vzdialená pomoc"),
         ("voice-no-audio-tip", "Povolenie zvuku v tejto relácii je vypnuté: druhá strana toto zariadenie nepočuje."),
+        ("Shared folders", "Zdieľané priečinky"),
+        ("Name of the share", "Názov zdieľania"),
+        ("share-folder-tip", "Zdieľajte priečinok tohto počítača s účtom, v ktorom je zaregistrovaný. Účet rozhoduje, kto ho môže čítať. Nikto v ňom nemôže nič zmeniť."),
+        ("share-folder-notice-tip", "Súbory môžu byť uložené na serveri, aby ich mohli čítať osoby oprávnené účtom. Skryté súbory sa nezdieľajú."),
+        ("share-stop-tip", "Ukončiť zdieľanie tohto priečinka? Nikto ho už nebude môcť čítať. Priečinok v tomto počítači sa nezmení."),
+        ("share-folder-unreadable-tip", "Tento priečinok nie je možné prečítať."),
+        ("share-name-needed-tip", "Zadajte názov zdieľania."),
+        ("share-already-tip", "Tento priečinok je už zdieľaný."),
+        ("share-provider-failed-tip", "Server nie je dostupný. Skúste to neskôr."),
+        ("share-not-offered-tip", "Účet tohto počítača neprijíma zdieľané priečinky."),
     ].iter().cloned().collect();
 }

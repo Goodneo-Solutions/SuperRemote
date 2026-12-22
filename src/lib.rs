@@ -48,6 +48,9 @@ mod trusted_devices;
 mod superedge;
 // SuperRemote: registration with the sign-in provider and session grants (SRM19).
 mod provider;
+// SuperRemote: the folders this computer shares through its provider (SRM41); never a phone.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod shares;
 // SuperRemote: help sessions for a provider's visitors (SRM35).
 mod help;
 #[cfg(not(target_os = "ios"))]

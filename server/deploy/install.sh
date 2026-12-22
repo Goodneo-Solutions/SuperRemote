@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Installs a released SuperRemote server (rendezvous: hbbs, relay: hbbr) on a host as two systemd services, from
-# binaries built on this machine (no Docker, no build on the host).
+# Installs a released SuperRemote server (rendezvous: hbbs, relay: hbbr, share reader: superremote-share-reader) on a
+# host as three systemd services, from binaries built on this machine (no Docker, no build on the host).
 #
 #   SUPERREMOTE_HOST=<public name> SUPERREMOTE_PROVIDER_KEY=<base64> SUPERREMOTE_SERVER_TOKEN=<token> \
 #       server/deploy/install.sh <tag> <user@host> [ssh port, default 22]
 #
-# Builds the tag for glibc 2.17, copies both binaries to /opt/superremote/<name>-<tag>, points /opt/superremote/<name>
+# Builds the tag for glibc 2.17, copies the binaries to /opt/superremote/<name>-<tag>, points /opt/superremote/<name>
 # at them, writes /etc/superremote/superremote.env once (the three settings above are required then) and restarts
-# both services. The server keeps its key pair and its peer table in /var/lib/superremote; the key pair is made on
+# the services. The server keeps its key pair and its peer table in /var/lib/superremote; the key pair is made on
 # the host at the first start and never leaves it. At the end the server's PUBLIC key is printed: it is what the apps
 # name their server by.
 #
@@ -16,19 +16,23 @@
 #   SUPERREMOTE_SERVER_TOKEN  the token the server reports sessions with; the provider holds the same value
 #   SUPERREMOTE_PROVIDER_API  where the provider takes the reports (default https://api.superroute.ca)
 #
+# The share reader reads the folders devices share, for the provider (docs/DESIGN.md §3.12). It uses the settings
+# above and the server's own key files, runs below the other two in processor time and memory, and may stop without
+# a connection noticing. The provider reaches it as https://<SUPERREMOTE_HOST>/v1/shares/ through the TLS front below.
 #
-# For browsers (web/), optional, kept in /etc/superremote/web.env once given:
+# For browsers (web/) and the share reader, optional, kept in /etc/superremote/web.env once given:
 #   SUPERREMOTE_WEB_SOURCE       the address range the host's TLS front reaches the services from, when it is not
 #                                the loopback interface (a container network, e.g. 10.0.1.0/24)
 #   SUPERREMOTE_WEB_TRAEFIK_DIR  the directory of a Traefik file provider on the host: the script writes
 #                                superremote-web.yaml there, which serves wss://<SUPERREMOTE_HOST>/ws/id (rendezvous)
-#                                and /ws/relay (relay) with a certificate of the resolver SUPERREMOTE_WEB_RESOLVER
+#                                and /ws/relay (relay), and https://<SUPERREMOTE_HOST>/v1/shares/ (share reader),
+#                                with a certificate of the resolver SUPERREMOTE_WEB_RESOLVER
 #                                (default letsencrypt) on the entry point SUPERREMOTE_WEB_ENTRYPOINT (default https),
 #                                towards SUPERREMOTE_WEB_UPSTREAM (default host.docker.internal)
 #
-# Ports to open on the host: TCP 21115, 21116, 21117. The WebSocket ports (21118, 21119) are not for the outside:
-# each service drops what reaches its WebSocket port from outside the host before it starts, so that only a TLS
-# front on the host itself can use it (a browser speaks WebSocket over TLS only). UDP 3479: the STUN server of hbbs
+# Ports to open on the host: TCP 21115, 21116, 21117. The WebSocket ports (21118, 21119) and the share reader's
+# (21120) are not for the outside: each service drops what reaches that port from outside the host before it starts,
+# so that only a TLS front on the host itself can use it (a browser speaks WebSocket over TLS only). UDP 3479: the STUN server of hbbs
 # that sQRTC learns public addresses from (SUPERREMOTE_STUN_PORT in superremote.env, 0 turns it off); no other UDP.
 set -euo pipefail
 
@@ -51,11 +55,11 @@ printf '#!/bin/sh\nexec zig ar "$@"\n' > "$WORK/bin/ar"
 printf '#!/bin/sh\nexec zig ranlib "$@"\n' > "$WORK/bin/ranlib"
 chmod +x "$WORK/bin/ar" "$WORK/bin/ranlib"
 (cd "$WORK/src/server" && AR="$WORK/bin/ar" RANLIB="$WORK/bin/ranlib" CARGO_TARGET_DIR="$ROOT/server/target" \
-    cargo zigbuild --release --bin hbbs --bin hbbr --target x86_64-unknown-linux-gnu.2.17 -q)
+    cargo zigbuild --release --bin hbbs --bin hbbr --bin superremote-share-reader --target x86_64-unknown-linux-gnu.2.17 -q)
 BIN="$ROOT/server/target/x86_64-unknown-linux-gnu/release"
 
 # Through ssh itself: some hosts have no SFTP subsystem for scp.
-for name in hbbs hbbr; do
+for name in hbbs hbbr superremote-share-reader; do
     "${SSH[@]}" "cat > /tmp/superremote-$name-$VERSION" < "$BIN/$name"
 done
 "${SSH[@]}" "VERSION=$VERSION SUPERREMOTE_HOST=${SUPERREMOTE_HOST:-} SUPERREMOTE_PROVIDER_KEY=${SUPERREMOTE_PROVIDER_KEY:-} \
@@ -68,7 +72,7 @@ $S mkdir -p /opt/superremote /etc/superremote /var/lib/superremote
 id superremote >/dev/null 2>&1 || $S useradd --system --no-create-home --shell /usr/sbin/nologin superremote
 $S chown superremote:superremote /var/lib/superremote
 $S chmod 750 /var/lib/superremote
-for name in hbbs hbbr; do
+for name in hbbs hbbr superremote-share-reader; do
     $S install -m 0755 "/tmp/superremote-$name-$VERSION" "/opt/superremote/$name-$VERSION"
     rm -f "/tmp/superremote-$name-$VERSION"
     $S ln -sfn "/opt/superremote/$name-$VERSION" "/opt/superremote/$name"
@@ -101,7 +105,7 @@ elif $S test -f /etc/superremote/web.env; then
 fi
 ALLOW=""
 [ -z "$WEB_SOURCE" ] || ALLOW="iptables -C INPUT -s $WEB_SOURCE -p tcp --dport %p -j ACCEPT 2>/dev/null || iptables -I INPUT -s $WEB_SOURCE -p tcp --dport %p -j ACCEPT;"
-unit() { # name, description, command, WebSocket port
+unit() { # name, description, command, port of the TLS front, further settings
     $S tee "/etc/systemd/system/$1.service" >/dev/null <<UNIT
 [Unit]
 Description=$2
@@ -117,6 +121,7 @@ ExecStart=$3
 Restart=always
 RestartSec=2
 LimitNOFILE=1000000
+${5:-}
 
 [Install]
 WantedBy=multi-user.target
@@ -125,6 +130,14 @@ UNIT
 # "-k _": only clients that name this server by its own public key are served.
 unit superremote-hbbr "SuperRemote relay server" "/opt/superremote/hbbr -k _" 21119
 unit superremote-hbbs "SuperRemote rendezvous server" "/opt/superremote/hbbs -r \${SUPERREMOTE_HOST}:21117 -k _" 21118
+# Off without a provider: it ends then, and is not started again. Out of memory, it is the one that goes.
+unit superremote-share-reader "SuperRemote share reader" "/opt/superremote/superremote-share-reader" 21120 \
+"Restart=on-failure
+Nice=10
+CPUWeight=20
+IOWeight=20
+MemoryMax=512M
+OOMScoreAdjust=500"
 if [ -n "$WEB_TRAEFIK_DIR" ]; then
     WEB_HOST="$($S sed -n 's/^SUPERREMOTE_HOST=//p' /etc/superremote/superremote.env)"
     $S tee "$WEB_TRAEFIK_DIR/superremote-web.yaml" >/dev/null <<YAML
@@ -145,6 +158,13 @@ http:
       service: superremote-web-relay
       tls:
         certresolver: $WEB_RESOLVER
+    superremote-shares:
+      entryPoints:
+        - $WEB_ENTRYPOINT
+      rule: Host(\`$WEB_HOST\`) && PathPrefix(\`/v1/shares/\`)
+      service: superremote-shares
+      tls:
+        certresolver: $WEB_RESOLVER
   services:
     superremote-web-id:
       loadBalancer:
@@ -154,10 +174,14 @@ http:
       loadBalancer:
         servers:
           - url: "http://$WEB_UPSTREAM:21119"
+    superremote-shares:
+      loadBalancer:
+        servers:
+          - url: "http://$WEB_UPSTREAM:21120"
 YAML
 fi
 $S systemctl daemon-reload
-$S systemctl enable superremote-hbbr superremote-hbbs >/dev/null 2>&1
+$S systemctl enable superremote-hbbr superremote-hbbs superremote-share-reader >/dev/null 2>&1
 # The rendezvous server first: it makes the key pair the relay reads.
 $S systemctl restart superremote-hbbs
 for i in $(seq 1 20); do
@@ -165,6 +189,8 @@ for i in $(seq 1 20); do
     sleep 1
 done
 $S systemctl restart superremote-hbbr
+# Last, and without a say in whether the server is up: no connection needs it.
+$S systemctl restart superremote-share-reader || true
 for i in $(seq 1 30); do
     if $S systemctl is-active --quiet superremote-hbbs && $S systemctl is-active --quiet superremote-hbbr \
         && (exec 3<>/dev/tcp/127.0.0.1/21116) 2>/dev/null && (exec 3<>/dev/tcp/127.0.0.1/21117) 2>/dev/null \
@@ -173,6 +199,11 @@ for i in $(seq 1 30); do
         echo "SuperRemote server $VERSION is running."
         echo "Server public key (for the apps): $($S cat /var/lib/superremote/id_ed25519.pub)"
         echo "Post-quantum identity pin (RS_PQ_PIN / server-pq-pin): $($S cat /var/lib/superremote/id_mldsa65.pin 2>/dev/null)"
+        if $S systemctl is-active --quiet superremote-share-reader; then
+            echo "Share reader: running; the provider reaches it at https://$($S sed -n 's/^SUPERREMOTE_HOST=//p' /etc/superremote/superremote.env)"
+        else
+            echo "Share reader: NOT running (journalctl -u superremote-share-reader)" >&2
+        fi
         exit 0
     fi
     sleep 1

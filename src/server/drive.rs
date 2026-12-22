@@ -348,6 +348,15 @@ impl Offered {
     }
 }
 
+/// An answer that names why nothing else is answered.
+pub fn told_error(id: i32, why: &str) -> DriveResponse {
+    DriveResponse {
+        id,
+        union: Some(drive_response::Union::Error(why.to_owned())),
+        ..Default::default()
+    }
+}
+
 pub fn offered(folder: &str) -> Result<Offered, String> {
     #[cfg(target_os = "android")]
     if base::fs::android::is_path(Path::new(folder)) {

@@ -16,6 +16,11 @@ path = "src/utils.rs"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+# SuperRemote: reads the folders devices share, for the sign-in provider (docs/DESIGN.md §3.12).
+[[bin]]
+name = "superremote-share-reader"
+path = "src/share_reader.rs"
+
 [dependencies]
 hbb_common = { path = "../libs/hbb_common" }
 serde_derive = "1.0"
@@ -53,6 +58,9 @@ local-ip-address = "0.5.1"
 dns-lookup = "1.0.8"
 ping = "0.4.0"
 flate2 = "1.0"
+# SuperRemote: the sessions' messages, for the share reader (build.rs).
+protobuf = { version = "3.7", features = ["with-bytes"] }
+bytes = "1"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 # https://github.com/rustdesk/rustdesk-server-pro/issues/189, using native-tls for better tls support
@@ -68,6 +76,7 @@ openssl = { version = "0.10", features = ["vendored"] }
 
 [build-dependencies]
 hbb_common = { path = "../libs/hbb_common" }
+protobuf-codegen = "3.7"
 
 [workspace]
 # SuperRemote: built against this repository's libs/hbb_common, which is not a member here.

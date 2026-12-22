@@ -194,6 +194,50 @@ pub fn admit_login(lr: &LoginRequest) -> Admission {
     )
 }
 
+/// The rule for a grant to read a shared folder. `None`: it is no such grant, and the login is
+/// judged as any other. Otherwise the code and the local id of the share the connection is let
+/// in for, or the refusal. `shares`: whether this device has the share.
+pub fn decide_share(
+    state: &State,
+    used: &mut grant::Used,
+    grant: &str,
+    remote_id: &str,
+    device_key: &str,
+    now: i64,
+    shares: impl FnOnce(&str, &str) -> bool,
+) -> Option<Result<(String, String), String>> {
+    if grant.is_empty() || !state.bound || state.grant_key.is_empty() {
+        return None;
+    }
+    let key = crate::decode64(&state.grant_key).ok()?;
+    let claims = grant::verify(grant, &key, now).ok()?;
+    if claims.purpose != grant::PURPOSE_SHARE_READ {
+        return None;
+    }
+    Some(
+        match grant::admit(grant, &key, remote_id, device_key, grant::PURPOSE_SHARE_READ, now) {
+            Err(err) => Err(err.to_string()),
+            Ok(claims) if !used.first_use(&claims, now) => Err("grant refused: already used".to_owned()),
+            Ok(claims) if !shares(&claims.share, &claims.root) => Err("share_unknown".to_owned()),
+            Ok(claims) => Ok((claims.share, claims.root)),
+        },
+    )
+}
+
+/// The device's answer to a login that may be the provider's share reader (SRM41).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn admit_share(grant: &str) -> Option<Result<(String, String), String>> {
+    decide_share(
+        &state(),
+        &mut USED.lock().unwrap(),
+        grant,
+        &Config::get_id(),
+        &crate::encode64(Config::get_key_pair().1),
+        hbb_common::get_time() / 1000,
+        |code, local_id| crate::shares::find(code, local_id).is_some(),
+    )
+}
+
 // --- controller ---
 
 /// Keeps the grant the provider gave for a device until the login request to it is made.
@@ -396,6 +440,34 @@ mod tests {
             }
             assert!(matches!(ask(&state, "srg1.x.y", grant::PURPOSE_DESKTOP), Admission::Refused(_)));
         }
+    }
+
+    #[test]
+    fn a_share_read_grant_is_for_one_share_once_and_for_no_session() {
+        const SEED: [u8; 32] = [7u8; 32];
+        let grant_for = |purpose: &str, share: &str, id: &str| {
+            grant::testing::grant(&SEED, &serde_json::json!({
+                "v": 1, "jti": "s-1", "device_id": 15, "remote_id": id, "device_key": KEY, "sub": 9,
+                "name": "Ana", "purpose": purpose, "share": share, "root": "r1", "iat": NOW - 5, "exp": NOW + 115}))
+        };
+        let ours = |code: &str, local_id: &str| (code, local_id) == ("rfs_a", "r1");
+        let ask_share = |state: &State, used: &mut grant::Used, grant: &str| decide_share(state, used, grant, ID, KEY, NOW, ours);
+        let state = bound(false);
+        let grant = grant_for("share_read", "rfs_a", ID);
+        let mut used = grant::Used::default();
+        assert_eq!(ask_share(&state, &mut used, &grant), Some(Ok(("rfs_a".to_owned(), "r1".to_owned()))));
+        assert_eq!(ask_share(&state, &mut used, &grant), Some(Err("grant refused: already used".to_owned())));
+        // Another share, another device.
+        let fresh = || grant::Used::default();
+        assert_eq!(ask_share(&state, &mut fresh(), &grant_for("share_read", "rfs_b", ID)), Some(Err("share_unknown".to_owned())));
+        assert!(matches!(ask_share(&state, &mut fresh(), &grant_for("share_read", "rfs_a", "555000112")), Some(Err(_))));
+        // It opens no session, and a session's grant opens no share.
+        for purpose in [grant::PURPOSE_DESKTOP, grant::PURPOSE_TERMINAL] {
+            assert!(matches!(ask(&state, &grant, purpose), Admission::Refused(_)));
+            assert_eq!(ask_share(&state, &mut fresh(), &grant_for(purpose, "rfs_a", ID)), None);
+        }
+        assert_eq!(ask_share(&State::default(), &mut fresh(), &grant), None);
+        assert_eq!(ask_share(&state, &mut fresh(), ""), None);
     }
 
     #[test]

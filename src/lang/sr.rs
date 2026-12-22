@@ -986,5 +986,15 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("help-control-other-host-tip", "Ova veza pripada drugom Superroute serveru od onog na koji je ova aplikacija prijavljena."),
         ("Remote help", "Pomoć na daljinu"),
         ("voice-no-audio-tip", "Dozvola za zvuk u ovoj sesiji je isključena: druga strana ne čuje ovaj uređaj."),
+        ("Shared folders", "Deljeni folderi"),
+        ("Name of the share", "Naziv deljenog foldera"),
+        ("share-folder-tip", "Podelite folder ovog računara sa nalogom na kome je registrovan. Nalog određuje ko može da ga čita. Niko ne može ništa da menja u njemu."),
+        ("share-folder-notice-tip", "Datoteke mogu biti sačuvane na serveru kako bi ih mogle čitati osobe koje nalog ovlasti. Skrivene datoteke se ne dele."),
+        ("share-stop-tip", "Prekinuti deljenje ovog foldera? Niko više neće moći da ga čita. Folder na ovom računaru se ne menja."),
+        ("share-folder-unreadable-tip", "Ovaj folder nije moguće pročitati."),
+        ("share-name-needed-tip", "Unesite naziv deljenog foldera."),
+        ("share-already-tip", "Ovaj folder je već podeljen."),
+        ("share-provider-failed-tip", "Server nije dostupan. Pokušajte ponovo kasnije."),
+        ("share-not-offered-tip", "Nalog ovog računara ne prihvata deljene foldere."),
     ].iter().cloned().collect();
 }

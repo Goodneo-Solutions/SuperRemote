@@ -986,5 +986,15 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("help-control-other-host-tip", "此連結屬於另一個 Superroute 伺服器，與本應用程式登入的伺服器不同。"),
         ("Remote help", "遠端協助"),
         ("voice-no-audio-tip", "此工作階段的聲音權限已關閉：對方聽不到本裝置的聲音。"),
+        ("Shared folders", "共用資料夾"),
+        ("Name of the share", "共用名稱"),
+        ("share-folder-tip", "將此電腦上的資料夾共用給所註冊的帳戶。由該帳戶決定誰可以讀取。任何人都不能更改其中的內容。"),
+        ("share-folder-notice-tip", "檔案可能會保存在伺服器上，以便該帳戶授權的人員讀取。隱藏檔案不會被共用。"),
+        ("share-stop-tip", "是否停止共用此資料夾？之後任何人都無法再讀取。此電腦上的資料夾不會改變。"),
+        ("share-folder-unreadable-tip", "無法讀取此資料夾。"),
+        ("share-name-needed-tip", "請輸入共用名稱。"),
+        ("share-already-tip", "此資料夾已共用。"),
+        ("share-provider-failed-tip", "無法連線至伺服器，請稍後再試。"),
+        ("share-not-offered-tip", "此電腦所屬的帳戶不接受共用資料夾。"),
     ].iter().cloned().collect();
 }

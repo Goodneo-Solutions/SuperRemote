@@ -17,6 +17,7 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/common/superremote_help.dart';
 import 'package:flutter_hbb/common/sr_style.dart';
 import 'package:flutter_hbb/common/widgets/lan_machines_strip.dart';
+import 'package:flutter_hbb/desktop/pages/sr_shared_folders.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:get/get.dart';
@@ -1162,6 +1163,7 @@ class _DevicePageState extends State<_DevicePage> {
                             _registration(context, pairing),
                             const SizedBox(height: 10),
                             _discoverable(context),
+                            if (_bound) const SrSharedFoldersCard(),
                             widget.notices,
                           ],
                         ),

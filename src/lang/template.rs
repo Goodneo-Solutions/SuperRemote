@@ -986,5 +986,15 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("help-control-other-host-tip", ""),
         ("Remote help", ""),
         ("voice-no-audio-tip", ""),
+        ("Shared folders", ""),
+        ("Name of the share", ""),
+        ("share-folder-tip", ""),
+        ("share-folder-notice-tip", ""),
+        ("share-stop-tip", ""),
+        ("share-folder-unreadable-tip", ""),
+        ("share-name-needed-tip", ""),
+        ("share-already-tip", ""),
+        ("share-provider-failed-tip", ""),
+        ("share-not-offered-tip", ""),
     ].iter().cloned().collect();
 }

@@ -986,5 +986,15 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("help-control-other-host-tip", "Este enlace es de un servidor de Superroute distinto del que usa esta aplicación."),
         ("Remote help", "Ayuda remota"),
         ("voice-no-audio-tip", "El permiso de sonido de esta sesión está desactivado: el otro lado no oye este dispositivo."),
+        ("Shared folders", "Carpetas compartidas"),
+        ("Name of the share", "Nombre del recurso compartido"),
+        ("share-folder-tip", "Comparta una carpeta de este equipo con la cuenta en la que está registrado. La cuenta decide quién puede leerla. Nadie puede cambiar nada en ella."),
+        ("share-folder-notice-tip", "Los archivos pueden guardarse en el servidor para que puedan leerlos las personas autorizadas por la cuenta. Los archivos ocultos no se comparten."),
+        ("share-stop-tip", "¿Dejar de compartir esta carpeta? Nadie podrá leerla. La carpeta de este equipo no cambia."),
+        ("share-folder-unreadable-tip", "No se puede leer esta carpeta."),
+        ("share-name-needed-tip", "Introduzca un nombre para el recurso compartido."),
+        ("share-already-tip", "Esta carpeta ya está compartida."),
+        ("share-provider-failed-tip", "No se pudo conectar con el servidor. Inténtelo más tarde."),
+        ("share-not-offered-tip", "La cuenta de este equipo no admite carpetas compartidas."),
     ].iter().cloned().collect();
 }

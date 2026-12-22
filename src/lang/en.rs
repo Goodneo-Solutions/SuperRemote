@@ -375,5 +375,13 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("help-control-sign-in-tip", "To answer this help request with full control, sign in with your Superroute account."),
         ("help-control-other-host-tip", "This link is for another Superroute server than the one this app is signed in to."),
         ("voice-no-audio-tip", "The sound permission of this session is off: the other side does not hear this device."),
+        ("share-folder-tip", "Share a folder of this computer with the account it is registered with. The account decides who may read it. Nobody can change anything in it."),
+        ("share-folder-notice-tip", "The files may be kept on the server, so that the people the account authorizes can read them. Hidden files are not shared."),
+        ("share-stop-tip", "Stop sharing this folder? Nobody can read it any longer. The folder on this computer is not changed."),
+        ("share-folder-unreadable-tip", "This folder cannot be read."),
+        ("share-name-needed-tip", "Enter a name for the share."),
+        ("share-already-tip", "This folder is already shared."),
+        ("share-provider-failed-tip", "The server could not be reached. Try again later."),
+        ("share-not-offered-tip", "The account of this computer does not take shared folders."),
     ].iter().cloned().collect();
 }
