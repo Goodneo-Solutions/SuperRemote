@@ -938,7 +938,7 @@ desktop is needed.
   for half a minute while Windows names the network); both owners accepted the link. A failure leaves it
   Public and is logged. Tested 2026-12-15: Mac to Windows SSH over the link answers once Private.
 
-### 3.12 Shared folders (SRM41, settled 2026-12-16; built 2026-12-22 on branch `shared-folders`, not released)
+### 3.12 Shared folders (SRM41, settled 2026-12-16; built 2026-12-22, version 0.6.11)
 
 What the provider settled (Superroute `docs/SUPERREMOTE-PROVIDER-DESIGN.md` SRP30–SRP39): the owner of a bound
 device shares a folder; the provider's client administrators choose readers and the mode, `live` or `sync`; a

@@ -1,3 +1,15 @@
+# 0.6.11
+
+## Shared folders
+
+- **Share a folder of a computer**: "This machine" shows Shared folders on a Mac, Windows or Linux computer that is registered with an account taking shared folders. Choose a folder, name the share, and stop it there at any time.
+- **Reading only**: the account's administrators decide who reads a shared folder. Nobody can change anything in it. Hidden and system files, links leading out of the folder and SuperRemote's own settings are never shown.
+- **Read from the computer or from a copy**: as the account's administrators set it, files are read from the computer itself, or a copy is kept on the server and brought up to date after each change.
+
+## Server
+
+- **Share reader**: the server installs a third program that reads shared folders for the sign-in provider. It runs apart from the rendezvous and relay servers and does not affect connections.
+
 # 0.6.0
 
 ## Updates
