@@ -189,6 +189,10 @@ fn listing(index: &Index) -> serde_json::Value {
     serde_json::json!({ "files": files })
 }
 
+fn still_copied(share: &Share) -> bool {
+    super::find(&share.code, &share.local_id).map_or(false, |s| s.sync)
+}
+
 /// The limits and part size the provider last told, and the pace of the uploads.
 struct Sender {
     file_bytes: u64,
@@ -230,6 +234,10 @@ impl Sender {
         let Some(index) = index else {
             return Ok(());
         };
+        // Reading a large folder takes its time: the share may have been stopped meanwhile.
+        if !still_copied(share) {
+            return Ok(());
+        }
         let request = provider
             .request(reqwest::Method::PUT, &format!("/{}/listing", share.code))
             .json(&listing(&index));
@@ -256,7 +264,7 @@ impl Sender {
             };
             let Some(path) = places.get(sha) else { continue };
             // Stopped, or no longer to be copied, while the others were sent.
-            if !super::find(&share.code, &share.local_id).map_or(false, |s| s.sync) {
+            if !still_copied(share) {
                 return Ok(());
             }
             let place = Path::new(&share.path).join(path);

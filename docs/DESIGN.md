@@ -938,14 +938,14 @@ desktop is needed.
   for half a minute while Windows names the network); both owners accepted the link. A failure leaves it
   Public and is logged. Tested 2026-12-15: Mac to Windows SSH over the link answers once Private.
 
-### 3.12 Shared folders (SRM41, settled 2026-12-16 on Superroute's side; SuperRemote's part a proposal, not built)
+### 3.12 Shared folders (SRM41, settled 2026-12-16; built 2026-12-22 on branch `shared-folders`, not released)
 
 What the provider settled (Superroute `docs/SUPERREMOTE-PROVIDER-DESIGN.md` SRP30–SRP39): the owner of a bound
 device shares a folder; the provider's client administrators choose readers and the mode, `live` or `sync`; a
 share has a code that names it and never opens it; every byte reaches a reader through the provider; computers only.
 SuperRemote's part:
 
-- **Sharing, on the device.** The machine's card (and "This machine") gets **Shared folders**, offered only while the
+- **Sharing, on the device.** "This machine" has **Shared folders** (`sr_shared_folders.dart`), offered only while the
   device is bound to a provider that says it takes them (the provider's answer below). The person picks a folder in
   the system's picker and names the share; the app shows one fixed notice — the folder's content may be kept on the
   server so that people the client authorises can read it — and nothing of the mode or the readers. The app tells the
@@ -958,27 +958,37 @@ SuperRemote's part:
 - **One rule for what a share holds** (`src/shares.rs`, used by both modes): under the share's root only; a name
   that is `.` or `..` refused; a link (symlink, junction, alias) leading out of the root refused; hidden and system
   files skipped as if absent — names beginning with `.`, `Thumbs.db`, `desktop.ini`, and on Windows the hidden or
-  system attribute; read only, every change refused. The same rule answers a live read and builds the sync listing.
+  system attribute, on macOS Finder's hidden flag (a person's Library); SuperRemote's own settings folder, which
+  holds the device's keys, whatever folder was picked; read only, every change refused. The same rule answers a live read and builds the sync listing.
 - **The provider's instructions.** The device asks `GET /api/v1/remote-devices/device/shares` (its token) at start
   and every 5 minutes. The answer lists each share's code, local id, status and `sync: true|false` —
   how the device must serve it; the app never shows it.
-- **live — a drive session for the provider's reader.** A reader's request reaches the device as a drive session
-  without a window (SRM24) opened by the **share reader**, a headless controller beside the SuperRemote server
-  (`superremote-share-reader`, its own ML-DSA-65 identity registered with the provider). Superroute calls the share
-  reader over HTTPS (`SUPERREMOTE_SERVER_TOKEN` and a grant of purpose `share_read` with claims `share` = the code and
-  `root` = the local id, at most 120 s); the reader opens the session with that grant, sends `DriveRequest` stat /
-  list / read, and answers Superroute's HTTP request with the result — a listing as JSON, a file's bytes as a
-  stream (reads of 256 KiB, `Range` passed on). The device, not the reader, resolves the local id to its folder and
-  applies the rule above; a grant of purpose `share_read` reaches nothing else of the device. The share reader sees
-  the files it passes on: it is the provider's reader, run by the provider, as Superroute itself is in this mode.
-- **sync — a copy kept on the provider.** The device keeps the provider's copy of each `sync` share: a watcher on
-  the folder (FSEvents / ReadDirectoryChangesW / inotify) sends changes as they happen, and every hour a full listing
-  (path, size, modified, SHA-256) to `PUT /api/v1/remote-devices/device/shares/{code}/listing`; the answer names the
+- **live — the provider's reader.** Superroute asks the **share reader** (`superremote-share-reader`,
+  `server/src/share_reader.rs`) over HTTPS with `SUPERREMOTE_SERVER_TOKEN` and a grant of purpose `share_read` with
+  the claims `share` = the code and `root` = the local id, at most 120 s and for one use. The reader reaches the
+  device as any controller does — rendezvous server, relay, a post-quantum session with server and device pinned —
+  logs in with the grant, sends `DriveRequest` stat / list / read and answers with the result: a listing as JSON, a
+  file's bytes as a stream (reads of 256 KiB, eight under way, a byte range passed on). It needs no identity of its
+  own at the provider: the grant is what lets it in. The device (`provider::admit_share`, `Connection::open_share`)
+  resolves the share itself and applies the rule above; such a connection never becomes a session: no window, no
+  service, no lit display, and anything but a question about the folder ends it. An older device refuses the grant.
+  The share reader sees the files it passes on: it is the provider's reader, run by the provider, as Superroute
+  itself is in this mode.
+- **The share reader is a part of the server, and a program of its own** (product owner 2026-12-22): built, installed,
+  upgraded and started with `hbbs` and `hbbr` by `server/deploy/install.sh`, with their settings and key files and
+  nothing further to set. Apart from them, so that it never touches a connection: less processor and disk time,
+  at most 512 MB, the first to go when memory runs out, 32 reads at once (one more is told to come again). It listens on
+  21120, closed to the outside; the TLS front passes `https://<SUPERREMOTE_HOST>/v1/shares/` to it, and that host
+  is Superroute's `SUPERREMOTE_SHARE_READER_URL`. `SUPERREMOTE_SHARE_READER_PORT=0` turns it off.
+- **sync — a copy kept on the provider** (`src/shares/sync.rs`). The device keeps the provider's copy of each `sync`
+  share: some seconds after a change in the folder (FSEvents / ReadDirectoryChangesW / inotify, at most every 30 s)
+  and every hour it sends a full listing (path, size, modified, SHA-256) to `PUT /api/v1/remote-devices/device/shares/{code}/listing`; the answer names the
   hashes the provider still needs, uploaded one by one to `PUT …/shares/{code}/blobs/{sha256}` (the file's bytes;
   the provider checks the hash). Limits come in the answer (a file at most 2 GB, a share at most 10 GB, a client's
   quota): a file over them is listed and not uploaded. Hashes are kept per path with size and modified time, so an
-  unchanged file is not read again. Uploads resume by `Content-Range`; at most one share uploads at a time, at a
-  rate that leaves the machine usable.
+  unchanged file is not read again. A folder that cannot be read whole, or holds more than 200,000 files, sends no
+  listing: the provider would take what is missing as deleted. Uploads resume by `Content-Range`; at most one share uploads at a time, at a
+  rate that leaves the machine usable (8 MB/s).
 - **Not built in the first version:** Android and iOS (a phone does not offer Shared folders), writing to a share,
   several roots in one share, the browser.
 
@@ -1629,6 +1639,11 @@ programs:
   --features flutter` and `flutter analyze` (no errors) pass. The app was not built or run: no screen of this was
   seen, no voice was heard, and no help session was tried against a provider; Superroute's side of phase 3 is
   not built yet.
+- 2026-12-22 — Shared folders (SRM41, §3.12) built on branch `shared-folders`: the device's side, the share reader as
+  third program of the server, the card on "This machine". Tried on one Mac against a stand-in provider, with `hbbs`,
+  `hbbr` and the reader: listing, whole and partial reads (40 MB intact), a used, expired or foreign grant, hidden
+  files and links leading out, twelve reads at once, a reader that leaves midway, a copy with parts and a change,
+  stopping, a device that is away. Not tried: Windows, Linux, the real provider.
 
 Building the core on macOS needs the codec libraries from vcpkg (`VCPKG_ROOT`): `libyuv`, `aom`, `libvpx`, `opus`.
 

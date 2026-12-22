@@ -3396,7 +3396,7 @@ impl Connection<'_> {
     async fn open_share(&mut self, admission: Result<(String, String), String>) -> bool {
         match admission {
             Ok(share) => {
-                log::info!("#{} reads shared folder {}", self.inner.id(), share.0);
+                log::debug!("#{} reads shared folder {}", self.inner.id(), share.0);
                 self.share = Some(share);
                 self.unauthorized_id = None;
                 let mut res = LoginResponse::new();

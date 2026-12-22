@@ -197,6 +197,7 @@ pub fn admit_login(lr: &LoginRequest) -> Admission {
 /// The rule for a grant to read a shared folder. `None`: it is no such grant, and the login is
 /// judged as any other. Otherwise the code and the local id of the share the connection is let
 /// in for, or the refusal. `shares`: whether this device has the share.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn decide_share(
     state: &State,
     used: &mut grant::Used,
